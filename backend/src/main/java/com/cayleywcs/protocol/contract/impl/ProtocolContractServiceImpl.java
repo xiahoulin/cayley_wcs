@@ -40,6 +40,7 @@ public class ProtocolContractServiceImpl implements ProtocolContractService {
         if (app == null || !Boolean.TRUE.equals(app.getIs_valid()) || !Boolean.TRUE.equals(app.getEnabled())) throw new WcsException(4223, "应用无效或已停用");
         if(app.getId()==null || app.getProtocol_id()==null)throw new WcsException(4223,"应用须先取得 AppID 并配置本应用的已发布协议");
         ProtocolEntity protocol = protocols.selectById(app.getProtocol_id());
+        if(protocol!=null && Boolean.TRUE.equals(protocol.getSuperseded()))throw new WcsException(4223,"旧组合协议已迁移，请选择独立功能协议");
         if (protocol == null || !Boolean.TRUE.equals(protocol.getIs_valid()) || !Objects.equals(protocol.getApp_id(),app.getId()) || Boolean.TRUE.equals(protocol.getLegacy_template()) || !Objects.equals(protocol.getTenant_id(), app.getTenant_id()) || !"published".equals(protocol.getLifecycle_state()) || !"enabled".equals(protocol.getStatus())) throw new WcsException(4223, "应用协议未发布、已退役或所属应用不匹配（归属校验失败）");
         if (app.getId()!=null && app.getProtocol_revision_id()==null) throw new WcsException(4223,"现有应用尚未显式选择已发布协议版本");
         Long revisionId = app.getProtocol_revision_id() != null ? app.getProtocol_revision_id() : protocol.getPublished_revision_id();

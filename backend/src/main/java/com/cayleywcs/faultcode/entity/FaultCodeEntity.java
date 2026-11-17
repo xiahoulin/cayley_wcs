@@ -3,15 +3,22 @@ package com.cayleywcs.faultcode.entity;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.cayleywcs.common.entity.BaseEntity;
 
-/** 故障码表（需求 6）：某协议下 code → 级别/名称/信息/处置建议。 */
+/** Application-owned device fault definitions; protocol_id is retained for legacy provenance. */
 @TableName("\"wcs_fault_code\"")
 public class FaultCodeEntity extends BaseEntity {
     private Long protocol_id;
+    private Long app_id;
+    private String source_ref;
     private Long code;
     private String level;
     private String name;
     private String message;
     private String suggestion;
+
+    public Long getApp_id() { return app_id; }
+    public void setApp_id(Long app_id) { this.app_id=app_id; }
+    public String getSource_ref() { return source_ref; }
+    public void setSource_ref(String source_ref) { this.source_ref=source_ref; }
 
     public Long getProtocol_id() {
         return protocol_id;

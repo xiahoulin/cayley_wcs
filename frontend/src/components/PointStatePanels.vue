@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StructuredSensorValue from './StructuredSensorValue.vue'
 import { computed } from 'vue'
 import type { ApplicationState, StatePoint } from '../api/deviceState'
 import { pointGroup, pointQuality, pointValueLabel, qualityLabel } from '../utils/statePoints'
@@ -24,13 +25,14 @@ const date = (value?: number | null) => value == null ? '尚未接收数据' : n
     <section v-for="group in groups" :key="group.name" class="state-group" :aria-label="group.name">
       <div class="group-heading"><h4>{{ group.name }}</h4><span>{{ group.points.length }} 个点位</span></div>
       <div class="point-grid">
-        <article v-for="point in group.points" :key="point.field" class="point-card" :data-field="point.field">
+        <article v-for="point in group.points" :key="point.key || point.field" class="point-card" :class="{'structured-point':point.type==='OBJECT'}" :data-field="point.field">
           <div class="point-heading">
             <h5>{{ point.label }}</h5>
             <button v-if="point.writable" class="set-button" :aria-label="'设置' + point.label" :disabled="!point.canSet || locked" :title="point.reason || (locked ? '正在更新状态或提交设置' : '设置此点位')" @click="$emit('set', point)">设置</button>
             <span v-else class="access-label">{{ point.readable ? '只读' : '内部控制' }}</span>
           </div>
-          <div :class="['point-value', { unavailable: quality(point) !== 'GOOD', 'text-value': typeof point.value !== 'number' && typeof point.value !== 'boolean' }]">
+          <StructuredSensorValue v-if="point.type==='OBJECT'" :point="point" :quality="quality(point)"/>
+          <div v-else :class="['point-value', { unavailable: quality(point) !== 'GOOD', 'text-value': typeof point.value !== 'number' && typeof point.value !== 'boolean' }]">
             <template v-if="quality(point) === 'GOOD' && point.value != null">
               <span>{{ pointValueLabel(point) }}</span><small v-if="point.unit" class="unit">{{ point.unit }}</small>
             </template><span v-else>—</span>
@@ -38,8 +40,8 @@ const date = (value?: number | null) => value == null ? '尚未接收数据' : n
           <div class="point-status"><span :class="['quality-dot', { good: quality(point) === 'GOOD', warning: !['GOOD', 'NO_READBACK', 'UNKNOWN'].includes(quality(point)) }]"></span>{{ qualityLabel(quality(point)) }}<span class="spacer"></span><span v-if="point.canSet" class="editable-label">可设置</span></div>
           <div class="received-at">{{ date(point.receivedAt) }}</div>
           <p v-if="point.writable && !point.canSet" class="gate-reason">{{ point.reason || '暂不可设置' }}</p>
-          <details v-if="quality(point) !== 'GOOD' && (point.sampleValue != null || point.lastGood)" class="sample-detail"><summary>查看采集记录</summary><p v-if="point.sampleValue != null">最近接收值：{{ point.sampleValue }} {{ point.unit }}（{{ qualityLabel(quality(point)) }}）</p><p v-if="point.lastGood">上次有效值：{{ point.lastGood.value }} {{ point.unit }} · {{ date(point.lastGood.receivedAt) }}</p></details>
-          <div class="point-meta"><span>{{ point.field }}</span><span :title="point.type">{{ pointTypeDescription(point.type) }}</span></div>
+          <details v-if="point.type!=='OBJECT' && quality(point) !== 'GOOD' && (point.sampleValue != null || point.lastGood)" class="sample-detail"><summary>查看采集记录</summary><p v-if="point.sampleValue != null">最近接收值：{{ point.sampleValue }} {{ point.unit }}（{{ qualityLabel(quality(point)) }}）</p><p v-if="point.lastGood">上次有效值：{{ point.lastGood.value }} {{ point.unit }} · {{ date(point.lastGood.receivedAt) }}</p></details>
+          <div class="point-meta"><span>{{ point.protocolName }} · {{ point.field }}</span><span :title="point.type">{{ pointTypeDescription(point.type) }}</span></div>
         </article>
       </div>
     </section>
@@ -54,6 +56,7 @@ const date = (value?: number | null) => value == null ? '尚未接收数据' : n
 .group-heading h4 { font-size: 14px; margin: 0; border-left: 3px solid var(--primary); padding-left: 8px; }
 .group-heading > span { color: var(--muted); font-size: 12px; }
 .point-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 6px; }
+.structured-point{grid-column:1/-1}
 .point-card { min-width: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); padding: 6px 10px; display: flex; flex-direction: column; }
 .point-heading { display: flex; align-items: center; gap: 6px; min-height: 20px; }
 .point-heading h5 { font-size: 12px; line-height: 16px; font-weight: 500; margin: 0; flex: 1; overflow-wrap: anywhere; }

@@ -2,6 +2,7 @@ package com.cayleywcs.adapter.mqtt;
 
 import com.cayleywcs.adapter.AbstractProtocolAdapter;
 import com.cayleywcs.adapter.AdapterContext;
+import com.cayleywcs.adapter.CollectionContract;
 import com.cayleywcs.adapter.ProtocolException;
 import com.cayleywcs.adapter.message.PointMessage;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
@@ -33,8 +34,23 @@ public class MqttAdapter extends AbstractProtocolAdapter {
     private long timeoutMs;
     private int maxMessageBytes;
     private String format;
+    private volatile java.util.List<ProtocolPointEntity> collectionPoints;
+    private final java.util.Set<String> subscriptions=ConcurrentHashMap.newKeySet();
 
     @Override public String protocolType() { return "mqtt"; }
+    @Override public CollectionContract.Capability collectionCapability(AdapterContext definition) {
+        var base=super.collectionCapability(definition);
+        var modes="single-point-json".equals(definition.connParam("messageFormat","point-json-v1"))?java.util.List.of("SUBSCRIBE"):java.util.List.of("POLL");
+        return new CollectionContract.Capability(base.supported(),base.reason(),modes,base.points(),base.faults());
+    }
+    @Override protected long collectionObservedAt(ProtocolPointEntity point) {
+        var sample=latest.get(point.getAddress());
+        return "single-point-json".equals(format)?sample==null?0:sample.collectedAt:System.currentTimeMillis();
+    }
+    @Override public void configureCollection(CollectionContract.Plan plan) {
+        collectionPoints=plan.operations().stream().flatMap(operation->operation.points().stream()).toList();
+        if(isConnected())try {subscribe();}catch(MqttException ex){throw ProtocolException.io("MQTT 采集订阅重载",ex);}
+    }
 
     @Override protected void doConnect(AdapterContext ctx) throws Exception {
         qos = Math.toIntExact(ctx.connParamLong("qos", 1));
@@ -46,6 +62,7 @@ public class MqttAdapter extends AbstractProtocolAdapter {
             throw new IllegalArgumentException("MQTT 消息格式、QoS、长度上限或超时无效");
         }
         latest.clear();
+        subscriptions.clear();
         client = new MqttClient(ctx.connParam("broker", "tcp://127.0.0.1:1883"),
                 ctx.connParam("clientId", "wcs-" + ctx.application().getApp_code()), new MemoryPersistence());
         client.setTimeToWait(ctx.connParamLong("connectTimeoutMs", 5000));
@@ -63,19 +80,29 @@ public class MqttAdapter extends AbstractProtocolAdapter {
         client.setTimeToWait(Math.max(1000, timeoutMs));
     }
 
-    private void subscribe() throws MqttException {
-        for (ProtocolPointEntity point : context.points()) {
+    private synchronized void subscribe() throws MqttException {
+        var points=collectionPoints==null?context.points():new java.util.ArrayList<>(collectionPoints);
+        if(collectionPoints!=null && "point-json-v1".equals(format))points.addAll(context.points().stream().filter(p->"request".equals(p.getDirection())).toList());
+        var desired=new java.util.LinkedHashSet<String>();
+        for (ProtocolPointEntity point : points) {
             // 关联点位报文的请求写入也需要设备回执；单点采样则订阅响应和驱动内部点位。
-            if ("point-json-v1".equals(format)) { client.subscribe(responseTopic(point), qos); }
+            if ("point-json-v1".equals(format)) { desired.add(responseTopic(point)); }
             else if ("response".equals(point.getDirection()) || "internal".equals(point.getPoint_scope())) {
-                client.subscribe(point.getAddress(), qos);
+                desired.add(point.getAddress());
             }
         }
+        for(String topic:java.util.Set.copyOf(subscriptions))if(!desired.contains(topic)){client.unsubscribe(topic);subscriptions.remove(topic);latest.remove(topic);}
+        for(String topic:desired)subscribeTopic(topic);
+    }
+    private synchronized void subscribeTopic(String topic) throws MqttException {
+        validateTopic(topic);
+        if(!subscriptions.contains(topic)){client.subscribe(topic,qos);subscriptions.add(topic);}
     }
 
     @Override protected void doDisconnect() throws Exception {
         failPending("MQTT 连接已关闭");
         latest.clear();
+        subscriptions.clear();
         MqttClient active = client;
         client = null;
         if (active != null) {
@@ -121,6 +148,7 @@ public class MqttAdapter extends AbstractProtocolAdapter {
         CompletableFuture<PointMessage> reply = new CompletableFuture<>();
         pending.put(request.correlation_id(), new Pending(responseTopic(point), reply));
         try {
+            subscribeTopic(responseTopic(point));
             byte[] bytes = request.bytes();
             checkLength(bytes);
             client.publish(requestTopic(point), bytes, qos, false);
@@ -174,6 +202,7 @@ public class MqttAdapter extends AbstractProtocolAdapter {
         @Override public void connectComplete(boolean reconnect, String uri) {
             if (reconnect) {
                 latest.clear(); failPending("MQTT 重连，原操作结果不明，不自动重放");
+                subscriptions.clear();
                 try { subscribe(); } catch (MqttException ex) { markDisconnected(); }
             }
         }

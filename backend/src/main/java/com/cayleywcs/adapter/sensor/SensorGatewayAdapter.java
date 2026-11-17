@@ -9,7 +9,7 @@ import com.cayleywcs.telemetry.polling.SensorPollingService;
 import com.cayleywcs.telemetry.profile.*;
 import java.util.*;
 
-/** Logical subscriptions share one physical DR164 owner. No socket or write command belongs to an application. */
+/** The collection engine triggers one complete cycle on the shared DR164 bus owner. */
 public class SensorGatewayAdapter extends AbstractProtocolAdapter {
     private final SensorPollingService polling;
     private final SensorApplicationService applications;
@@ -29,11 +29,42 @@ public class SensorGatewayAdapter extends AbstractProtocolAdapter {
     }
     @Override protected void doDisconnect(){ }
     @Override public boolean heartbeat(){return isConnected();}
+    @Override public CollectionContract.Capability collectionCapability(AdapterContext definition) {
+        var base=super.collectionCapability(definition);
+        return new CollectionContract.Capability(base.supported(),base.reason(),SharedGatewayPoints.KIND.equals(definition.application().getDevice_type())?List.of("POLL"):List.of("SUBSCRIBE","POLL"),base.points(),base.faults());
+    }
+    @Override public CollectionContract.Operation planCollection(AdapterContext definition,long id,String operation,String mode,long interval) {
+        if(SharedGatewayPoints.KIND.equals(definition.application().getDevice_type()) && interval<2000)throw new ProtocolException(4223,"共享总线采集周期不得小于2000毫秒");
+        return super.planCollection(definition,id,operation,mode,interval);
+    }
+    @Override public CollectionContract.Sample collect(CollectionContract.Operation operation) {
+        var values=readAll(operation.points());var times=new LinkedHashMap<String,Long>();var qualities=new LinkedHashMap<String,String>();
+        for(var point:operation.points()) {
+            String field=point.getField_name();Object value=values.get(field);
+            if(SharedGatewayPoints.KIND.equals(link.sensorKind()) && value instanceof Map<?,?> group) {
+                times.put(field,((Number)group.get("receivedAt")).longValue());qualities.put(field,group.get("quality").toString());
+            } else times.put(field,collectionObservedAt(point));
+        }
+        return new CollectionContract.Sample(values,times,FaultFeedback.unsupported(),qualities);
+    }
+    @Override protected long collectionObservedAt(ProtocolPointEntity point) {
+        var live=polling.live(link.gatewayId());
+        if(live.get("measurements") instanceof Map<?,?> samples && samples.get(point.getField_name()) instanceof Map<?,?> sample && sample.get("receivedAt") instanceof Number time)return time.longValue();
+        return 0;
+    }
     @Override public Map<String,Object> readAll(List<ProtocolPointEntity> points) {
         requireConnected();
         Map<String,Object> result=new LinkedHashMap<>();
         var gateway=gateways.selectById(link.gatewayId());
-        var live=polling.live(link.gatewayId());
+        var live=polling.collectShared(link.gatewayId());
+        if(SharedGatewayPoints.KIND.equals(link.sensorKind())) {
+            var groups=SharedGatewayPoints.assemble(live);
+            for(var point:points) {
+                if(!SharedGatewayPoints.FIELDS.contains(point.getField_name()) || !"response".equals(point.getDirection()))throw new ProtocolException(4223,"未定义的共享网关点位");
+                result.put(point.getField_name(),groups.get(point.getField_name()));
+            }
+            return result;
+        }
         Object data=Objects.equals(live.get("configVersion"),gateway.getConfig_version())?live.get("measurements"):null;
         for(var point:points) {
             if(!SensorPointCatalog.metrics(link.sensorKind()).contains(point.getField_name()) || !"response".equals(point.getDirection()))
@@ -41,7 +72,7 @@ public class SensorGatewayAdapter extends AbstractProtocolAdapter {
             Object value=null;
             if(data instanceof Map<?,?> samples && samples.get(point.getField_name()) instanceof Map<?,?> sample
                     && "GOOD".equals(sample.get("quality")) && sample.get("receivedAt") instanceof Number time
-                    && System.currentTimeMillis()-time.longValue()<=SensorProfile.STALE_MS) value=sample.get("value");
+                    && System.currentTimeMillis()-time.longValue()<=polling.staleAfterMs(link.gatewayId())) value=sample.get("value");
             result.put(point.getField_name(),value);
         }
         return result;

@@ -92,42 +92,31 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="toolbar">
-      <h2 style="margin:0">授权绑定</h2>
-      <span class="spacer"></span>
-      <button @click="load">刷新</button>
-      <button class="primary" :disabled="selectedUpstream == null || saving || checking" @click="saveGrant">
-        {{ saving ? '保存中…' : '保存授权' }}
-      </button>
-    </div>
+    <div class="filter-bar"><label class="filter-field"><span>上位应用</span><select v-model.number="selectedUpstream" :disabled="saving" @change="onUpstreamChange"><option v-if="!apps.length" :value="null">暂无应用</option><option v-for="a in apps" :key="a.id" :value="a.id">{{a.app_name}}（{{a.app_code}}）</option></select></label><span class="spacer"/><RouterLink to="/binding-detail">查看绑定明细</RouterLink><button @click="load">刷新</button><button class="accent" :disabled="selectedUpstream==null||saving||checking" @click="saveGrant">{{saving?'保存中…':'保存授权'}}</button></div>
     <p class="hint">为上位应用选择可指挥的设备。双方请求与响应的字段、类型和约束均须匹配，且具备对应收发能力。保存时后台整体校验，全部通过才建立关系。</p>
     <p v-if="error" class="tag err">{{ error }}</p>
     <p v-if="ok" class="tag ok">{{ ok }}</p>
 
     <div class="panel grant">
-      <div class="grant-head">
-        <label>上位侧应用</label>
-        <select v-model.number="selectedUpstream" @change="onUpstreamChange" :disabled="saving" style="min-width:300px">
-          <option v-if="!apps.length" :value="null">（无应用，请先在「应用管理」新建）</option>
-          <option v-for="a in apps" :key="a.id" :value="a.id">{{ a.app_name }}（{{ a.app_code }}）</option>
-        </select>
-      </div>
+      <h3 class="grant-head">可授权设备</h3>
       <p class="sub">勾选后保存授权；取消勾选后保存撤权。{{ checking ? '正在检查候选应用…' : '点击匹配详情可查看差异。' }}</p>
       <div class="dev-grid">
         <div v-for="d in downstreams" :key="d.id" class="dev" :class="{ on: checked[d.id!] }">
           <label><input type="checkbox" :checked="checked[d.id!]" @change="toggle(d.id!)" :disabled="saving || checking || selectedUpstream == null || (!checked[d.id!] && !matches[d.id!]?.compatible)" /><span class="dev-name">{{ d.app_name }}</span></label>
-          <span class="dev-code">{{ d.app_code }} / 版本 #{{ d.protocol_revision_id || '-' }}</span>
+          <span class="dev-code">{{ d.app_code }}</span>
           <span :class="['tag', matches[d.id!]?.compatible ? 'ok' : 'err']">{{ checking ? '检查中' : matches[d.id!]?.compatible ? '匹配通过' : '不可连接' }}</span>
           <button :disabled="checking" @click="detailId = d.id!">匹配详情</button>
         </div>
         <p v-if="!downstreams.length" style="color:var(--muted)">无可授权的下位侧应用</p>
       </div>
     </div>
-    <div v-if="detailId != null" class="modal-mask" @click.self="detailId = null"><div class="panel modal"><h3>{{ appLabel(detailId) }} 匹配详情</h3><BindingMatchDetails :match="matches[detailId] || null" /><div class="toolbar"><span class="spacer"></span><button @click="detailId = null">关闭</button></div></div></div>
+    <div v-if="detailId != null" class="modal-mask" @click.self="detailId = null"><div v-modal class="panel modal"><h3>{{ appLabel(detailId) }} 匹配详情</h3><BindingMatchDetails :match="matches[detailId] || null" /><div class="toolbar"><span class="spacer"></span><button @click="detailId = null">关闭</button></div></div></div>
   </div>
 </template>
 
 <style scoped>
+.grant{padding:20px}.dev-grid{display:flex!important;flex-direction:column;gap:0!important}.dev{display:grid!important;grid-template-columns:minmax(170px,1fr) minmax(150px,1fr) auto auto;align-items:center!important;gap:20px!important;border:0!important;border-bottom:1px solid var(--border)!important;border-radius:0!important;padding:20px 12px!important}.dev:last-child{border-bottom:0!important}.dev.on{background:var(--primary-soft)!important}.dev>button{border:0;background:none;color:var(--primary-text)}@media(max-width:900px){.dev{grid-template-columns:1fr auto!important}.dev-code{grid-column:1}}
+
 .hint { color: var(--muted); font-size: 13px; margin: 4px 0 12px; }
 .sub { color: var(--muted); font-size: 12px; margin: 6px 0 10px; }
 .grant-head { display: flex; align-items: center; gap: 10px; }

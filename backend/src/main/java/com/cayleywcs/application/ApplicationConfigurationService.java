@@ -28,6 +28,9 @@ public class ApplicationConfigurationService {
     private final ApplicationMapper apps;
     private final TransactionTemplate transaction;
     @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.common.support.ResourceLifecycleGuard lifecycle;
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.protocol.mapper.ProtocolMapper protocols;
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.program.ProgramReferenceGuard programReferences;
+    @org.springframework.beans.factory.annotation.Autowired @Lazy private com.cayleywcs.collection.CollectionService collections;
 
     public ApplicationConfigurationService(DeviceExecutionCoordinator coordinator,@Lazy ConnectionManager connections,
             JdbcTemplate jdbc,ProtocolContractService contracts,AppBindingMapper bindings,ApplicationMapper apps,
@@ -56,8 +59,12 @@ public class ApplicationConfigurationService {
                     || !Objects.equals(link.get("sensor_kind"),params.get("sensorKind")))
                 throw new WcsException(ErrorCode.CONFLICT,"传感器应用的网关与类型关联不可修改，请使用采集档案管理");
         }
-        boolean sameSelection=Objects.equals(old.getProtocol_id(),next.getProtocol_id()) && Objects.equals(old.getProtocol_revision_id(),next.getProtocol_revision_id());
-        if(sameSelection && old.getProtocol_revision_id()==null) return; // Registered identity; protocol activation is a separate explicit step.
+        if(next.getProtocol_id()==null && old.getProtocol_id()==null) return;
+        var protocol=protocols.selectById(next.getProtocol_id());
+        if(protocol==null || !Objects.equals(protocol.getApp_id(),old.getId()) || !Objects.equals(protocol.getTenant_id(),old.getTenant_id()))
+            throw new WcsException(ErrorCode.CONFLICT,"请选择本应用下的协议（所属应用不匹配）");
+        // The protocol is the user's selection. Snapshot IDs are maintained internally.
+        next.setProtocol_revision_id(protocol.getPublished_revision_id());
         var revision=contracts.resolve(next);
         next.setProtocol_revision_id(revision.id());
         boolean changed=!Objects.equals(old.getProtocol_id(),next.getProtocol_id())
@@ -67,6 +74,15 @@ public class ApplicationConfigurationService {
                 || !Objects.equals(old.getConn_params(),next.getConn_params());
         if (!changed) return;
         assertIdle(old);
+        collections.validateBindings(next);
+        refreshBindings(old,next);
+        jdbc.update("update wcs_application set configuration_state='switching',configuration_epoch=configuration_epoch+1 where id=?",old.getId());
+        if (connections.isOpen(old.getId())) connections.close(old.getId());
+        jdbc.update("update wcs_application set configuration_state='active' where id=?",old.getId());
+        next.setConfiguration_epoch(old.getConfiguration_epoch()==null?1:old.getConfiguration_epoch()+1);
+    }
+
+    private void refreshBindings(ApplicationEntity old,ApplicationEntity next) {
         var rows=bindings.selectList(new QueryWrapper<com.cayleywcs.binding.entity.AppBindingEntity>()
                 .eq("\"is_valid\"",true).eq("\"enabled\"",true)
                 .and(q->q.eq("\"upstream_app_id\"",old.getId()).or().eq("\"downstream_app_id\"",old.getId())));
@@ -80,31 +96,44 @@ public class ApplicationConfigurationService {
             row.setContract_fingerprint(match.fingerprint());
             if (bindings.updateById(row)!=1) throw new WcsException(ErrorCode.CONFLICT,"绑定同时被修改，切换已取消");
         }
-        jdbc.update("update wcs_application set configuration_state='switching',configuration_epoch=configuration_epoch+1 where id=?",old.getId());
-        if (connections.isOpen(old.getId())) connections.close(old.getId());
-        // 明确保存所选版本；保持关闭，由连接恢复或显式open验证新配置。
-        jdbc.update("update wcs_application set configuration_state='active' where id=?",old.getId());
-        next.setConfiguration_epoch(old.getConfiguration_epoch()==null?1:old.getConfiguration_epoch()+1);
     }
 
+    /** Called inside update(appId, ...) after a complete definition has been snapshotted. */
+    public void useCurrentProtocol(com.cayleywcs.protocol.entity.ProtocolEntity protocol) {
+        var old=apps.selectById(protocol.getApp_id());
+        boolean main=Objects.equals(old.getProtocol_id(),protocol.getId())
+                || old.getProtocol_id()==null && !"seer_agv".equals(old.getAdapter_type());
+        boolean function=jdbc.queryForObject("select count(*) from wcs_seer_function_binding where app_id=? and protocol_id=? and tenant_id=?",Long.class,old.getId(),protocol.getId(),old.getTenant_id())>0;
+        boolean collection=jdbc.queryForObject("select count(*) from wcs_collection_binding where app_id=? and protocol_id=? and tenant_id=?",Long.class,old.getId(),protocol.getId(),old.getTenant_id())>0;
+        if(!main && !function && !collection) return;
+        assertIdle(old);
+        var next=apps.selectById(old.getId());
+        if(main) {next.setProtocol_id(protocol.getId());next.setProtocol_revision_id(protocol.getPublished_revision_id());}
+        collections.validateBindings(next);
+        if(Boolean.TRUE.equals(old.getEnabled()) && "enabled".equals(protocol.getStatus()))refreshBindings(old,next);
+        if(function)jdbc.update("update wcs_seer_function_binding set revision_id=? where app_id=? and protocol_id=? and tenant_id=?",protocol.getPublished_revision_id(),old.getId(),protocol.getId(),old.getTenant_id());
+        if(main)jdbc.update("update wcs_application set protocol_id=?,protocol_revision_id=?,configuration_state='active' where id=?",protocol.getId(),protocol.getPublished_revision_id(),old.getId());
+        jdbc.update("update wcs_application set configuration_epoch=configuration_epoch+1 where id=?",old.getId());
+        boolean reconnect=connections.isOpen(old.getId()) || "open".equals(old.getDesired_state());
+        if(connections.isOpen(old.getId()))connections.close(old.getId());
+        if(reconnect)reopenAfterCommit(old.getId());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.program.ProgramApplicationLease programLeases;
+
     public void assertIdle(ApplicationEntity app) {
+        programReferences.assertNoActiveRun(app.getId());
+        assertDispatchAllowed(app);
+    }
+
+    /** Commands may execute inside their owning program; configuration changes may not. */
+    public void assertDispatchAllowed(ApplicationEntity app) {
+        programLeases.assertAvailable(app.getId());
         if(jdbc.queryForObject("select count(*) from wcs_agv_navigation_command where app_id=? and status in ('sending','accepted','unknown') and acknowledged_at is null",Long.class,app.getId())>0)
             throw new WcsException(ErrorCode.CONFLICT,"存在待核对的 AGV 导航指令，请确认车辆状态后解除下发锁定");
         Long active=jdbc.queryForObject("select count(*) from wcs_task where (app_id=? or caller_app_id=?) and is_valid=true and status not in ('completed','failed','cancelled')",Long.class,app.getId(),app.getId());
         Long leases=jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where app_id=?",Long.class,app.getId());
         if (active>0 || leases>0) throw new WcsException(ErrorCode.CONFLICT,"设备存在活动任务或未清理设备任务号，禁止切换配置");
-        if (jdbc.queryForObject("select count(*) from wcs_task_chain where upstream_app_id=? and is_valid=true and status in ('pending','running')",Long.class,app.getId())>0)
-            throw new WcsException(ErrorCode.CONFLICT,"应用存在未完成任务链，禁止切换配置");
-        for (var chain:jdbc.queryForList("select segments from wcs_task_chain where is_valid=true and status in ('pending','running')")) {
-            String segments=String.valueOf(chain.get("segments"));
-            try {
-                var tree=new com.fasterxml.jackson.databind.ObjectMapper().readTree(segments);
-                for (var segment:tree) {
-                    if (segment.path("appId").asLong(-1)==app.getId()) throw new WcsException(ErrorCode.CONFLICT,"未完成任务链仍引用设备");
-                    for (var id:segment.path("candidateAppIds")) if (id.asLong()==app.getId()) throw new WcsException(ErrorCode.CONFLICT,"未完成任务链候选仍引用设备");
-                }
-            } catch (WcsException ex) {throw ex;} catch (Exception ex) {throw new WcsException(ErrorCode.CONFLICT,"任务链引用无法确认");}
-        }
         if ("agv".equals(app.getDevice_type()) || com.cayleywcs.telemetry.profile.SensorPointCatalog.isSensor(app.getDevice_type())) return;
         if (connections.isOpen(app.getId())) {
             var snapshot=connections.snapshot(app.getId());

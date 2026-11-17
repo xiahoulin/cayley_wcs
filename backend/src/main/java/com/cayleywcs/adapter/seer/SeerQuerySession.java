@@ -9,20 +9,33 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
-/** No command API. Only the three confirmed state queries are admitted. */
+/** No command API. Navigation monitoring additionally admits the documented alarm query. */
 public final class SeerQuerySession implements AutoCloseable {
-    public static final Set<Integer> APIS = Set.of(1004, 1005, 1020);
+    public static final Set<Integer> APIS = Set.of(1004, 1005, 1020, 1050);
+    public static final class RemoteError extends IOException {
+        public final int code;
+        public RemoteError(int code,String message){super(message);this.code=code;}
+    }
+    public static final class QueryFailure extends IOException {
+        public final int api,sequence;
+        public final String reason;
+        public QueryFailure(int api,int sequence,String reason,IOException cause){super("SEER API "+api+" "+reason,cause);this.api=api;this.sequence=sequence;this.reason=reason;}
+        public Map<String,Object> details(){return Map.of("api",api,"sequence",sequence,"reason",reason,"causeType",getCause().getClass().getSimpleName());}
+        public String description(){return switch(reason){case "TIMEOUT"->"状态响应超时";case "CONNECTION_FAILED"->"状态连接失败";case "CONNECTION_CLOSED"->"状态连接中断或回包不完整";default->"状态回包格式不符合协议";};}
+    }
     public static final int MAX_BODY = 65536;
     private static final ObjectMapper JSON = new ObjectMapper()
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     private final DeadlineSocket channel;
     private final boolean allowMissingRetCode;
+    private final int timeoutMs;
     private int sequence;
     public SeerQuerySession(DeviceEndpoints.Endpoint endpoint) {
-        channel = new DeadlineSocket(endpoint); allowMissingRetCode = endpoint.allowMissingRetCode();
+        channel = new DeadlineSocket(endpoint); allowMissingRetCode = endpoint.allowMissingRetCode();timeoutMs=endpoint.timeoutMs();
     }
     public void connect() throws IOException { channel.connect(); }
     public boolean connected() { return channel.connected(); }
@@ -30,7 +43,8 @@ public final class SeerQuerySession implements AutoCloseable {
         if (!APIS.contains(api)) throw new IllegalArgumentException("只读会话拒绝 API: " + api);
         if (sequence == 65535) { channel.close(); sequence = 0; }
         int requestId = ++sequence;
-        return channel.exchange(frame(requestId, api, new byte[0]), reader -> {
+        long started=System.nanoTime();
+        try {var packet=channel.exchange(frame(requestId, api, new byte[0]), reader -> {
             ByteBuffer header = ByteBuffer.wrap(reader.read(16)).order(ByteOrder.BIG_ENDIAN);
             if (Byte.toUnsignedInt(header.get()) != 0x5a || header.get() != 1)
                 throw new IOException("invalid SEER header/version");
@@ -45,18 +59,31 @@ public final class SeerQuerySession implements AutoCloseable {
             JsonNode body = JSON.readTree(reader.read((int) length));
             if (body == null || !body.isObject()) throw new IOException("SEER response must be a JSON object");
             JsonNode ret = body.get("ret_code");
-            if (ret == null ? !allowMissingRetCode : !ret.isIntegralNumber() || !ret.canConvertToInt() || ret.intValue() != 0)
+            if (ret == null ? !allowMissingRetCode : !ret.isIntegralNumber() || !ret.canConvertToInt())
                 throw new IOException("SEER ret_code missing or unsuccessful");
-            for (String field : api == 1004 ? new String[]{"x","y","angle"} : api == 1005 ? new String[]{"vx","vy","w"} : new String[]{"task_status"}) {
+            if(ret==null || ret.intValue()==0) {
+            for (String field : api == 1004 ? new String[]{"x","y","angle"} : api == 1005 ? new String[]{"vx","vy","w"} : api==1020?new String[]{"task_status"}:new String[0]) {
                 JsonNode value=body.get(field);
                 if (value==null || !value.isNumber() || !Double.isFinite(value.doubleValue()))
                     throw new IOException("SEER required state field missing or invalid: " + field);
             }
             if (api==1020 && (!body.get("task_status").isIntegralNumber() || !body.get("task_status").canConvertToInt() || body.get("task_status").intValue()<0 || body.get("task_status").intValue()>6))
                 throw new IOException("SEER task_status not in the confirmed status profile");
+            }
             return Map.of("api", api, "sequence",requestId,"headerMode",echoedApi==0?"zero-reserved":"echo-request-api",
                     "receivedAt", Instant.now().toString(), "payload", JSON.convertValue(body, Map.class));
         });
+            // A complete, validated device rejection is not a framing or transport failure.
+            var payload=(Map<?,?>)packet.get("payload");
+            if(payload.get("ret_code") instanceof Number code && code.intValue()!=0)throw new RemoteError(code.intValue(),Objects.toString(payload.get("err_msg"),"状态查询被设备拒绝"));
+            return packet;
+        } catch(RemoteError ex){throw ex;}
+        catch(IOException ex) {
+            String reason=ex instanceof java.net.ConnectException?"CONNECTION_FAILED":
+                    ex instanceof java.net.SocketTimeoutException || ex instanceof java.net.SocketException && System.nanoTime()-started>=timeoutMs*1_000_000L?"TIMEOUT":
+                    ex instanceof java.io.EOFException || ex instanceof java.net.SocketException?"CONNECTION_CLOSED":"INVALID_RESPONSE";
+            throw new QueryFailure(api,requestId,reason,ex);
+        }
     }
     public static byte[] frame(int sequence, int api, byte[] body) {
         if (sequence < 0 || sequence > 65535 || api < 0 || api > 65535 || body.length > MAX_BODY)

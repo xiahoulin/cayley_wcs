@@ -20,6 +20,9 @@ public interface AlarmService {
     /** 单码恢复：清除该应用指定 fault_code 的 raised/ack 报警（支持多故障逐个恢复）。 */
     void clearFault(Long appId, long faultCode);
 
+    /** Replace current device alarms using only configured application definitions. */
+    void synchronizeDeviceFaults(Long appId,List<com.cayleywcs.faultcode.FaultInfo> faults);
+
     /** 连接恢复：仅清除该应用的通讯类报警(fault_code==-1)；-2/-3/-4 等任务/配置侧报警不随连接恢复清除。 */
     void clearCommAlarms(Long appId);
 

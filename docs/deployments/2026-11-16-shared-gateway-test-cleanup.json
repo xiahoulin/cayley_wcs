@@ -1,0 +1,12 @@
+{
+  "taskId": "TASK-20261116-869FD225",
+  "testExitCode": 0,
+  "removedContainers": [
+    "wcs-shared-gateway-pg-869fd225",
+    "wcs-shared-gateway-redis-869fd225",
+    "wcs-shared-gateway-mqtt-869fd225"
+  ],
+  "remainingTaskContainers": [],
+  "productionContainersPreserved": true,
+  "persistentVolumesCreated": false
+}

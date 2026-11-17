@@ -1,0 +1,173 @@
+{
+  "taskId": "TASK-20261113-6B1D639C",
+  "result": "PASS",
+  "date": "2026-11-13",
+  "scope": "Frontend station text input and output parameter guidance; backend unchanged",
+  "preservation": {
+    "taskId": "TASK-20261113-6B1D639C",
+    "result": "PASS",
+    "checks": [
+      {
+        "name": "/cayleywcs-backend container unchanged",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres container unchanged",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis container unchanged",
+        "passed": true
+      },
+      {
+        "name": "Frontend image applied",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend environment and ports preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend running without additional restart or OOM",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend environment and ports preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend running without additional restart or OOM",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres environment and ports preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres running without additional restart or OOM",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis environment and ports preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis running without additional restart or OOM",
+        "passed": true
+      },
+      {
+        "name": "wcs_application all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_point all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_revision all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_app_binding all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_parameter all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_run all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_event all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_seer_function_binding all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_seer_split_audit all records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_agv_navigation_command all records preserved",
+        "passed": true
+      },
+      {
+        "name": "Database remains V30",
+        "passed": true
+      }
+    ],
+    "frontendFilesMatched": 40,
+    "frontendImage": "cayley_wcs-frontend:station-input-20261113",
+    "frontendImageId": "sha256:8a1974fdbc55cdad243d37d8e5f874d38461b6d251a1c97dc7878d8d13907cf6",
+    "frontendIndexSha256": "14090477659a1806e5f94da4b211bc1e64215d554d88ae5d79f572dbc178fa0e",
+    "backendImage": "cayley_wcs-backend:seer-functions-20261113",
+    "backendUnchanged": true,
+    "databaseVersion": "30"
+  },
+  "stationBrowser": {
+    "result": "PASS",
+    "checks": [
+      "Switching nodes retains direct AP0 without requiring JSON quotes",
+      "Save submits AP0 as a station string",
+      "Native and completion output targets remain separate",
+      "Reopening saved input displays AP0 directly",
+      "Help explains automatic task parameters, declared shared system parameters and success-only assignment",
+      "Input preserves parameter expressions",
+      "Reopened input preserves =task.station",
+      "Input preserves previous quoted-string syntax",
+      "Reopened input preserves \"AP0\"",
+      "Input preserves numeric station IDs as strings",
+      "Reopened input preserves 123",
+      "Input preserves Unicode station names",
+      "Reopened input preserves 中文站点",
+      "No browser errors, backend saves or movement requests"
+    ],
+    "errors": [],
+    "blocked": [],
+    "interceptedSaves": 5,
+    "backendProgramWrites": 0,
+    "physicalCommandsSent": 0
+  },
+  "independentProtocolBrowser": {
+    "result": "PASS",
+    "checks": [
+      "Independent protocol selector waits for application",
+      "Selected SEER application exposes exactly four independent protocols",
+      "API 3051 has a single execution meaning",
+      "Navigation exposes only its native acknowledgement and separate WCS completion information",
+      "Navigation completion is explicitly distinct from native response",
+      "API 1020 has a single execution meaning",
+      "Query 1020 exposes only its own state fields",
+      "API 1004 has a single execution meaning",
+      "Query 1004 exposes only its own state fields",
+      "API 1005 has a single execution meaning",
+      "Query 1005 exposes only its own state fields",
+      "Unsaved node cannot start a task",
+      "Historical combined protocols hidden by default",
+      "Historical combined protocols remain accessible",
+      "No browser runtime errors or mutating requests"
+    ],
+    "errors": [],
+    "blocked": [],
+    "physicalCommandsSent": 0,
+    "programWrites": 0
+  },
+  "tcpTests": 9,
+  "jsTests": 12,
+  "typeCheck": "PASS",
+  "build": "PASS",
+  "physicalMotionCommandsSent": 0,
+  "productionProgramsSaved": 0
+}

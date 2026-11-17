@@ -25,3 +25,6 @@ frontend/coverage/
 # Python (docs 生成器)
 __pycache__/
 *.pyc
+
+# Local extraction output and temporary tool dependencies
+/tmp/

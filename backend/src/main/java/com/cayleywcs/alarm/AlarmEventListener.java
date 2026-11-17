@@ -27,9 +27,17 @@ public class AlarmEventListener {
             alarmService.clearActiveFaults(event.appId());
             return;
         }
-        FaultInfo info = faultCodeResolver.resolve(event.protocolId(), event.code());
+        FaultInfo info = faultCodeResolver.resolveApplication(event.appId(), event.code());
+        if(!info.known())return;
         alarmService.raise(event.appId(), event.code(), info.level(),
                 info.name() + "：" + info.message(), info.suggestion());
+    }
+
+    @EventListener public void onDeviceFaultFeedback(com.cayleywcs.connection.event.DeviceFaultFeedbackEvent event) {
+        if(!event.feedback().valid())return;
+        var configured=event.feedback().signals().stream().map(com.cayleywcs.adapter.FaultFeedback.Signal::code).distinct()
+                .map(code->faultCodeResolver.resolveApplication(event.appId(),code)).filter(FaultInfo::known).toList();
+        alarmService.synchronizeDeviceFaults(event.appId(),configured);
     }
 
     /** 单码恢复：精确解除该故障码的报警（多故障逐个恢复时不残留幽灵报警）。 */

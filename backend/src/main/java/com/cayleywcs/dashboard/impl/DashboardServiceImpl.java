@@ -33,13 +33,13 @@ public class DashboardServiceImpl implements DashboardService {
         },user.tenantId(),user.userId());
         List<Map<String,Object>> result=new ArrayList<>();
         for(var app:applications.listAll()) {
-            if(connections.cachedSnapshot(app.getId())==null)continue;
+            if(connections.cachedSnapshot(app.getId())==null && !"sensor_gateway".equals(app.getDevice_type()))continue;
             Map<String,Object> state=states.state(app.getId());
             var points=points(state);
-            Set<String> available=new HashSet<>();points.forEach(p->available.add(String.valueOf(p.get("field"))));
+            Set<String> available=new HashSet<>();points.stream().filter(p->Boolean.TRUE.equals(p.get("collected"))).forEach(p->{available.add(String.valueOf(p.get("key")));available.add(String.valueOf(p.get("field")));});
             List<String> selected=selections.get(app.getId());
             state.put("selectionConfigured",selected!=null);
-            state.put("selectedFields",selected==null?defaults(app.getDevice_type(),points):selected.stream().filter(available::contains).toList());
+            state.put("selectedFields",selected==null?defaults(app.getDevice_type(),points):selected.stream().filter(available::contains).map(field->points.stream().filter(p->Boolean.TRUE.equals(p.get("collected")) && (field.equals(p.get("key")) || field.equals(p.get("field")))).findFirst().map(p->String.valueOf(p.get("key"))).orElse(field)).distinct().toList());
             result.add(state);
         }
         return result;
@@ -51,9 +51,11 @@ public class DashboardServiceImpl implements DashboardService {
         List<String> preferred="agv".equals(deviceType)
                 ?List.of("loc_current_station","nav_task_status","speed_vx","speed_vy","speed_w","nav_target_id","nav_target_dist","loc_confidence")
                 :List.of("PLC_Heart","status_Mode","status_Task","status_ErrorCode","status_CurrentColumnNum","status_CurrentFloorNum","status_Speed_Walk","status_Speed_Lift");
+        points=points.stream().filter(p->Boolean.TRUE.equals(p.get("collected"))).toList();
         Set<String> readable=new HashSet<>();points.stream().filter(p->Boolean.TRUE.equals(p.get("readable"))).forEach(p->readable.add(String.valueOf(p.get("field"))));
         List<String> selected=preferred.stream().filter(readable::contains).toList();
-        return selected.isEmpty()?points.stream().filter(p->Boolean.TRUE.equals(p.get("readable")) && "business".equals(p.get("scope"))).map(p->String.valueOf(p.get("field"))).limit(8).toList():selected;
+        if(selected.isEmpty())return points.stream().filter(p->Boolean.TRUE.equals(p.get("readable")) && "business".equals(p.get("scope"))).map(p->String.valueOf(p.get("key"))).limit(8).toList();
+        var result=new ArrayList<String>();for(String name:selected)for(var point:points)if(name.equals(point.get("field")))result.add(String.valueOf(point.get("key")));return result;
     }
     private List<String> decode(String value) {
         try{return json.readValue(value,new TypeReference<List<String>>(){});}
@@ -69,7 +71,7 @@ public class DashboardServiceImpl implements DashboardService {
             throw new WcsException(404,"应用不存在或不可访问");
         var state=states.state(app.getId());
         if(!Objects.equals(selection.revisionId(),state.get("revisionId")))throw new WcsException(409,"协议点位已更新，请重新打开看板展示编辑");
-        Set<String> allowed=new HashSet<>();points(state).forEach(p->allowed.add(String.valueOf(p.get("field"))));
+        Set<String> allowed=new HashSet<>();points(state).stream().filter(p->Boolean.TRUE.equals(p.get("collected"))).forEach(p->allowed.add(String.valueOf(p.get("key"))));
         if(!allowed.containsAll(selection.fields()))throw new WcsException(4223,"选择中包含未定义的应用点位");
         try {
             String fields=json.writeValueAsString(selection.fields());

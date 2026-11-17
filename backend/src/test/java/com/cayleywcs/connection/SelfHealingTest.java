@@ -136,6 +136,39 @@ class SelfHealingTest {
                 .as("worker 不得把 FAILED 打回 DISCONNECTED").isEqualTo(ConnectionState.FAILED.name());
         manager.shutdown();
     }
+    @Test void tcpConnectWithoutFreshStatusNeverBecomesRunningOrResetsRetryBudget() {
+        Fixture f=new Fixture("open");f.adapter.failRead=true;
+        ConnectionManager manager=f.manager(0);
+        try {
+            assertThat(manager.open(APP_ID).state()).isEqualTo(ConnectionState.DISCONNECTED.name());
+            assertThat(manager.snapshot(APP_ID).lastHeartbeatAt()).isZero();
+            manager.runWatchdogOnce();
+            assertThat(manager.snapshot(APP_ID).state()).isEqualTo(ConnectionState.DISCONNECTED.name());
+            assertThat(manager.snapshot(APP_ID).retryCount()).isEqualTo(1);
+            manager.runWatchdogOnce();assertThat(manager.snapshot(APP_ID).state()).isEqualTo(ConnectionState.FAILED.name());
+            f.adapter.failRead=false;
+            manager.runWatchdogOnce();manager.runWatchdogOnce();
+            assertThat(manager.snapshot(APP_ID).state()).isEqualTo(ConnectionState.RUNNING.name());
+            assertThat(manager.snapshot(APP_ID).retryCount()).isZero();
+            assertThat(manager.snapshot(APP_ID).lastHeartbeatAt()).isPositive();
+        } finally {manager.shutdown();}
+    }
+    @Test void watchdogCannotDisconnectAnExclusiveDeviceOperation()throws Exception {
+        Fixture f=new Fixture("open");ConnectionManager manager=f.manager(0);
+        var coordinator=new DeviceExecutionCoordinator();
+        org.springframework.test.util.ReflectionTestUtils.setField(manager,"coordinator",coordinator);
+        var held=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+        var workers=java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            manager.open(APP_ID);forceStale();
+            var operation=workers.submit(()->coordinator.exclusive(APP_ID,()->{held.countDown();try{release.await();}catch(InterruptedException e){Thread.currentThread().interrupt();}return true;}));
+            assertThat(held.await(2,java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            var watchdog=workers.submit(manager::runWatchdogOnce);
+            Thread.sleep(150);assertThat(watchdog.isDone()).isFalse();assertThat(f.adapter.isConnected()).isTrue();
+            release.countDown();operation.get(2,java.util.concurrent.TimeUnit.SECONDS);watchdog.get(2,java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(manager.snapshot(APP_ID).state()).isEqualTo(ConnectionState.RUNNING.name());
+        } finally {release.countDown();workers.shutdownNow();manager.shutdown();}
+    }
 
     /** heartbeatStaleMs 被 clamp 到最小 1000ms，睡 1.2s 使心跳失活可被看门狗判 stale。 */
     private static void forceStale() {
@@ -149,6 +182,7 @@ class SelfHealingTest {
     /** 可切换连接成败的适配器（单实例共享，重连复用同一实例）。killed=设备失联（isConnected 立即 false）。 */
     private static final class FlakyAdapter implements ProtocolAdapter {
         volatile boolean failConnect = false;
+        volatile boolean failRead = false;
         volatile boolean killed = false;
         private volatile boolean connected = false;
 
@@ -176,6 +210,7 @@ class SelfHealingTest {
         }
 
         @Override public Map<String, Object> readAll(List<ProtocolPointEntity> points) {
+            if(failRead)throw new com.cayleywcs.adapter.ProtocolException(4222,"test status read timed out");
             return Map.of();
         }
 

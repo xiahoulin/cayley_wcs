@@ -48,7 +48,7 @@ onMounted(() => form.value?.querySelector<HTMLElement>('select,textarea,input')?
 
 <template>
   <div class="modal-mask value-editor-mask" @click.self="close" @keydown.esc.stop.prevent="close" @keydown.tab="trapTab">
-    <form ref="form" class="panel modal value-editor" role="dialog" aria-modal="true" :aria-label="'设置' + point.label" @submit.prevent="submit">
+    <form v-modal ref="form" class="panel modal value-editor" role="dialog" aria-modal="true" :aria-label="'设置' + point.label" @submit.prevent="submit">
       <div class="editor-header"><div><p class="eyebrow">{{ state.appName }}</p><h3>设置{{ point.label }}</h3></div><button type="button" :disabled="busy" aria-label="关闭设置窗口" @click="close">关闭</button></div>
       <div class="current-reading"><span>当前状态</span><strong>{{ currentValid && point.value != null ? pointValueLabel(point) : point.quality === 'NO_READBACK' ? '未提供回读' : '暂无有效数据' }}<small v-if="currentValid && point.value != null && point.unit"> {{ point.unit }}</small></strong></div>
       <div class="field input-field" @input="localError = ''" @change="localError = ''">

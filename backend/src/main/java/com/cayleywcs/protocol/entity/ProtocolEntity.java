@@ -13,6 +13,12 @@ import java.util.Map;
 public class ProtocolEntity extends BaseEntity {
     private Long app_id;
     private Boolean legacy_template;
+    private Integer function_api;
+    private Boolean superseded;
+    public Integer getFunction_api(){return function_api;}
+    public void setFunction_api(Integer value){function_api=value;}
+    public Boolean getSuperseded(){return superseded;}
+    public void setSuperseded(Boolean value){superseded=value;}
 
     public Long getApp_id() { return app_id; }
     public void setApp_id(Long value) { app_id = value; }

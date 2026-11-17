@@ -1,0 +1,28 @@
+{
+  "isSuccess": true,
+  "code": 200,
+  "errorMessage": "",
+  "before": {
+    "commandCount": 40,
+    "pending": 1,
+    "leases": 0
+  },
+  "after": {
+    "commandCount": 40,
+    "pending": 0,
+    "leases": 0
+  },
+  "navigationSendApiCalls": 0,
+  "newCommandRecords": 0,
+  "stationName": "CP18",
+  "needsAcknowledgement": false,
+  "feedback": {
+    "taskStatus": 0,
+    "target": "",
+    "currentStation": "CP18",
+    "isStop": true,
+    "vx": -0.0,
+    "vy": -0.0,
+    "w": -0.0
+  }
+}

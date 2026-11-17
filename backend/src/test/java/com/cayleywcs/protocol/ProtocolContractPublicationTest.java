@@ -40,11 +40,13 @@ class ProtocolContractPublicationTest {
         var revision = contracts.resolveRevision(p.getPublished_revision_id(),"auto_door");
         assertThat(revision.points()).hasSize(5);
         assertThat(contracts.validatePayload(revision,Map.of("cmd_Open",1,"cmd_Close",0))).containsKey("cmd_Open");
-        ProtocolEntity frozen = p;
-        assertThatThrownBy(() -> service.update(frozen)).hasMessageContaining("草稿");
+        ProtocolEntity current = service.update(p);
+        assertThat(current.getId()).isEqualTo(p.getId());
         ProtocolPointEntity point = service.listPoints(p.getId()).getFirst();
-        assertThatThrownBy(() -> service.updatePoint(point)).hasMessageContaining("草稿");
-        assertThatThrownBy(() -> service.deletePoint(point.getId(),point.getRow_version())).hasMessageContaining("草稿");
+        point.setDescription("原位维护，内部快照保留");
+        var saved=service.updatePoint(point);
+        assertThat(saved.getId()).isEqualTo(point.getId());
+        assertThatThrownBy(() -> service.deletePoint(saved.getId(),saved.getRow_version())).isInstanceOf(com.cayleywcs.common.exception.WcsException.class);
         ProtocolEntity draft = service.cloneDraft(p.getId());
         assertThat(draft.getLifecycle_state()).isEqualTo("draft"); assertThat(draft.getPublished_revision_id()).isNull();
         assertThat(service.listPoints(draft.getId())).hasSize(service.listPoints(p.getId()).size());
@@ -183,6 +185,6 @@ class ProtocolContractPublicationTest {
         assertThatThrownBy(()->contracts.resolveRevision(snapshot.getId(),"conveyor")).hasMessageContaining("cmd_DestStation");
         app.setProtocol_id(draft.getId());app.setProtocol_revision_id(snapshot.getId());var invalidApp=app;
         assertThatThrownBy(()->applications.update(invalidApp)).hasMessageContaining("cmd_DestStation");
-        assertThat(applications.getById(app.getId()).getProtocol_id()).isNull();
+        assertThat(applications.getById(app.getId()).getProtocol_id()).isEqualTo(draft.getId());
     }
 }

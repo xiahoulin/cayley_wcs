@@ -1,0 +1,14 @@
+{
+  "taskId": "TASK-20261115-580EC913",
+  "frontendImage": "cayley_wcs-frontend:operation-state-20261115",
+  "frontendStartedAt": "2026-11-15T09:36:23.368566328Z",
+  "frontendRunning": true,
+  "backendRestarted": false,
+  "databaseContainersRestarted": false,
+  "volumesEnvironmentPortsUnchanged": true,
+  "testsRun": false,
+  "testPolicy": "User explicitly requested no tests",
+  "databaseMigration": false,
+  "fullDatabaseBackup": false,
+  "physicalMotionCommandsSent": 0
+}

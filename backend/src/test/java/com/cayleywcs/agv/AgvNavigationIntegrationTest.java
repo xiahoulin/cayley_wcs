@@ -28,10 +28,11 @@ class AgvNavigationIntegrationTest {
     @DynamicPropertySource static void config(DynamicPropertyRegistry registry) {
         registry.add("cayleywcs.endpoints.nav-test.host",()->"127.0.0.1");
         registry.add("cayleywcs.endpoints.nav-test.port",()->SIM.state.getLocalPort());
-        registry.add("spring.datasource.url",()->System.getProperty("nav.test.datasource-url","jdbc:h2:mem:navigation;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH"));
-        registry.add("spring.datasource.username",()->System.getProperty("nav.test.db-user","sa"));
-        registry.add("spring.datasource.password",()->System.getenv().getOrDefault("NAV_TEST_DB_PASSWORD",""));
-        registry.add("spring.datasource.driver-class-name",()->System.getProperty("nav.test.db-driver","org.h2.Driver"));
+        registry.add("spring.datasource.url",()->System.getenv().getOrDefault("WCS_TEST_DB_URL",System.getProperty("nav.test.datasource-url","jdbc:h2:mem:navigation;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH")));
+        registry.add("spring.datasource.username",()->System.getenv().getOrDefault("WCS_TEST_DB_USER",System.getProperty("nav.test.db-user","sa")));
+        registry.add("spring.datasource.password",()->System.getenv().getOrDefault("WCS_TEST_DB_PASSWORD",System.getenv().getOrDefault("NAV_TEST_DB_PASSWORD","")));
+        registry.add("spring.datasource.driver-class-name",()->System.getenv("WCS_TEST_DB_URL")!=null?"org.postgresql.Driver":System.getProperty("nav.test.db-driver","org.h2.Driver"));
+        if(System.getenv("WCS_TEST_REDIS_PORT")!=null)registry.add("spring.data.redis.port",()->System.getenv("WCS_TEST_REDIS_PORT"));
     }
     @LocalServerPort int port;
     @Autowired JwtService jwt;
@@ -39,7 +40,8 @@ class AgvNavigationIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     final List<Long> opened=new ArrayList<>();
     @BeforeEach void reset() {
-        SIM.mode="ok";SIM.moving=false;SIM.commands.clear();
+        SIM.mode="ok";SIM.moving=false;SIM.currentStation="AP0";SIM.targetStation="AP0";SIM.commands.clear();SIM.stateApis.clear();
+        SIM.taskStatus=null;SIM.stopped=null;SIM.errorCode=0;SIM.queryError=0;SIM.errorDetails=null;SIM.silentAfterCommand=0;
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new JwtUser(1L,"admin","admin","admin",1L,1L),null,List.of()));
     }
     @AfterEach void cleanup() {for(var id:opened)if(connections.isOpen(id))connections.close(id);SecurityContextHolder.clearContext();}
@@ -78,7 +80,7 @@ class AgvNavigationIntegrationTest {
         assertThat(enabled.path("navigationEnabled").asBoolean()).isTrue();
         assertThat(ok("/agv/upgrade",Map.of("appId",id)).path("motionEnabled").asBoolean()).isTrue();
         assertThat(ok("/agv/navigation/enable",Map.of("appId",id)).path("revisionId")).isEqualTo(enabled.path("revisionId"));
-        var points=ok("/connection/state",Map.of("id",id)).path("points");assertThat(points.size()).isEqualTo(45);
+        var points=ok("/connection/state",Map.of("id",id)).path("points");assertThat(points.size()).isEqualTo(55);
         var cmd=command(id,"request-success");var result=ok("/agv/navigation/send",cmd);
         assertThat(result.path("sent").asBoolean()).isTrue();assertThat(result.path("status").asText()).isEqualTo("accepted");
         assertThat(SIM.commands).containsExactly(Map.of("id","测试站点"));
@@ -88,7 +90,8 @@ class AgvNavigationIntegrationTest {
         assertThat(call(1,"admin","/agv/navigation/send",command(id,"request-blocked")).path("code").asInt()).isEqualTo(409);
         var duplicate=new HashMap<>(cmd);duplicate.put("stationName","AP0");
         assertThat(call(1,"admin","/agv/navigation/send",duplicate).path("code").asInt()).isEqualTo(409);
-        assertThat(call(1,"admin","/application/update",before).path("code").asInt()).isEqualTo(409);
+        var changingDuringNavigation=(ObjectNode)before.deepCopy();((ObjectNode)changingDuringNavigation.path("conn_params")).put("timeoutMs",500);
+        assertThat(call(1,"admin","/application/update",changingDuringNavigation).path("code").asInt()).isEqualTo(409);
         SIM.moving=true;
         assertThat(call(1,"admin","/agv/navigation/acknowledge",Map.of("appId",id,"requestId","request-success")).path("code").asInt()).isEqualTo(409);
         SIM.moving=false;
@@ -120,5 +123,377 @@ class AgvNavigationIntegrationTest {
         SIM.moving=false;cmd.put("configurationEpoch",-1);
         assertThat(call(1,"admin","/agv/navigation/send",cmd).path("code").asInt()).isEqualTo(409);
         assertThat(SIM.commands).isEmpty();
+    }
+    @Test void jsProgramNavigatesThroughRealSrcFramesAndPropagatesNativeRejection()throws Exception {
+        long id=create();var enabled=ok("/agv/navigation/enable",Map.of("appId",id));
+        var node=Map.of("id","navigate","type","PROTOCOL","appId",id,"revisionId",enabled.path("revisionId").asLong(),"operation","execute","timeoutMs",10000,
+                "inputs",Map.of("nav_station","AP17"),"outputs",Map.of("ret_code","task.receipt"),"completionOutputs",Map.of("current_station","task.station","arrived","task.arrived"));
+        var program=ok("/program/save",Map.of("name","SRC任务程序","definition",Map.of("nodes",List.of(node))));
+        SIM.mode="journey";
+        var run=ok("/program/start",Map.of("programId",program.path("id").asText(),"requestId",UUID.randomUUID().toString()));
+        var done=awaitProgram(run.path("id").asText());
+        assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
+        assertThat(done.path("parameters").path("station").asText()).isEqualTo("AP17");assertThat(SIM.commands).containsExactly(Map.of("id","AP17"));
+        assertThat(done.path("parameters").path("receipt").asInt()).isZero();assertThat(done.path("parameters").path("arrived").asBoolean()).isTrue();
+        assertThat(SIM.stateApis).contains(1050);
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,id)).isZero();
+        SIM.mode="reject";
+        run=ok("/program/start",Map.of("programId",program.path("id").asText(),"requestId",UUID.randomUUID().toString()));done=awaitProgram(run.path("id").asText());
+        assertThat(done.path("state").asText()).isEqualTo("failed");assertThat(done.path("error_code").asText()).isEqualTo("60002");assertThat(done.path("error_source").asText()).isEqualTo("application");
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,id)).isZero();
+    }
+    JsonNode navigationProgram(long app,long timeout)throws Exception {
+        return navigationProgram(app,timeout,"AP17");
+    }
+    JsonNode navigationProgram(long app,long timeout,String station)throws Exception {
+        long revision=ok("/agv/navigation/enable",Map.of("appId",app)).path("revisionId").asLong();
+        return ok("/program/save",Map.of("name","导航终态测试","storage","local","definition",Map.of("nodes",List.of(
+            Map.of("id","navigate","type","PROTOCOL","appId",app,"revisionId",revision,"operation","execute","timeoutMs",timeout,"navigationTimeoutMs",timeout,
+                "inputs",Map.of("nav_station",station),"completionOutputs",Map.of("current_station","task.station","arrived","task.arrived")),
+            Map.of("id","next","type","SET","target","task.next","value",true)))));
+    }
+    @Test void owningProgramCanRepeatNavigationWhileConfigurationAndOtherSendersRemainBlocked()throws Exception {
+        long app=create(),revision=ok("/agv/navigation/enable",Map.of("appId",app)).path("revisionId").asLong();
+        var steps=new ArrayList<Map<String,Object>>();
+        for(String station:List.of("AP0","AP12"))steps.add(Map.of("id",station,"type","PROTOCOL","appId",app,"revisionId",revision,"operation","execute",
+                "inputs",Map.of("nav_station",station),"completionOutputs",Map.of("current_station","task.station")));
+        var repeat=Map.of("id","repeat","type","REPEAT","repeatMode","count","repeatCount",3,"children",steps);
+        var program=ok("/program/save",Map.of("name","往返测试","storage","local","definition",Map.of("nodes",List.of(repeat))));
+        SIM.mode="hold";String run=start(program),other=null;
+        try {
+            var active=waiting(run);assertThat(active.path("current_node").asText()).isEqualTo("AP0");
+            assertThat(SIM.commands).containsExactly(Map.of("id","AP0"));
+            long protocol=jdbc.queryForObject("select protocol_id from wcs_protocol_revision where id=?",Long.class,revision);
+            var before=ok("/protocol/detail",Map.of("id",protocol));var change=(ObjectNode)before.deepCopy();change.put("version","guard-check");
+            var blocked=call(1,"admin","/protocol/update",change);
+            assertThat(blocked.path("code").asInt()).isEqualTo(409);
+            assertThat(ok("/protocol/detail",Map.of("id",protocol))).isEqualTo(before);
+            assertThat(call(1,"admin","/agv/navigation/send",command(app,"manual-during-program")).path("code").asInt()).isEqualTo(409);
+            other=start(program);JsonNode queued=null;
+            for(int i=0;i<60;i++){queued=ok("/program/detail",Map.of("runId",other));if(queued.path("state").asText().equals("waiting_application"))break;Thread.sleep(30);}
+            assertThat(queued.path("state").asText()).isEqualTo("waiting_application");assertThat(SIM.commands).hasSize(1);
+            ok("/program/control",Map.of("runId",other,"action","stop"));awaitProgram(other);
+            SIM.mode="journey";SIM.moving=false;
+            var done=awaitProgram(run);assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
+            assertThat(done.path("parameters").path("station").asText()).isEqualTo("AP12");
+            assertThat(SIM.commands).containsExactly(Map.of("id","AP0"),Map.of("id","AP12"),Map.of("id","AP0"),Map.of("id","AP12"),Map.of("id","AP0"),Map.of("id","AP12"));
+            assertThat(done.path("leases")).isEmpty();
+            assertThat(jdbc.queryForObject("select count(*) from wcs_agv_navigation_command where app_id=? and acknowledged_at is null",Long.class,app)).isZero();
+        } finally {
+            for(String id:other==null?List.of(run):List.of(run,other))if(ok("/program/detail",Map.of("runId",id)).path("finished_at").isNull()){
+                ok("/program/control",Map.of("runId",id,"action","stop"));awaitProgram(id);
+            }
+        }
+    }
+    @Test void oldNavigationLockRejectsBeforeSendWithoutRetainingNewProgramLease()throws Exception {
+        long app=create();var program=navigationProgram(app,5000);
+        var prior=ok("/agv/navigation/send",command(app,"old-command-before-program"));
+        assertThat(prior.path("status").asText()).isEqualTo("accepted");
+        var done=awaitProgram(start(program));
+        assertThat(done.path("state").asText()).isEqualTo("failed");
+        assertThat(done.path("error_code").asText()).isEqualTo("409");
+        assertThat(done.path("error_source").asText()).isEqualTo("engine");
+        assertThat(done.path("parameters").has("next")).isFalse();
+        assertThat(SIM.commands).containsExactly(Map.of("id","测试站点"));
+        assertThat(jdbc.queryForObject("select count(*) from wcs_agv_navigation_command where app_id=?",Long.class,app)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,app)).isZero();
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand")).isEqualTo(prior);
+        ok("/agv/navigation/acknowledge",Map.of("appId",app,"requestId","old-command-before-program"));
+        SIM.mode="journey";
+        assertThat(awaitProgram(start(program)).path("state").asText()).isEqualTo("completed");
+        assertThat(SIM.commands).containsExactly(Map.of("id","测试站点"),Map.of("id","AP17"));
+    }
+    String orphanNavigation(long app)throws Exception {
+        ok("/agv/navigation/enable",Map.of("appId",app));String request="orphan-"+UUID.randomUUID();
+        var cmd=new LinkedHashMap<>(command(app,request));cmd.put("stationName","CP18");SIM.mode="hold";
+        assertThat(ok("/agv/navigation/send",cmd).path("status").asText()).isEqualTo("accepted");
+        SIM.currentStation="CP18";SIM.targetStation="CP18";SIM.moving=false;
+        jdbc.update("update wcs_agv_navigation_command set created_at=created_at-5000,received_at=received_at-5000 where app_id=? and request_id=?",app,request);
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,app)).isZero();
+        return request;
+    }
+    @Test void programReconcilesAnIdleOrphanCommandBeforeSendingOnlyTheNewNavigation()throws Exception {
+        long app=create();var program=navigationProgram(app,10000);String old=orphanNavigation(app);SIM.mode="journey";
+        var done=awaitProgram(start(program));assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
+        assertThat(SIM.commands).containsExactly(Map.of("id","CP18"),Map.of("id","AP17"));
+        assertThat(done.path("parameters").path("station").asText()).isEqualTo("AP17");assertThat(done.path("leases")).isEmpty();
+        assertThat(jdbc.queryForObject("select acknowledged_at from wcs_agv_navigation_command where app_id=? and request_id=?",Long.class,app,old)).isNotNull();
+        assertThat(jdbc.queryForObject("select status from wcs_agv_navigation_command where app_id=? and request_id=?",String.class,app,old)).isEqualTo("accepted");
+        assertThat(done.path("events").findValuesAsText("type")).contains("applicationReconciled");
+        assertThat(done.path("events").findValuesAsText("source")).contains("navigation_command");
+    }
+    @Test void manualNavigationAlsoReconcilesAnIdleOrphanWithoutReplayingIt()throws Exception {
+        long app=create();String old=orphanNavigation(app);SIM.mode="journey";
+        var cmd=new LinkedHashMap<>(command(app,"manual-after-orphan"));cmd.put("stationName","AP17");
+        var result=ok("/agv/navigation/send",cmd);assertThat(result.path("status").asText()).isEqualTo("accepted");
+        assertThat(result.path("reconciliation").path("requestId").asText()).isEqualTo(old);
+        assertThat(result.path("reconciliation").path("automaticResend").asBoolean()).isFalse();
+        assertThat(SIM.commands).containsExactly(Map.of("id","CP18"),Map.of("id","AP17"));
+        for(int i=0;i<40 && SIM.moving;i++)Thread.sleep(30);
+        ok("/agv/navigation/acknowledge",Map.of("appId",app,"requestId","manual-after-orphan"));
+    }
+    @Test void reconciliationEndpointRetiresOnlyTheOldRecordWithoutSendingNavigation()throws Exception {
+        long app=create();String old=orphanNavigation(app);
+        assertThat(call(1,"viewer","/agv/navigation/reconcile",Map.of("appId",app)).path("code").asInt()).isEqualTo(403);
+        assertThat(call(2,"admin","/agv/navigation/reconcile",Map.of("appId",app)).path("code").asInt()).isEqualTo(404);
+        var result=ok("/agv/navigation/reconcile",Map.of("appId",app));
+        assertThat(result.path("lastCommand").path("needsAcknowledgement").asBoolean()).isFalse();
+        assertThat(result.path("reconciliation").path("requestId").asText()).isEqualTo(old);
+        assertThat(SIM.commands).containsExactly(Map.of("id","CP18"));
+        assertThat(ok("/agv/navigation/reconcile",Map.of("appId",app)).path("reconciliation").isEmpty()).isTrue();
+        assertThat(SIM.commands).hasSize(1);
+    }
+    @Test void justAcceptedNavigationCannotBeRetiredUsingAnUnchangedArrival()throws Exception {
+        long app=create();String old=orphanNavigation(app);long now=System.currentTimeMillis();
+        jdbc.update("update wcs_agv_navigation_command set created_at=?,received_at=? where app_id=? and request_id=?",now,now,app,old);
+        assertThat(call(1,"admin","/agv/navigation/reconcile",Map.of("appId",app)).path("code").asInt()).isEqualTo(409);
+        assertThat(jdbc.queryForObject("select acknowledged_at from wcs_agv_navigation_command where app_id=? and request_id=?",Long.class,app,old)).isNull();
+        assertThat(SIM.commands).containsExactly(Map.of("id","CP18"));
+    }
+    @Test void orphanCommandsStayLockedWhenMotionTargetEpochOrMultiplicityIsUnconfirmed()throws Exception {
+        for(String reason:List.of("moving","target","epoch","multiple")) {
+            SIM.commands.clear();SIM.moving=false;SIM.currentStation="AP0";SIM.targetStation="AP0";
+            long app=create();var program=navigationProgram(app,5000);String old=orphanNavigation(app);
+            switch(reason) {
+                case "moving" -> SIM.moving=true;
+                case "target" -> {SIM.currentStation="AP12";SIM.targetStation="AP12";}
+                case "epoch" -> jdbc.update("update wcs_agv_navigation_command set configuration_epoch=configuration_epoch+1 where app_id=? and request_id=?",app,old);
+                case "multiple" -> jdbc.update("insert into wcs_agv_navigation_command(app_id,protocol_revision_id,configuration_epoch,request_id,station_name,status,message,created_at,creator,tenant_id) select app_id,protocol_revision_id,configuration_epoch,?,station_name,status,message,created_at-1,creator,tenant_id from wcs_agv_navigation_command where app_id=? and request_id=?","second-"+old,app,old);
+            }
+            var done=awaitProgram(start(program));assertThat(done.path("state").asText()).as(reason+done).isEqualTo("failed");
+            assertThat(done.path("error_code").asText()).isEqualTo("409");assertThat(done.path("leases")).isEmpty();
+            assertThat(SIM.commands).containsExactly(Map.of("id","CP18"));
+            assertThat(jdbc.queryForObject("select acknowledged_at from wcs_agv_navigation_command where app_id=? and request_id=?",Long.class,app,old)).isNull();
+        }
+    }
+    @Test void busyVehicleRejectedBeforeAdmissionDoesNotRetainLeaseOrCreateCommand()throws Exception {
+        long app=create();var program=navigationProgram(app,5000);SIM.moving=true;
+        var done=awaitProgram(start(program));
+        assertThat(done.path("state").asText()).isEqualTo("failed");
+        assertThat(done.path("error_code").asText()).isEqualTo("409");
+        assertThat(done.path("message").asText()).contains("车辆正在执行任务");
+        assertThat(SIM.commands).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from wcs_agv_navigation_command where app_id=?",Long.class,app)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,app)).isZero();
+    }
+    @Test void lostNavigationAcknowledgementRetainsLeaseAndDoesNotReplay()throws Exception {
+        long app=create();var program=navigationProgram(app,60000);SIM.mode="timeout";
+        var done=awaitProgram(start(program));
+        assertThat(done.path("state").asText()).isEqualTo("failed");
+        assertThat(done.path("error_code").asText()).isEqualTo("AGV_SEND_UNKNOWN");
+        assertThat(done.path("error_source").asText()).isEqualTo("engine");
+        assertThat(done.path("parameters").has("next")).isFalse();
+        assertThat(done.path("leases").size()).isEqualTo(1);
+        assertThat(done.path("leases").get(0).path("uncertain").asBoolean()).isTrue();
+        var command=ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand");
+        assertThat(command.path("status").asText()).isEqualTo("unknown");
+        assertThat(command.path("needsAcknowledgement").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from wcs_agv_navigation_command where app_id=?",Long.class,app)).isOne();
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,app)).isOne();
+        assertThat(SIM.commands).containsExactly(Map.of("id","AP17"));
+        var blocked=awaitProgram(start(program));
+        assertThat(blocked.path("error_code").asText()).isEqualTo("APPLICATION_RECONCILIATION_REQUIRED");
+        assertThat(blocked.path("finished_at").asLong()-blocked.path("started_at").asLong()).isLessThan(10000);
+        assertThat(blocked.path("leases")).isEmpty();
+        assertThat(blocked.path("events").toString()).contains("blockingRunId",done.path("id").asText());
+        assertThat(SIM.commands).containsExactly(Map.of("id","AP17"));
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,app)).isOne();
+    }
+    String start(JsonNode program)throws Exception {return ok("/program/start",Map.of("programId",program.path("id").asText(),"requestId",UUID.randomUUID().toString())).path("id").asText();}
+    @Test void manualRerunReconcilesOldCommunicationFailureAfterFreshIdleRecovery()throws Exception {
+        long app=create();var program=navigationProgram(app,10000);SIM.mode="hold";SIM.silentAfterCommand=1;
+        var failed=awaitProgram(start(program));String previous=failed.path("id").asText();
+        assertThat(failed.path("error_code").asText()).isEqualTo("4222");
+        assertThat(failed.path("leases").get(0).path("uncertain").asBoolean()).isTrue();
+        var oldCommand=ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand");
+        var disconnected=awaitProgram(start(program));
+        assertThat(disconnected.path("error_code").asText()).isEqualTo("APPLICATION_RECONCILIATION_REQUIRED");
+        assertThat(SIM.commands).hasSize(1);
+        SIM.silentAfterCommand=0;SIM.moving=false;SIM.taskStatus=0;SIM.targetStation="";
+        ok("/connection/reconnect",Map.of("id",app));assertThat(SIM.commands).hasSize(1);
+        String retry=start(program);
+        for(int i=0;i<150 && SIM.commands.size()<2;i++)Thread.sleep(20);
+        assertThat(SIM.commands).hasSize(2);
+        SIM.taskStatus=2;waiting(retry);
+        SIM.currentStation="AP17";SIM.moving=false;SIM.taskStatus=4;
+        var done=awaitProgram(retry);
+        assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
+        assertThat(done.path("leases")).isEmpty();
+        assertThat(done.path("events").toString()).contains("applicationReconciled",previous,"historyPreserved");
+        var historical=ok("/program/detail",Map.of("runId",previous));
+        assertThat(historical.path("state").asText()).isEqualTo("failed");assertThat(historical.path("error_code").asText()).isEqualTo("4222");assertThat(historical.path("leases")).isEmpty();
+        assertThat(jdbc.queryForObject("select acknowledged_at from wcs_agv_navigation_command where app_id=? and request_id=?",Long.class,app,oldCommand.path("requestId").asText())).isNotNull();
+        assertThat(SIM.commands).containsExactly(Map.of("id","AP17"),Map.of("id","AP17"));
+    }
+    @Test void manualRerunKeepsOldLeaseWhileNavigationRemainsActiveEvenWhenStopped()throws Exception {
+        long app=create();var program=navigationProgram(app,10000);SIM.mode="hold";SIM.silentAfterCommand=1;
+        var failed=awaitProgram(start(program));SIM.silentAfterCommand=0;
+        SIM.taskStatus=2;SIM.moving=false;SIM.stopped=true;
+        ok("/connection/reconnect",Map.of("id",app));
+        var blocked=awaitProgram(start(program));
+        assertThat(blocked.path("error_code").asText()).isEqualTo("APPLICATION_RECONCILIATION_REQUIRED");
+        assertThat(blocked.path("message").asText()).contains("车辆仍在导航");
+        assertThat(ok("/program/detail",Map.of("runId",failed.path("id").asText())).path("leases")).hasSize(1);
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("needsAcknowledgement").asBoolean()).isTrue();
+        assertThat(SIM.commands).hasSize(1);
+    }
+    @Test void manualRerunCannotReconcileNavigationFromAnotherConfiguration()throws Exception {
+        long app=create();var program=navigationProgram(app,10000);SIM.mode="hold";SIM.silentAfterCommand=1;
+        var failed=awaitProgram(start(program));SIM.silentAfterCommand=0;SIM.moving=false;SIM.taskStatus=0;SIM.targetStation="";
+        ok("/connection/reconnect",Map.of("id",app));
+        jdbc.update("update wcs_agv_navigation_command set configuration_epoch=configuration_epoch+1 where app_id=?",app);
+        var blocked=awaitProgram(start(program));
+        assertThat(blocked.path("error_code").asText()).isEqualTo("APPLICATION_RECONCILIATION_REQUIRED");
+        assertThat(blocked.path("message").asText()).contains("导航记录或配置与原运行不一致");
+        assertThat(ok("/program/detail",Map.of("runId",failed.path("id").asText())).path("leases")).hasSize(1);
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("needsAcknowledgement").asBoolean()).isTrue();
+        assertThat(SIM.commands).hasSize(1);
+    }
+    JsonNode waiting(String id)throws Exception {
+        for(int i=0;i<70;i++){var run=ok("/program/detail",Map.of("runId",id));if(run.path("state").asText().equals("waiting_navigation"))return run;Thread.sleep(50);}
+        throw new AssertionError("未进入导航等待");
+    }
+    @Test void nodeCatalogSeparatesNativeReceiptFromStateQueryAndRejectsOldOutputMapping()throws Exception {
+        long app=create();long revision=ok("/agv/navigation/enable",Map.of("appId",app)).path("revisionId").asLong();
+        JsonNode catalog=null;for(JsonNode p:ok("/program/protocols",Map.of()))if(p.path("app_id").asLong()==app && p.path("revision_id").asLong()==revision)catalog=p;
+        assertThat(catalog).isNotNull();var fields=new ArrayList<String>();catalog.at("/operation_schemas/execute/outputs").forEach(f->fields.add(f.path("field_name").asText()));
+        assertThat(fields).containsExactlyInAnyOrder("ret_code","err_msg");
+        assertThat(catalog.at("/operation_schemas/read").isMissingNode()).isTrue();
+        assertThat(catalog.at("/operation_schemas/execute/completion_outputs").size()).isEqualTo(5);
+        var invalid=Map.of("name","旧输出","definition",Map.of("nodes",List.of(Map.of("id","n","type","PROTOCOL","appId",app,"revisionId",revision,
+            "operation","execute","inputs",Map.of("nav_station","AP17"),"outputs",Map.of("loc_x","task.x")))));
+        assertThat(call(1,"admin","/program/save",invalid).path("code").asInt()).isEqualTo(4223);assertThat(SIM.commands).isEmpty();
+    }
+    @Test void allFiveFunctionsAreIndependentAndQueriesReturnOnlyTheirOwnFields()throws Exception {
+        long app=create();var entries=new ArrayList<JsonNode>();for(var row:ok("/program/protocols",Map.of()))if(row.path("app_id").asLong()==app)entries.add(row);
+        assertThat(entries).hasSize(5);assertThat(entries.stream().map(p->p.path("function_api").asInt())).containsExactlyInAnyOrder(3051,1020,1004,1005,1050);
+        for(var row:entries) {
+            int api=row.path("function_api").asInt();assertThat(row.path("available").asBoolean()).isTrue();
+            var points=ok("/protocol/point/list",Map.of("id",row.path("protocol_id").asLong()));
+            for(var point:points)assertThat(point.path("address").asText()).matches(api+"(?::/.*)?");
+            if(api==3051){assertThat(points.size()).isEqualTo(3);continue;}
+            var n=Map.of("id","query","type","PROTOCOL","appId",app,"revisionId",row.path("revision_id").asLong(),"operation","read","inputs",Map.of(),"outputs",Map.of("ret_code","task.code"));
+            var program=ok("/program/save",Map.of("name","独立查询 "+api,"definition",Map.of("nodes",List.of(n))));
+            var done=awaitProgram(start(program));assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
+            JsonNode result=null;for(var event:done.path("events"))if(event.path("event_type").asText().equals("protocolResult"))result=event.path("detail").path("result");
+            assertThat(result).isNotNull();assertThat(result.path("ret_code").asInt()).isZero();
+            assertThat(result.has("loc_x")).isEqualTo(api==1004);assertThat(result.has("speed_vx")).isEqualTo(api==1005);assertThat(result.has("nav_task_status")).isEqualTo(api==1020);
+        }
+        long other=create();var foreign=Map.of("name","越权混用","definition",Map.of("nodes",List.of(Map.of("id","q","type","PROTOCOL","appId",other,"revisionId",entries.getFirst().path("revision_id").asLong(),"operation","execute","inputs",Map.of("nav_station","AP17")))));
+        assertThat(call(1,"admin","/program/save",foreign).path("code").asInt()).isEqualTo(4223);assertThat(SIM.commands).isEmpty();
+    }
+    @Test void acknowledgementBlockedPauseAndFalseStopNeverFinishNodeUntilActualArrival()throws Exception {
+        long app=create();var program=navigationProgram(app,10000);SIM.mode="hold";String run=start(program);
+        var wait=waiting(run);assertThat(wait.path("current_node").asText()).isEqualTo("navigate");assertThat(wait.path("finished_at").isNull()).isTrue();
+        assertThat(wait.path("parameters").has("next")).isFalse();assertThat(wait.path("leases").size()).isEqualTo(1);
+        var command=ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand");
+        assertThat(command.path("response").path("ret_code").asInt()).isZero();
+        SIM.moving=false;SIM.taskStatus=2;Thread.sleep(250);assertThat(ok("/program/detail",Map.of("runId",run)).path("finished_at").isNull()).isTrue();
+        SIM.taskStatus=3;Thread.sleep(200);assertThat(ok("/program/detail",Map.of("runId",run)).path("message").asText()).contains("暂停");
+        SIM.taskStatus=4;SIM.currentStation="AP17";SIM.stopped=true;SIM.moving=true;Thread.sleep(250);
+        assertThat(ok("/program/detail",Map.of("runId",run)).path("finished_at").isNull()).isTrue();
+        SIM.moving=false;var done=awaitProgram(run);assertThat(done.path("state").asText()).isEqualTo("completed");
+        assertThat(done.path("parameters").path("next").asBoolean()).isTrue();assertThat(done.path("leases")).isEmpty();assertThat(SIM.commands).hasSize(1);
+    }
+    @Test void unchangedPreviousArrivalTimesOutWithoutReplayOrRelease()throws Exception {
+        long app=create();SIM.currentStation="AP17";SIM.targetStation="AP17";String run=start(navigationProgram(app,700));
+        var done=awaitProgram(run);assertThat(done.path("state").asText()).isEqualTo("failed");assertThat(done.path("error_code").asText()).isEqualTo("AGV_NAV_UNCONFIRMED");
+        assertThat(done.path("parameters").has("next")).isFalse();assertThat(done.path("leases").size()).isEqualTo(1);assertThat(SIM.commands).hasSize(1);
+    }
+    @Test void executionFailureReturnsNativeAlarmAndPersistsEvidence()throws Exception {
+        long app=create();var program=navigationProgram(app,5000);SIM.mode="hold";String run=start(program);waiting(run);
+        SIM.errorCode=52202;SIM.taskStatus=5;SIM.moving=false;
+        var done=awaitProgram(run);assertThat(done.path("error_code").asText()).isEqualTo("52202");assertThat(done.path("error_source").asText()).isEqualTo("application");
+        assertThat(done.path("parameters").has("next")).isFalse();assertThat(done.path("leases")).isEmpty();
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("needsAcknowledgement").asBoolean()).isFalse();
+        assertThat(done.path("events").toString()).contains("protocolFailure","52202","acknowledgement");assertThat(SIM.commands).hasSize(1);
+    }
+    @Test void missingStationMetadataReturns52701InsteadOfProtocol4222()throws Exception {
+        long app=create();SIM.currentStation="CP18";SIM.targetStation="CP18";SIM.mode="missing-station";
+        var done=awaitProgram(start(navigationProgram(app,5000,"APO")));
+        assertThat(done.path("state").asText()).isEqualTo("failed");
+        assertThat(done.path("error_code").asText()).isEqualTo("52701");
+        assertThat(done.path("error_source").asText()).isEqualTo("application");
+        assertThat(done.path("parameters").has("next")).isFalse();
+        assertThat(done.path("leases")).isEmpty();
+        var command=ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand");
+        assertThat(command.path("status").asText()).isEqualTo("accepted");
+        assertThat(command.path("needsAcknowledgement").asBoolean()).isFalse();
+        assertThat(done.path("events").toString()).contains("protocolFailure","52701","can not find target id","APO","dateTime","timestamp");
+        assertThat(SIM.currentStation).isEqualTo("CP18");
+        assertThat(SIM.commands).containsExactly(Map.of("id","APO"));
+        assertThat(ok("/connection/state",Map.of("id",app)).path("state").asText()).isEqualTo("RUNNING");
+        SIM.errorDetails=null;SIM.taskStatus=null;SIM.mode="journey";
+        var retry=awaitProgram(start(navigationProgram(app,5000,"AP0")));
+        assertThat(retry.path("state").asText()).isEqualTo("completed");
+        assertThat(retry.path("parameters").path("station").asText()).isEqualTo("AP0");
+        assertThat(SIM.commands).containsExactly(Map.of("id","APO"),Map.of("id","AP0"));
+        assertThat(retry.path("leases")).isEmpty();
+    }
+    @Test void faultWhileStillNavigatingRetainsOwnershipUntilReconciled()throws Exception {
+        long app=create();SIM.mode="hold";String run=start(navigationProgram(app,5000));waiting(run);
+        SIM.errorCode=52202;SIM.taskStatus=2;SIM.moving=true;
+        var done=awaitProgram(run);
+        assertThat(done.path("error_code").asText()).isEqualTo("52202");
+        assertThat(done.path("leases").get(0).path("uncertain").asBoolean()).isTrue();
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("needsAcknowledgement").asBoolean()).isTrue();
+        assertThat(SIM.commands).hasSize(1);
+    }
+    @Test void secondNavigationWithSilentStatusReportsApiTimeoutWithoutResending()throws Exception {
+        long app=create();long revision=ok("/agv/navigation/enable",Map.of("appId",app)).path("revisionId").asLong();
+        var nodes=new ArrayList<Map<String,Object>>();
+        for(String station:List.of("AP12","AP0"))nodes.add(Map.of("id",station,"type","PROTOCOL","appId",app,"revisionId",revision,
+                "operation","execute","timeoutMs",5000,"inputs",Map.of("nav_station",station)));
+        var program=ok("/program/save",Map.of("name","连续导航回包中断","definition",Map.of("nodes",nodes)));
+        SIM.mode="journey";SIM.silentAfterCommand=2;
+        try {
+            var done=awaitProgram(start(program));
+            assertThat(done.path("error_code").asText()).isEqualTo("4222");
+            assertThat(done.path("error_source").asText()).isEqualTo("protocol");
+            assertThat(done.path("message").asText()).contains("API 1020","状态响应超时");
+            assertThat(done.path("current_node").asText()).isEqualTo("AP0");
+            assertThat(done.path("leases").get(0).path("uncertain").asBoolean()).isTrue();
+            JsonNode failure=null,completed=null;
+            for(var event:done.path("events")) {
+                if(event.path("event_type").asText().equals("protocolFailure"))failure=event.path("detail").path("evidence");
+                if(event.path("event_type").asText().equals("protocolResult"))completed=event.path("detail").path("result");
+            }
+            assertThat(completed).isNotNull();assertThat(completed.path("current_station").asText()).isEqualTo("AP12");
+            assertThat(failure).isNotNull();assertThat(failure.path("api").asInt()).isEqualTo(1020);
+            assertThat(failure.path("reason").asText()).isEqualTo("TIMEOUT");
+            assertThat(SIM.commands).containsExactly(Map.of("id","AP12"),Map.of("id","AP0"));
+        } finally {SIM.silentAfterCommand=0;}
+    }
+    @Test void existingMetadataFaultBlocksBeforeNavigationWithoutRetainingLease()throws Exception {
+        long app=create();var program=navigationProgram(app,5000);
+        SIM.errorDetails=Map.of("52701",1497698402,"code",52701,"desc","can not find target id APO","times",1);
+        var done=awaitProgram(start(program));
+        assertThat(done.path("error_code").asText()).isEqualTo("52701");
+        assertThat(done.path("error_source").asText()).isEqualTo("application");
+        assertThat(done.path("leases")).isEmpty();assertThat(SIM.commands).isEmpty();
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").isNull()).isTrue();
+    }
+    @Test void metadataWithoutNumericFaultOrWithConflictingCodeCannotAuthorizeNavigation()throws Exception {
+        for(var alarm:List.of(Map.<String,Object>of("desc","unidentified fault","times",1),
+                Map.<String,Object>of("52701",1497698402,"code",52202),
+                Map.<String,Object>of("52701",1497698402,"code","52701"))) {
+            SIM.errorDetails=null;long app=create();var program=navigationProgram(app,5000);SIM.errorDetails=alarm;
+            var done=awaitProgram(start(program));
+            assertThat(done.path("error_code").asText()).isEqualTo("4222");
+            assertThat(done.path("error_source").asText()).isEqualTo("protocol");
+            assertThat(done.path("leases")).isEmpty();assertThat(SIM.commands).isEmpty();
+        }
+    }
+    @Test void cancellationAndQueryErrorsDoNotMasqueradeAsArrival()throws Exception {
+        long app=create();var program=navigationProgram(app,5000);SIM.mode="hold";String run=start(program);waiting(run);
+        SIM.taskStatus=6;SIM.moving=false;var done=awaitProgram(run);assertThat(done.path("error_code").asText()).isEqualTo("AGV_NAV_CANCELLED");
+        assertThat(done.path("leases")).isEmpty();
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("needsAcknowledgement").asBoolean()).isFalse();
+        SIM.taskStatus=null;SIM.mode="hold";long other=create();program=navigationProgram(other,5000);run=start(program);waiting(run);SIM.queryError=60002;
+        done=awaitProgram(run);assertThat(done.path("error_code").asText()).isEqualTo("60002");assertThat(done.path("error_source").asText()).isEqualTo("application");
+    }
+    JsonNode awaitProgram(String id)throws Exception {
+        for(int i=0;i<150;i++){var run=ok("/program/detail",Map.of("runId",id));if(!run.path("finished_at").isNull())return run;Thread.sleep(100);}
+        throw new AssertionError("程序未结束");
     }
 }

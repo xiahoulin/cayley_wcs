@@ -1,0 +1,123 @@
+{
+  "taskId": "TASK-20261116-869FD225",
+  "suites": [
+    {
+      "reportWrittenAt": "2026-11-17T00:06:23.9910192+09:00",
+      "skipped": 0,
+      "name": "SharedGatewayMigrationTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 1
+    },
+    {
+      "reportWrittenAt": "2026-11-17T00:02:54.5791968+09:00",
+      "skipped": 0,
+      "name": "SharedGatewayPointsTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 4
+    },
+    {
+      "reportWrittenAt": "2026-11-17T00:03:32.8333628+09:00",
+      "skipped": 0,
+      "name": "UnifiedCollectionIntegrationTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 10
+    },
+    {
+      "reportWrittenAt": "2026-11-17T00:00:40.3057605+09:00",
+      "skipped": 0,
+      "name": "SensorProfileTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 3
+    },
+    {
+      "reportWrittenAt": "2026-11-17T00:01:51.3197667+09:00",
+      "skipped": 0,
+      "name": "ReadOnlyTransportTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 19
+    },
+    {
+      "reportWrittenAt": "2026-11-16T23:59:21.5980554+09:00",
+      "skipped": 0,
+      "name": "PointTypeRegistryTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 133
+    },
+    {
+      "reportWrittenAt": "2026-11-17T00:01:04.3897699+09:00",
+      "skipped": 0,
+      "name": "CurrentProtocolMaintenanceTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 9
+    },
+    {
+      "reportWrittenAt": "2026-11-17T00:00:38.2542858+09:00",
+      "skipped": 0,
+      "name": "AgvNavigationIntegrationTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 27
+    },
+    {
+      "reportWrittenAt": "2026-11-16T23:59:19.3854902+09:00",
+      "skipped": 0,
+      "name": "AdapterPointDirectionTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 2
+    },
+    {
+      "reportWrittenAt": "2026-11-16T23:59:19.5337345+09:00",
+      "skipped": 0,
+      "name": "ApplicationAdapterRoutingTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 1
+    },
+    {
+      "reportWrittenAt": "2026-11-16T23:59:21.4285192+09:00",
+      "skipped": 0,
+      "name": "PointMessageTransportTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 5
+    },
+    {
+      "reportWrittenAt": "2026-11-16T23:59:20.5845311+09:00",
+      "skipped": 0,
+      "name": "CollectionMqttTransportTest",
+      "failures": 0,
+      "errors": 0,
+      "tests": 2
+    }
+  ],
+  "tests": 216.0,
+  "failures": 0.0,
+  "errors": 0.0,
+  "skipped": 0.0,
+  "frontendTypeCheckPassed": true,
+  "frontendBuildPassed": true,
+  "backendPackagePassed": true,
+  "productionHardwareUsed": false,
+  "finalDashboardRegression": {
+    "name": "sensorBindingsShareOneBusHonorThePeriodAndKeepUnselectedUnitsAndHistorySeparate",
+    "failures": 0,
+    "note": "Additional targeted rerun after showing unconnected gateways on dashboard",
+    "tests": 1,
+    "errors": 0
+  },
+  "finalRunnerCleanupRegression": {
+    "remainingTaskContainers": 0,
+    "tests": 4,
+    "failures": 0,
+    "tmpfsDataDirectories": true,
+    "errors": 0
+  }
+}

@@ -19,6 +19,8 @@ mybatis-plus:
     banner: false
 
 cayleywcs:
+  program:
+    root: ${java.io.tmpdir}/wcs-program-test-${random.uuid}
   telemetry:
     reconcile-ms: 3600000
     tick-ms: 3600000

@@ -11,15 +11,11 @@ import com.cayleywcs.audit.entity.ConnectionLogEntity;
 import com.cayleywcs.audit.entity.MessageLogEntity;
 import com.cayleywcs.audit.mapper.ConnectionLogMapper;
 import com.cayleywcs.audit.mapper.MessageLogMapper;
-import com.cayleywcs.task.TaskRecoveryScheduler;
 import com.cayleywcs.task.TaskService;
 import com.cayleywcs.task.TaskStatus;
 import com.cayleywcs.task.entity.TaskChainEntity;
 import com.cayleywcs.task.entity.TaskEntity;
 import com.cayleywcs.task.mapper.TaskMapper;
-import com.cayleywcs.task.orchestrate.ChainService;
-import com.cayleywcs.task.orchestrate.ChainStatus;
-import com.cayleywcs.task.orchestrate.TaskOrchestrator;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -41,13 +37,7 @@ class RecoveryAndStatsTest {
 
 
     @Autowired
-    private TaskRecoveryScheduler recoveryScheduler;
-    @Autowired
-    private TaskOrchestrator orchestrator;
-    @Autowired
     private TaskService taskService;
-    @Autowired
-    private ChainService chainService;
     @Autowired
     private TaskMapper taskMapper;
     @Autowired
@@ -98,111 +88,6 @@ class RecoveryAndStatsTest {
                     .eq("\"id\"", t.getId()).set("\"status\"", status));
         }
         return taskService.getById(t.getId());
-    }
-
-    @Test
-    void autoRetryReschedulesFailedStandaloneTask() {
-        ApplicationEntity app = newApp("REC-AUTO", "auto_retry", 2, 0);
-        TaskEntity t = newTask(app.getId(), "REC-1", TaskStatus.FAILED);
-        ageTask(t.getId()); // 退避到点（测试配置大退避防自动抢跑）
-        fixtureApplicationService.updateWorkMode(app.getId(),"paused");
-        fixtureConnections.open(app.getId());
-
-        recoveryScheduler.runOnce();
-
-        TaskEntity after = taskService.getById(t.getId());
-        assertThat(after.getStatus()).isEqualTo(TaskStatus.PENDING);
-        assertThat(after.getRetry_count()).isEqualTo(1L);
-        assertThat(after.getHandshake_step()).isEqualTo("CREATED");
-    }
-
-    @Test
-    void manualPolicyKeepsFailedTerminal() {
-        ApplicationEntity app = newApp("REC-MANUAL", "manual", 5, 0);
-        TaskEntity t = newTask(app.getId(), "REC-2", TaskStatus.FAILED);
-
-        recoveryScheduler.runOnce();
-
-        assertThat(taskService.getById(t.getId()).getStatus()).isEqualTo(TaskStatus.FAILED);
-    }
-
-    @Test
-    void exhaustedRetryStaysFailed() {
-        ApplicationEntity app = newApp("REC-EXH", "auto_retry", 1, 0);
-        TaskEntity t = newTask(app.getId(), "REC-3", TaskStatus.FAILED);
-        taskMapper.update(null, new UpdateWrapper<TaskEntity>()
-                .eq("\"id\"", t.getId())
-                .set("\"retry_count\"", 1) // 已重试 1 次 = 上限
-                .set("\"last_update_time\"", LocalDateTime.now().minusMinutes(30))); // 退避已到点仍不得重试
-
-        recoveryScheduler.runOnce();
-
-        assertThat(taskService.getById(t.getId()).getStatus()).isEqualTo(TaskStatus.FAILED);
-    }
-
-    @Test
-    void backoffNotDueSkipsRetry() {
-        ApplicationEntity app = newApp("REC-BACKOFF", "auto_retry", 3, 0);
-        TaskEntity t = newTask(app.getId(), "REC-4", TaskStatus.FAILED); // last_update_time=刚刚，10min 退避未到点
-
-        recoveryScheduler.runOnce();
-
-        assertThat(taskService.getById(t.getId()).getStatus())
-                .as("退避未到点不得重派").isEqualTo(TaskStatus.FAILED);
-    }
-
-    @Test
-    void chainSegmentAutoRetriesThenFailsChainWhenExhausted() throws Exception {
-        ApplicationEntity app = newApp("REC-CHAIN", "auto_retry", 2, 0);
-        TaskChainEntity chain = chainService.dispatchChain(new ChainService.ChainDispatchRequest(
-                "REC-CHAIN-1", 0L, null, "", null, List.of(
-                new ChainService.ChainSegment(1L, app.getId(), null, "1",
-                        1L, 2L, 3L, 1L, 4L, 5L, 1L, null))), 0L);
-        // 等物化（自动编排器也在跑）
-        for (int i = 0; i < 50 && chainService.tasksOf(chain.getId()).isEmpty(); i++) {
-            orchestrator.runOnce();
-            Thread.sleep(20);
-        }
-        TaskEntity seg = chainService.tasksOf(chain.getId()).get(0);
-        fixtureApplicationService.updateWorkMode(app.getId(),"paused");
-        fixtureConnections.open(app.getId());
-
-        // 段失败（未耗尽、退避到点）→ 编排器自动重派，链保持非终态
-        taskMapper.update(null, new UpdateWrapper<TaskEntity>()
-                .eq("\"id\"", seg.getId())
-                .set("\"status\"", TaskStatus.FAILED)
-                .set("\"last_update_time\"", LocalDateTime.now().minusMinutes(30)));
-        orchestrator.runOnce();
-        TaskEntity after = taskService.getById(seg.getId());
-        assertThat(after.getStatus()).isEqualTo(TaskStatus.PENDING);
-        assertThat(after.getRetry_count()).isEqualTo(1L);
-        assertThat(ChainStatus.terminal(chainService.getById(chain.getId()).getStatus())).isFalse();
-
-        // 段失败且耗尽 → 链 failed（转人工）
-        taskMapper.update(null, new UpdateWrapper<TaskEntity>()
-                .eq("\"id\"", seg.getId())
-                .set("\"status\"", TaskStatus.FAILED)
-                .set("\"retry_count\"", 2)
-                .set("\"last_update_time\"", LocalDateTime.now().minusMinutes(30)));
-        orchestrator.runOnce();
-        assertThat(chainService.getById(chain.getId()).getStatus()).isEqualTo(ChainStatus.FAILED);
-    }
-
-    @Test
-    void staleInFlightTaskFailsWithAlarm() {
-        ApplicationEntity app = newApp("REC-STALE", "manual", 0, 1); // 停滞阈值 1s
-        TaskEntity t = newTask(app.getId(), "REC-5", TaskStatus.PENDING);
-        taskMapper.update(null, new UpdateWrapper<TaskEntity>()
-                .eq("\"id\"", t.getId())
-                .set("\"status\"", TaskStatus.EXECUTING)
-                .set("\"last_update_time\"", LocalDateTime.now().minusSeconds(60)));
-
-        recoveryScheduler.runOnce();
-
-        assertThat(taskService.getById(t.getId()).getStatus()).isEqualTo(TaskStatus.FAILED);
-        assertThat(alarmService.listActive(app.getId()))
-                .anySatisfy(a -> assertThat(a.getFault_code())
-                        .isEqualTo(TaskRecoveryScheduler.FAULT_CODE_TASK_STALE));
     }
 
     @Test
@@ -274,13 +159,13 @@ class RecoveryAndStatsTest {
         long appId = 88803L;
         com.cayleywcs.support.PublishedDeviceFixtures.ensure(fixtureProtocols,fixtureApps,appId,"stacker");
         alarmService.raise(appId, -1L, "error", "连接断开", "s");
-        alarmService.raise(appId, TaskRecoveryScheduler.FAULT_CODE_TASK_STALE, "error", "任务停滞", "s");
+        alarmService.raise(appId, -4L, "error", "任务停滞", "s");
 
         alarmService.clearCommAlarms(appId);
 
         var active = alarmService.listActive(appId);
         assertThat(active).hasSize(1);
-        assertThat(active.get(0).getFault_code()).isEqualTo(TaskRecoveryScheduler.FAULT_CODE_TASK_STALE);
+        assertThat(active.get(0).getFault_code()).isEqualTo(-4L);
     }
 
     @Test

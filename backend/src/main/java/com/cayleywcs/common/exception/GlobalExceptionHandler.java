@@ -45,4 +45,9 @@ public class GlobalExceptionHandler {
         log.error("Unhandled exception", ex);
         return ApiResponse.error(ErrorCode.INTERNAL_ERROR.message(), ErrorCode.INTERNAL_ERROR.code());
     }
+
+    @ExceptionHandler(org.springframework.web.servlet.resource.NoResourceFoundException.class)
+    public ApiResponse<Void> handleMissingEndpoint(Exception ex) {
+        return ApiResponse.error("接口不存在或已退役",404);
+    }
 }

@@ -30,7 +30,10 @@ public class ManagedConnection {
     private volatile Set<Integer> lastErrorCodes = Collections.emptySet();
     private final AtomicInteger retryCount = new AtomicInteger(0);
     private volatile Map<String, Object> latest = new LinkedHashMap<>();
+    private volatile com.cayleywcs.adapter.FaultFeedback faults=com.cayleywcs.adapter.FaultFeedback.unsupported();
     private volatile ScheduledFuture<?> workerFuture;
+    private volatile com.cayleywcs.collection.CollectionRuntime collection;
+    private volatile long nextHeartbeatAt;
 
     public ManagedConnection(ApplicationEntity application, ProtocolEntity protocol,
                              List<ProtocolPointEntity> points, ProtocolAdapter adapter) {
@@ -67,6 +70,10 @@ public class ManagedConnection {
     public ProtocolAdapter adapter() {
         return adapter;
     }
+    public com.cayleywcs.collection.CollectionRuntime collection(){return collection;}
+    public void collection(com.cayleywcs.collection.CollectionRuntime value){collection=value;}
+    public long nextHeartbeatAt(){return nextHeartbeatAt;}
+    public void nextHeartbeatAt(long value){nextHeartbeatAt=value;}
 
     public AdapterContext context() {
         return context;
@@ -116,6 +123,8 @@ public class ManagedConnection {
         this.latest = latest;
     }
 
+    public void setFaults(com.cayleywcs.adapter.FaultFeedback faults) { this.faults=faults; }
+
     public ScheduledFuture<?> workerFuture() {
         return workerFuture;
     }
@@ -134,7 +143,8 @@ public class ManagedConnection {
                 state.name(),
                 lastHeartbeatAt,
                 retryCount.get(),
-                state==ConnectionState.RUNNING?latest:null
+                state==ConnectionState.RUNNING?latest:null,
+                state==ConnectionState.RUNNING?faults:com.cayleywcs.adapter.FaultFeedback.unknown(faults.source())
         );
     }
 }

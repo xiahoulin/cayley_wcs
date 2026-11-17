@@ -73,6 +73,8 @@ public class ConnectionManager {
     /** 正在建连的 appId：串行化同一应用的并发 open（恢复器启动线程 vs 周期对账 vs 用户请求），防双 open 泄槽/孤儿 worker。 */
     private final Set<Long> opening = ConcurrentHashMap.newKeySet();
     private ProtocolContractService contracts;
+    @Autowired @Lazy private com.cayleywcs.device.agv.SeerProtocolService seerProtocols;
+    @Autowired(required=false) @Lazy private com.cayleywcs.collection.CollectionService collections;
     private DeviceExecutionCoordinator coordinator;
     private TaskExecutionService execution;
 
@@ -169,10 +171,15 @@ public class ConnectionManager {
                 }
                 transition(mc, ConnectionState.CONNECTED, "connected");
                 defensiveClearResetPulse(mc); // 崩溃可能遗留 cmd_ResetFault 高电平，建连成功后防御性写 0
-                mc.markHeartbeat(System.currentTimeMillis());
                 connections.put(appId, mc);
+                try {
+                    refreshFeedback(mc);
+                    transition(mc, ConnectionState.RUNNING, "status verified");
+                } catch(RuntimeException ex) {
+                    mc.adapter().disconnect();
+                    transition(mc, ConnectionState.DISCONNECTED, "initial status failed: "+ex.getMessage());
+                }
                 startWorker(mc);
-                transition(mc, ConnectionState.RUNNING, "running");
                 ok = true;
                 return mc.snapshot();
             } finally {
@@ -266,6 +273,16 @@ public class ConnectionManager {
     public boolean isOpen(Long appId) {
         return connections.containsKey(appId);
     }
+    public void reloadCollection(Long appId) {
+        if(collections==null)return;
+        coordinator.exclusive(appId,()->{
+            var mc=connections.get(appId);if(mc!=null){installCollection(mc,collections.plan(mc.application(),mc.adapter()));mc.setLatest(Map.of());}
+            return null;
+        });
+    }
+    public Map<String,Map<String,Object>> collectionSamples(Long appId) {
+        var mc=connections.get(appId);return mc==null || mc.collection()==null?Map.of():mc.collection().samples();
+    }
 
     /** 手动读取单点（读 + 报文留存），供联调与前端连接监控页。 */
     public Object readPoint(Long appId, String field) {
@@ -335,6 +352,16 @@ public class ConnectionManager {
 
     public Map<String,Object> responsePayload(Long appId) {
         ManagedConnection mc=require(appId);
+        if("sensor_gateway".equals(mc.application().getDevice_type()))return coordinator.exclusive(appId,()->{
+            ensureCurrent(mc);
+            var points=mc.points().stream().filter(p->"response".equals(p.getDirection()) && "business".equals(p.getPoint_scope())).toList();
+            var raw=mc.adapter().readAll(points);var values=new LinkedHashMap<String,Object>();
+            for(var p:points) {
+                Object value=DataCodec.decode(mc.protocol().getProtocol_type(),p.getData_type(),raw.get(p.getField_name()));values.put(p.getField_name(),value);
+                if(auditService!=null)auditService.writeMessageLog(appId,"read",p.getField_name(),p.getAddress(),String.valueOf(value),"{}");
+            }
+            return values;
+        });
         Map<String,Object> response=new LinkedHashMap<>();
         for (ProtocolPointEntity point:mc.points()) {
             if (contracts==null || ("response".equals(point.getDirection()) && "business".equals(point.getPoint_scope())))
@@ -346,8 +373,16 @@ public class ConnectionManager {
     public Map<String,Object> validatedResponsePayload(Long appId) {
         return coordinator.exclusive(appId,()->{
             ManagedConnection mc=require(appId); ensureCurrent(mc);
-            return contracts.validateResponse(mc.application(),responsePayload(appId));
+            return validateMonitor(mc,responsePayload(appId));
         });
+    }
+
+    private Map<String,Object> validateMonitor(ManagedConnection mc,Map<String,Object> values) {
+        if(seerProtocols==null || !seerProtocols.independent(mc.application()))return contracts.validateResponse(mc.application(),values);
+        Map<String,Object> normalized=new LinkedHashMap<>();
+        for(var p:mc.points())if("business".equals(p.getPoint_scope()) && "response".equals(p.getDirection()))
+            normalized.put(p.getField_name(),PointContractValidator.value("tcp",p,values.get(p.getField_name()),4225));
+        return normalized;
     }
 
     public Map<String,Object> readPayload(Long appId,Map<String,Object> selector) {
@@ -478,19 +513,24 @@ public class ConnectionManager {
 
     // ===== 看门狗调用：检测心跳失活并自动重连；FAILED 且期望 open 则冷却后 rearm（M12 自愈）=====
     public void runWatchdogOnce() {
-        long now = System.currentTimeMillis();
         for (ManagedConnection mc : connections.values()) {
-            ConnectionState state = mc.state();
-            if (state == ConnectionState.RUNNING || state == ConnectionState.CONNECTED) {
-                if (now - mc.lastHeartbeatAt() > heartbeatStaleMs) {
-                    transition(mc, ConnectionState.DISCONNECTED, "heartbeat stale");
-                }
+            if(coordinator!=null)coordinator.exclusive(mc.application().getId(),()->{watchdogLocked(mc);return null;});
+            else watchdogLocked(mc);
+        }
+    }
+    private void watchdogLocked(ManagedConnection mc) {
+        if(connections.get(mc.application().getId())!=mc)return;
+        long now = System.currentTimeMillis();
+        ConnectionState state = mc.state();
+        if (state == ConnectionState.RUNNING || state == ConnectionState.CONNECTED) {
+            if (now - mc.lastHeartbeatAt() > heartbeatStaleMs) {
+                transition(mc, ConnectionState.DISCONNECTED, "heartbeat stale");
             }
-            if (mc.state() == ConnectionState.DISCONNECTED) {
-                attemptReconnect(mc);
-            } else if (mc.state() == ConnectionState.FAILED) {
-                rearmOrReleaseFailed(mc, now);
-            }
+        }
+        if (mc.state() == ConnectionState.DISCONNECTED) {
+            attemptReconnect(mc);
+        } else if (mc.state() == ConnectionState.FAILED) {
+            rearmOrReleaseFailed(mc, now);
         }
     }
 
@@ -554,15 +594,19 @@ public class ConnectionManager {
             mc.adapter().disconnect();
             connectWithTimeout(mc);
             defensiveClearResetPulse(mc);
-            mc.markHeartbeat(System.currentTimeMillis());
+            refreshFeedback(mc);
             mc.retryCount().set(0);
             transition(mc, ConnectionState.RUNNING, "reconnected");
         } catch (Exception ex) {
+            try {mc.adapter().disconnect();}catch(RuntimeException ignored){}
             transition(mc, ConnectionState.DISCONNECTED, "reconnect failed: " + ex.getMessage());
         }
     }
 
     private void connectWithTimeout(ManagedConnection mc) {
+        // Configuration reload may be an after-commit callback with DB resources still bound
+        // to the caller; compile here so a transport thread never waits on that caller's row lock.
+        if(collections!=null)installCollection(mc,collections.plan(mc.application(),mc.adapter()));
         Future<?> future = connectPool.submit(() -> {
             mc.adapter().connect(mc.context());
             return null;
@@ -587,7 +631,7 @@ public class ConnectionManager {
     }
 
     private void startWorker(ManagedConnection mc) {
-        long interval = mc.application().getHeartbeat_interval_ms() == null
+        long interval = collections!=null?500L:mc.application().getHeartbeat_interval_ms() == null
                 ? 5000L : Math.max(500L, mc.application().getHeartbeat_interval_ms());
         var future = workerPool.scheduleWithFixedDelay(() -> pollOnce(mc), interval, interval, TimeUnit.MILLISECONDS);
         mc.setWorkerFuture(future);
@@ -619,19 +663,7 @@ public class ConnectionManager {
                 transition(mc, ConnectionState.DISCONNECTED, "adapter not connected");
                 return;
             }
-            mc.adapter().heartbeat();
-            Map<String, Object> snap = mc.adapter().readAll(mc.points());
-            ensureCurrent(mc);
-            if (contracts!=null) {
-                Map<String,Object> business=new LinkedHashMap<>();
-                for (var point:mc.points()) if ("business".equals(point.getPoint_scope()) && "response".equals(point.getDirection()))
-                    business.put(point.getField_name(),snap.get(point.getField_name()));
-                Map<String,Object> normalized=contracts.validateResponse(mc.application(),business);
-                snap=new LinkedHashMap<>(snap); snap.putAll(normalized);
-            }
-            mc.setLatest(snap);
-            mc.markHeartbeat(System.currentTimeMillis());
-            detectFaultEdge(mc, snap);
+            refreshFeedback(mc);
             if (mc.state() != ConnectionState.RUNNING) {
                 transition(mc, ConnectionState.RUNNING, "poll ok");
             }
@@ -641,63 +673,54 @@ public class ConnectionManager {
         }
     }
 
-    /** 故障码边沿检测：status_ErrorCode 变化即发布事件（报警监听在 M5 联动）。支持标量(仿真)和数组(真实PLC ARRAY[1..60])。 */
-    private void detectFaultEdge(ManagedConnection mc, Map<String, Object> snap) {
-        Object err = snap.get("status_ErrorCode");
-        Set<Integer> currentCodes = extractFaultCodes(err);
-        Set<Integer> prevCodes = mc.lastErrorCodes();
-
-        if (!currentCodes.equals(prevCodes)) {
-            mc.setLastErrorCodes(currentCodes);
-            if (eventPublisher != null) {
-                Long appId = mc.application().getId();
-                Long protocolId = mc.protocol().getId();
-                // 新增故障码 → 逐个 raise
-                for (int code : currentCodes) {
-                    if (!prevCodes.contains(code)) {
-                        eventPublisher.publishEvent(new FaultDetectedEvent(appId, protocolId, code));
-                    }
-                }
-                // 消失故障码 → 逐个精确解除（支持多故障部分恢复，不再等全清才清警）
-                for (int code : prevCodes) {
-                    if (!currentCodes.contains(code)) {
-                        eventPublisher.publishEvent(new FaultClearedEvent(appId, protocolId, code));
-                    }
-                }
+    private void refreshFeedback(ManagedConnection mc) {
+        ensureCurrent(mc);
+        if(collections!=null) {
+            if(mc.collection()==null || mc.collection().epoch()!=collections.epoch(mc.application().getId()))installCollection(mc,collections.plan(mc.application(),mc.adapter()));
+            long now=System.currentTimeMillis();
+            if(now>=mc.nextHeartbeatAt()) {
+                mc.adapter().heartbeat();mc.nextHeartbeatAt(now+Math.max(500,mc.application().getHeartbeat_interval_ms()==null?5000:mc.application().getHeartbeat_interval_ms()));
             }
+            mc.collection().poll(mc.adapter());
+            if(!mc.adapter().isConnected())throw new WcsException(4222,"采集连接已断开");
+            ensureCurrent(mc);mc.setLatest(mc.collection().values(mc.protocol().getId()));mc.setFaults(mc.collection().faults());mc.markHeartbeat(System.currentTimeMillis());
+            publishCollectionFaults(mc);return;
+        }
+        mc.adapter().heartbeat();
+        Map<String,Object> snap=mc.adapter().readAll(mc.points());
+        ensureCurrent(mc);
+        if(contracts!=null) {
+            Map<String,Object> business=new LinkedHashMap<>();
+            for(var point:mc.points())if("business".equals(point.getPoint_scope()) && "response".equals(point.getDirection()))
+                business.put(point.getField_name(),snap.get(point.getField_name()));
+            Map<String,Object> normalized=validateMonitor(mc,business);
+            snap=new LinkedHashMap<>(snap);snap.putAll(normalized);
+        }
+        var faults=mc.adapter().readFaults(snap);
+        ensureCurrent(mc);
+        mc.setLatest(snap);mc.setFaults(faults);mc.markHeartbeat(System.currentTimeMillis());
+        if(faults.valid()) {
+            // Admission guards keep using raw critical codes, regardless of display configuration.
+            var raw=new java.util.LinkedHashSet<Integer>();
+            for(var signal:faults.signals())if(("fatal".equals(signal.severity()) || "error".equals(signal.severity())) && signal.code()<=Integer.MAX_VALUE)
+                raw.add((int)signal.code());
+            mc.setLastErrorCodes(raw);
+            if(eventPublisher!=null)eventPublisher.publishEvent(new com.cayleywcs.connection.event.DeviceFaultFeedbackEvent(mc.application().getId(),faults));
         }
     }
 
-    /** 从轮询值提取非零故障码集合。支持标量(仿真器)、List(数组解码后)、数组。 */
-    private static Set<Integer> extractFaultCodes(Object err) {
-        if (err == null) {
-            return Collections.emptySet();
+    private void installCollection(ManagedConnection mc,com.cayleywcs.adapter.CollectionContract.Plan plan) {
+        mc.adapter().configureCollection(plan);
+        mc.collection(new com.cayleywcs.collection.CollectionRuntime(plan));
+    }
+
+    private void publishCollectionFaults(ManagedConnection mc) {
+        var faults=mc.collection().faults();
+        if(faults.valid()) {
+            var raw=new java.util.LinkedHashSet<Integer>();for(var signal:faults.signals())if(("fatal".equals(signal.severity()) || "error".equals(signal.severity())) && signal.code()<=Integer.MAX_VALUE)raw.add((int)signal.code());
+            mc.setLastErrorCodes(raw);
+            if(eventPublisher!=null)eventPublisher.publishEvent(new com.cayleywcs.connection.event.DeviceFaultFeedbackEvent(mc.application().getId(),faults));
         }
-        if (err instanceof Number n) {
-            int code = n.intValue();
-            return code == 0 ? Collections.emptySet() : Set.of(code);
-        }
-        if (err instanceof Collection<?> coll) {
-            Set<Integer> codes = new java.util.LinkedHashSet<>();
-            for (Object elem : coll) {
-                int code = elem instanceof Number num ? num.intValue() : 0;
-                if (code != 0) {
-                    codes.add(code);
-                }
-            }
-            return codes;
-        }
-        if (err instanceof Object[] arr) {
-            Set<Integer> codes = new java.util.LinkedHashSet<>();
-            for (Object elem : arr) {
-                int code = elem instanceof Number num ? num.intValue() : 0;
-                if (code != 0) {
-                    codes.add(code);
-                }
-            }
-            return codes;
-        }
-        return Collections.emptySet();
     }
 
     private void transition(ManagedConnection mc, ConnectionState to, String detail) {

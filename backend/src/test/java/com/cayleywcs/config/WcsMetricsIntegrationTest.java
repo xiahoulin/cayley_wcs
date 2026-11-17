@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.cayleywcs.auth.JwtService;
 import com.cayleywcs.auth.JwtUser;
-import com.cayleywcs.task.TaskEngine;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
@@ -27,7 +27,7 @@ class WcsMetricsIntegrationTest {
 
     @LocalServerPort private int port;
     @Autowired private JwtService jwtService;
-    @Autowired private TaskEngine taskEngine;
+
     @Autowired private WebhookBacklogMetrics backlog;
 
     @Test
@@ -41,13 +41,11 @@ class WcsMetricsIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"appId\":99779,\"fromMillis\":0,\"toMillis\":0}"))
                 .build();
         assertThat(HTTP.send(stats, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
-        taskEngine.tick();
+
         backlog.sample();
 
         assertMeasurement(token, "/actuator/metrics/wcs.query.http.duration?tag=operation:task-summary");
-        assertMeasurement(token, "/actuator/metrics/wcs.scheduler.duration?tag=job:task-engine");
         assertMeasurement(token, "/actuator/metrics/wcs.webhook.pending");
-        assertMeasurement(token, "/actuator/metrics/wcs.task.worker.active");
     }
 
     private void assertMeasurement(String token, String path) throws Exception {

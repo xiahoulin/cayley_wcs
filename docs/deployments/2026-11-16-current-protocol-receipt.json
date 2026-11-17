@@ -1,0 +1,46 @@
+{
+  "taskId": "TASK-20261116-45583420",
+  "backendImage": "cayley_wcs-backend:current-protocol-20261116",
+  "frontendImage": "cayley_wcs-frontend:current-protocol-20261116",
+  "backendContainer": "53c44043ec2ae1d6735989cdddb8b836f4d33cf6998cf9a1c04080cac4e640a1",
+  "frontendContainer": "cb3e4ca649d54bb8e21720befa6b9e8d93495236854929633213d58c73151321",
+  "backendStartedAt": "2026-11-16T07:08:49.127371086Z",
+  "frontendStartedAt": "2026-11-16T07:15:02.938062136Z",
+  "backendHealthy": true,
+  "frontendStatus": 200,
+  "postgresRedisContainersPreserved": true,
+  "configurationPreserved": true,
+  "runtimeSettingsPreserved": true,
+  "configurationDigests": {
+    "wcs_application": "ee65f2861f5d801403d25586cb1ebfbc",
+    "wcs_protocol": "993f04042cdbd646b1479d6005ccfce9",
+    "wcs_protocol_point": "0f1977c67b791d68fb35796d918bea5c",
+    "wcs_protocol_revision": "a017d6dd0e7771ed94d6cc6a9a94c42a",
+    "wcs_seer_function_binding": "a1f64d13c212726e6a2adcd34ba7f891",
+    "wcs_program": "1bc4a79f07c1f8a67e064aff76953b4e",
+    "wcs_program_parameter": "4ac8ec3d3925063c36921cf1a7a90457",
+    "wcs_fault_code": "57bf5541844574a6caa6f82728cff32b",
+    "wcs_app_binding": "1e539f5fd176df038668122f1fb58751"
+  },
+  "schemaChanged": false,
+  "databaseBackup": false,
+  "rawRuntimeMetadataComparison": false,
+  "runtimeSettingsVerification": {
+    "basis": "original effective Compose configuration and installed image environment, excluding only the new image override",
+    "checks": {
+      "backendEnvironment": true,
+      "backendMemory": true,
+      "backendCpu": true,
+      "backendPids": true,
+      "backendPorts": true,
+      "backendMounts": true,
+      "frontendEnvironment": true,
+      "frontendMemory": true,
+      "frontendCpu": true,
+      "frontendPids": true,
+      "frontendPorts": true,
+      "frontendMounts": true
+    }
+  },
+  "finalFrontendOverlayFix": true
+}

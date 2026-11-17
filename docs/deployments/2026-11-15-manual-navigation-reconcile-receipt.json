@@ -1,0 +1,32 @@
+{
+  "taskId": "TASK-20261115-E06CBF32",
+  "backendImage": "cayley_wcs-backend:manual-nav-reconcile-20261115",
+  "frontendImage": "cayley_wcs-frontend:nav-path-wait-20261113",
+  "frontendChanged": false,
+  "backendStartedAt": "2026-11-15T09:11:23.557348105Z",
+  "frontendStartedAt": "2026-11-15T09:11:23.870783472Z",
+  "containerHealth": "healthy",
+  "testsRun": false,
+  "testPolicy": "User explicitly requested no tests",
+  "databaseMigration": false,
+  "fullDatabaseBackup": false,
+  "physicalMotionCommandsSent": 0,
+  "volumesEnvironmentPortsResourcesUnchanged": true,
+  "databaseContainersRestarted": false,
+  "artifact": {
+    "jarSha256": "a06c13db533ce7c95a0f3141d7a091086df68c3e4a9fbc7f50e5147ff237b3a4",
+    "backendChanged": [
+      "BOOT-INF/classes/com/cayleywcs/device/agv/impl/AgvNavigationServiceImpl.class",
+      "BOOT-INF/classes/com/cayleywcs/program/ProgramApplicationLease.class",
+      "BOOT-INF/classes/com/cayleywcs/program/ProgramNavigationReconciler.class",
+      "BOOT-INF/classes/com/cayleywcs/program/ProgramProtocolExecutor.class"
+    ],
+    "frontendChanged": false,
+    "testsRun": false
+  },
+  "runtimeRecovery": {
+    "oldContainerExitEventMissing": true,
+    "targetedOldWcsRuntimeCleanup": true,
+    "otherProjectsRestarted": false
+  }
+}

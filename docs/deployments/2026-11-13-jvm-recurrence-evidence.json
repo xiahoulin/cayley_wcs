@@ -1,0 +1,68 @@
+{
+  "crash": {
+    "exitCode": 134,
+    "oomKilled": false,
+    "jre": "Temurin-25.0.5+8",
+    "startedAt": "2026-11-13T04:00:35.069451728Z",
+    "finishedAt": "2026-11-13T04:02:50.580129386Z",
+    "elapsedAtCrashSeconds": 106.397241,
+    "thread": "C2 CompilerThread0",
+    "nativeFailure": "assembler_x86.cpp:1175 ShouldNotReachHere",
+    "nativeFrame": "Assembler::locate_operand",
+    "compilationTarget": "org.apache.plc4x.java.spi.codegen.io.DataReaderSimpleUnsignedByte::read",
+    "hsErrSha256": "4B530A0755A7363F569144F9BC11E768D48F69F39AFFDF4236C5573FF4212DB2",
+    "replayBytes": 2263877,
+    "replaySha256": "58D696BF5B9B1F62EB6DB3173A163CD9F7AC899DA4D9E842DA2DF9435897F619",
+    "rootCauseResolved": false,
+    "recoveryAction": "docker start cayleywcs-backend",
+    "imageAndJvmConfigurationChanged": false
+  },
+  "recovery": {
+    "result": "FAIL",
+    "samples": [
+      {
+        "sample": 1,
+        "at": "2026-11-13 14:35:14",
+        "startedAt": "2026-11-13T05:34:49.07452809Z",
+        "image": "cayley_wcs-backend:navigation-admission-20261113",
+        "healthy": true,
+        "agvConnected": true,
+        "navigationUnlocked": true,
+        "failedRunLeaseAbsent": true,
+        "frontendAvailable": true
+      },
+      {
+        "sample": 2,
+        "at": "2026-11-13 14:35:34",
+        "startedAt": "2026-11-13T05:34:49.07452809Z",
+        "image": "cayley_wcs-backend:navigation-admission-20261113",
+        "healthy": true,
+        "agvConnected": true,
+        "navigationUnlocked": true,
+        "failedRunLeaseAbsent": true,
+        "frontendAvailable": true
+      },
+      {
+        "sample": 3,
+        "at": "2026-11-13 14:35:54",
+        "startedAt": "2026-11-13T05:34:49.07452809Z",
+        "image": "cayley_wcs-backend:navigation-admission-20261113",
+        "healthy": true,
+        "agvConnected": true,
+        "navigationUnlocked": true,
+        "failedRunLeaseAbsent": true,
+        "frontendAvailable": true
+      }
+    ],
+    "physicalMotionCommandsSent": 0,
+    "limitation": "Backend crashed again at 14:36:24 JST after restart. Recovery failed; JVM root cause unresolved.",
+    "subsequentCrash": {
+      "exitCode": 134,
+      "hsErrSha256": "05856286EC0CFDA47F14F00C0432B45B28E6E4B0340FB5461E92E3468BCB892D",
+      "replaySha256": "58D696BF5B9B1F62EB6DB3173A163CD9F7AC899DA4D9E842DA2DF9435897F619",
+      "finishedAt": "2026-11-13T05:36:24.778167387Z",
+      "nativeFrame": "PhaseIdealLoop::split_thru_phi",
+      "oomKilled": false
+    }
+  }
+}

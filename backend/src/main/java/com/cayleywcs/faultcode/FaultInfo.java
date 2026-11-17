@@ -12,7 +12,7 @@ public record FaultInfo(
         boolean known
 ) {
     public static FaultInfo unknown(long code) {
-        return new FaultInfo(code, "error", "未知故障",
-                "未知故障，故障码=" + code + "，请联系维护", "请在故障码表中维护该编码", false);
+        return new FaultInfo(code, "info", "未配置设备码",
+                "设备反馈码尚未配置：" + code, "请在该应用的故障码模块中维护", false);
     }
 }

@@ -3,6 +3,7 @@ server {
     server_name _;
     root /usr/share/nginx/html;
     index index.html;
+    client_max_body_size 4m;
 
     # 后端 REST：/api/* 去掉前缀转发到后端根路径
     location /api/ {

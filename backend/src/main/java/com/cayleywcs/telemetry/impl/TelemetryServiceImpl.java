@@ -147,7 +147,7 @@ public class TelemetryServiceImpl implements TelemetryService {
             sample.put("metric",metric); sample.put("unit",SensorProfile.unit(metric)); sample.put("ageMs",age==Long.MAX_VALUE?null:age);
             sample.put("sourceQuality",sample.getOrDefault("quality","UNKNOWN"));
             if(age==Long.MAX_VALUE)sample.put("quality","UNKNOWN");
-            else if(age>SensorProfile.STALE_MS || !activeUnits.contains(block.unit()))sample.put("quality","STALE");
+            else if(age>polling.staleAfterMs(id) || !activeUnits.contains(block.unit()))sample.put("quality","STALE");
             sample.put("lastGood",good.get(metric));
             decorated.put(metric,sample);
         }

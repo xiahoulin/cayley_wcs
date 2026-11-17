@@ -13,7 +13,7 @@ import java.util.Set;
 
 /** Explicit driver contracts for the implemented device families. Reserved dictionary types are excluded. */
 public final class DevicePointTemplates {
-    public static final Set<String> CODES = Set.of("stacker", "conveyor", "lift", "auto_door", "agv", "vibration_sensor", "noise_sensor", "infrared_sensor");
+    public static final Set<String> CODES = Set.of("stacker", "conveyor", "lift", "auto_door", "agv", "sensor_gateway", "vibration_sensor", "noise_sensor", "infrared_sensor");
     public static final List<String> STACKER_REQUEST = List.of("cmd_TaskType", "cmd_TakeCoor_Row", "cmd_TakeCoor_Column", "cmd_TakeCoor_Floor", "cmd_PutCoor_Row", "cmd_PutCoor_Column", "cmd_PutCoor_Floor", "cmd_PortNum");
     public static final List<String> STACKER_RESPONSE = List.of("status_Mode", "status_Task", "status_TaskTypeFeedback", "status_CurrentColumnNum", "status_CurrentFloorNum", "status_Speed_Lift", "status_Speed_Walk", "status_Speed_Fork", "status_CurrentPos_Walk", "status_CurrentPos_Lift", "status_CurrentPos_Fork", "status_TaskNum", "status_Cargo", "status_ErrorCode");
     private DevicePointTemplates() { }
@@ -57,6 +57,9 @@ public final class DevicePointTemplates {
 
     /** Publication must satisfy the implemented numeric state machines, even when two applications agree. */
     public static void validateHandlerContract(String code, List<ProtocolPointEntity> points) {
+        if("agv".equals(code) && points.stream().anyMatch(p->Long.valueOf(4).equals(p.getTemplate_version()))) {
+            com.cayleywcs.adapter.seer.SeerFunctionCatalog.validate(points);return;
+        }
         if (SensorPointCatalog.isSensor(code) || "agv".equals(code) && points.stream().anyMatch(p->Long.valueOf(2).equals(p.getTemplate_version()) || Long.valueOf(3).equals(p.getTemplate_version()))) {
             var expected = SensorPointCatalog.isSensor(code) ? SensorPointCatalog.points(null,code)
                     : points.stream().anyMatch(p->Long.valueOf(3).equals(p.getTemplate_version())) ? SeerPointCatalog.navigationContract(null) : SeerPointCatalog.points(null);

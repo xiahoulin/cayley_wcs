@@ -1,0 +1,34 @@
+{
+  "taskId": "TASK-20261115-29F1F5DF",
+  "backendImage": "cayley_wcs-backend:live-faults-20261115",
+  "frontendImage": "cayley_wcs-frontend:live-faults-20261115",
+  "backendStartedAt": "2026-11-15T10:02:48.026468563Z",
+  "frontendStartedAt": "2026-11-15T10:02:48.490241763Z",
+  "containerHealth": "healthy",
+  "testsRun": false,
+  "testPolicy": "User explicitly requested no tests",
+  "databaseMigration": true,
+  "schemaVersion": "33",
+  "manualDefinitions": 299,
+  "fullDatabaseBackup": false,
+  "physicalMotionCommandsSent": 0,
+  "volumesEnvironmentPortsResourcesUnchanged": true,
+  "databaseContainersRestarted": false,
+  "seerApplicationDefinitions": [
+    {
+      "app_id": 23,
+      "configured_count": 299,
+      "imported_count": 299
+    },
+    {
+      "app_id": 39,
+      "configured_count": 299,
+      "imported_count": 299
+    },
+    {
+      "app_id": 40,
+      "configured_count": 299,
+      "imported_count": 299
+    }
+  ]
+}

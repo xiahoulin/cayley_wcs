@@ -14,8 +14,11 @@ public final class SensorPointCatalog {
         Map.entry("vibration_displacement_y","Y 轴振动位移"),Map.entry("vibration_displacement_z","Z 轴振动位移"),
         Map.entry("vibration_frequency_x","X 轴振动频率"),Map.entry("vibration_frequency_y","Y 轴振动频率"),Map.entry("vibration_frequency_z","Z 轴振动频率"),
         Map.entry("noise","噪声声级"),Map.entry("infrared_temperature","红外测量温度"));
-    public static boolean isSensor(String type) { return UNITS.containsKey(type); }
+    public static Set<String> deviceTypes() { var types=new HashSet<>(UNITS.keySet());types.add(SharedGatewayPoints.KIND);return Set.copyOf(types); }
+    public static String label(String metric) { return LABELS.getOrDefault(metric,metric); }
+    public static boolean isSensor(String type) { return UNITS.containsKey(type) || SharedGatewayPoints.KIND.equals(type); }
     public static List<String> metrics(String kind) {
+        if(SharedGatewayPoints.KIND.equals(kind))return SharedGatewayPoints.FIELDS;
         Integer unit=UNITS.get(kind);if(unit==null)return List.of();
         return SensorProfile.plan(0).stream().filter(block->block.unit()==unit).flatMap(block->block.metrics().stream()).toList();
     }
@@ -25,6 +28,7 @@ public final class SensorPointCatalog {
         throw new IllegalArgumentException("传感器点位不匹配");
     }
     public static List<ProtocolPointEntity> points(Long protocolId,String kind) {
+        if(SharedGatewayPoints.KIND.equals(kind))return SharedGatewayPoints.points(protocolId);
         List<ProtocolPointEntity> points=new ArrayList<>();
         for(String metric:metrics(kind)) {
             var p=new ProtocolPointEntity();p.setProtocol_id(protocolId);p.setField_name(metric);p.setSymbol_name(LABELS.get(metric));

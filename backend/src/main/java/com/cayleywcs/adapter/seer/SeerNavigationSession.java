@@ -14,7 +14,7 @@ public final class SeerNavigationSession {
     private static final ObjectMapper JSON=new ObjectMapper()
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
-    public record Result(boolean sent,String status,Integer retCode,String message,long receivedAt) { }
+    public record Result(boolean sent,String status,Integer retCode,String message,long receivedAt,Map<String,Object> response) { }
     public static String station(String station) {
         if(station==null || station.isBlank() || !station.equals(station.strip()) || station.length()>128
                 || station.codePoints().anyMatch(Character::isISOControl))
@@ -42,8 +42,10 @@ public final class SeerNavigationSession {
                             || api==60000 && code.intValue()==0)throw new IOException("navigation ret_code missing/invalid");
                     boolean accepted=api==13051 && code.intValue()==0;
                     String detail=body.path("err_msg").asText("");
-                    return result(accepted,accepted?"accepted":"rejected",code.intValue(),accepted?
-                            "设备已确认接收导航指令，尚不代表到站": "设备拒绝导航指令"+(detail.isBlank()?"":"："+detail.substring(0,Math.min(400,detail.length()))));
+                    if(body.has("err_msg") && !body.get("err_msg").isTextual())throw new IOException("navigation err_msg invalid");
+                    return new Result(accepted,accepted?"accepted":"rejected",code.intValue(),accepted?
+                            "设备已确认接收导航指令，尚不代表到站": "设备拒绝导航指令"+(detail.isBlank()?"":"："+detail.substring(0,Math.min(400,detail.length()))),
+                            System.currentTimeMillis(),JSON.convertValue(body,Map.class));
                 });
             } catch(IOException | RuntimeException ex) {
                 return result(false,"unknown",null,"未取得有效导航应答，发送结果待核实；请查看车辆状态，不要重复下发");
@@ -51,6 +53,6 @@ public final class SeerNavigationSession {
         } catch(IOException ex) { throw new IllegalStateException("导航报文编码失败",ex); }
     }
     private static Result result(boolean sent,String status,Integer code,String message) {
-        return new Result(sent,status,code,message,System.currentTimeMillis());
+        return new Result(sent,status,code,message,System.currentTimeMillis(),Map.of());
     }
 }

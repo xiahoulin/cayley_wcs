@@ -157,7 +157,9 @@ class UnifiedDeviceStateIntegrationTest {
     }
     @Test void upgradingExistingReadOnlyApplicationPreservesIdentityAndPublishedHistory() throws Exception {
         var app=new ApplicationEntity();app.setApp_code("UPGRADE_"+System.nanoTime());app.setApp_name("旧车辆");app.setDirection("downstream");app.setDevice_type("agv");
-        app.setAdapter_type("seer_agv");app.setEnabled(true);app.setConn_params(Map.of("endpointRef","unified-seer"));app.setHeartbeat_interval_ms(500L);app=applications.create(app);
+        // Assemble the historical contract before selecting the SEER adapter: new SEER applications
+        // now receive four independent functions and cannot publish a new combined definition.
+        app.setAdapter_type("standard");app.setEnabled(true);app.setConn_params(Map.of("endpointRef","unified-seer"));app.setHeartbeat_interval_ms(500L);app=applications.create(app);
         var protocol=new com.cayleywcs.protocol.entity.ProtocolEntity();protocol.setApp_id(app.getId());protocol.setProtocol_code("LEGACY_"+System.nanoTime());
         protocol.setProtocol_name("旧版仙工状态");protocol.setProtocol_type("tcp");protocol.setStatus("enabled");protocol.setData_format(Map.of());protocol.setTransport_template(Map.of());
         protocol=protocols.create(protocol);
@@ -169,7 +171,7 @@ class UnifiedDeviceStateIntegrationTest {
         }
         protocol=protocols.getById(protocol.getId());protocol=protocols.publish(protocol.getId(),protocol.getRow_version());
         long oldProtocol=protocol.getId(),oldRevision=protocol.getPublished_revision_id();
-        app.setProtocol_id(oldProtocol);app.setProtocol_revision_id(oldRevision);app=applications.update(app);long id=app.getId();open(id);
+        app.setAdapter_type("seer_agv");app.setProtocol_id(oldProtocol);app.setProtocol_revision_id(oldRevision);app=applications.update(app);long id=app.getId();open(id);
         until(()->{try{return ok("/agv/state",Map.of("appId",id)).path("quality").asText().equals("GOOD");}catch(Exception ex){return false;}},5000);
         ok("/agv/upgrade",Map.of("appId",id));
         until(()->{try{return point(state(id),"loc_x").path("quality").asText().equals("GOOD");}catch(Exception ex){return false;}},5000);

@@ -32,6 +32,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
     private final ObjectProvider<TelemetryBuffer> buffers;
     private final AppKeyReplayCache auth;
     private final FaultCodeResolver faults;
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.program.ProgramReferenceGuard programReferences;
     private final ObjectMapper json = new ObjectMapper();
 
     public ResourceDeletionServiceImpl(JdbcTemplate jdbc, ApplicationMapper apps, ProtocolMapper protocols,
@@ -56,6 +57,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
                 "应用仍被任务引用（包含历史任务），不能删除");
         reject(count("select count(*) from wcs_app_binding where upstream_app_id=? or downstream_app_id=?",id,id)>0,
                 "应用仍被授权记录引用（包含停用或撤销记录），不能删除");
+        programReferences.assertUnreferenced(Set.of(id),Set.of());
         var owned=jdbc.queryForList("select id from wcs_protocol where app_id=? order by id",Long.class,id);
         var revisions=revisionIds(owned);
         assertChains(Set.of(id),new HashSet<>(revisions));
@@ -89,7 +91,9 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
                     "共享采集网关仍在使用，请先关闭该网关下的传感器连接");
         }
         // Clear only this application's selection to break the ownership/publication FK cycle.
+        jdbc.update("delete from wcs_collection_binding where app_id=?",id);
         jdbc.update("update wcs_application set protocol_id=null,protocol_revision_id=null where id=?",id);
+        jdbc.update("delete from wcs_seer_function_binding where app_id=?",id);
         removeProtocols(owned);
         deleteIds("wcs_webhook_delivery",deliveries);
         jdbc.update("delete from wcs_sensor_application where app_id=?",id);
@@ -98,7 +102,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
             jdbc.update("delete from wcs_telemetry_cycle where gateway_id=?",gateway);
             jdbc.update("delete from wcs_sensor_gateway where id=?",gateway);
         }
-        for (String table:List.of("wcs_open_token","wcs_dashboard_point_selection","wcs_alarm",
+        for (String table:List.of("wcs_open_token","wcs_dashboard_point_selection","wcs_alarm","wcs_fault_code",
                 "wcs_connection_log","wcs_message_log","wcs_device_task_number"))
             jdbc.update("delete from "+table+" where app_id=?",id);
         jdbc.update("delete from wcs_contract_migration_audit where entity_type='application' and entity_id=?",id);
@@ -119,6 +123,8 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
                 throw new WcsException(404,"协议不存在或不可访问");
             reject(count("select count(*) from wcs_application where protocol_id=?",id)>0,
                     "协议仍被应用选用，请先切换应用协议，不能直接删除");
+            reject(count("select count(*) from wcs_seer_function_binding where protocol_id=?",id)>0,"协议仍被仙工应用的功能连接选用，不能删除");
+            reject(count("select count(*) from wcs_collection_binding where protocol_id=?",id)>0,"协议仍被采集配置引用，请先移出采集并保存");
             var revisions=revisionIds(List.of(id));
             assertVersionReferences(revisions);
             assertChains(Set.of(),new HashSet<>(revisions));
@@ -129,6 +135,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
     }
 
     private void assertVersionReferences(List<Long> revisions) {
+        programReferences.assertUnreferenced(Set.of(),new HashSet<>(revisions));
         for(Long revision:revisions) reject(count("select count(*) from wcs_agv_navigation_command where protocol_revision_id=?",revision)>0,
                 "导航下发记录仍引用该协议版本，禁止删除");
         for (Long revision:revisions) {
@@ -184,7 +191,8 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
         for (Long id:ids) {
             jdbc.update("delete from wcs_contract_migration_audit where (entity_type='protocol' and entity_id=?) or (entity_type in ('point','protocol_point') and entity_id in (select id from wcs_protocol_point where protocol_id=?)) or (entity_type in ('revision','protocol_revision') and entity_id in (select id from wcs_protocol_revision where protocol_id=?))",id,id,id);
             jdbc.update("update wcs_protocol set published_revision_id=null where id=?",id);
-            jdbc.update("delete from wcs_fault_code where protocol_id=?",id);
+            jdbc.update("delete from wcs_fault_code where protocol_id=? and app_id is null",id);
+            jdbc.update("update wcs_fault_code set protocol_id=null where protocol_id=?",id);
             jdbc.update("delete from wcs_protocol_point where protocol_id=?",id);
             jdbc.update("delete from wcs_protocol_revision where protocol_id=?",id);
             jdbc.update("delete from wcs_protocol where id=?",id);

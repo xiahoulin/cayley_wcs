@@ -1,0 +1,40 @@
+{
+  "taskId": "TASK-20261115-38A51339",
+  "phase": "maintenance",
+  "browser": "Chromium headless shell",
+  "headless": true,
+  "freshContext": true,
+  "desktopInputUsed": false,
+  "productionWrites": false,
+  "checks": [
+    "Fresh headless browser logs in through the UI",
+    "Creating an application opens its protocol maintenance",
+    "Protocol draft creates under its selected application",
+    "Protocol draft edit persists",
+    "Owned test protocol deletes through confirmation",
+    "Application edit persists",
+    "Owned test application deletes without touching existing devices",
+    "Fault validation is visible inside its modal",
+    "Application fault configuration creates",
+    "Application fault configuration updates",
+    "Owned test fault configuration deletes",
+    "Dictionary validation is visible inside its modal",
+    "Dictionary type and item create in the two-pane view",
+    "Dictionary item edit persists",
+    "Owned dictionary item and type delete through confirmation",
+    "Webhook validation is visible in the modal",
+    "Disabled test subscription creates without delivering an event",
+    "Subscription edit and delivery-history overlay work",
+    "Owned test subscription deletes",
+    "No uncaught browser errors"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "requestFailures": [],
+  "passed": 20,
+  "failed": 0,
+  "viewport": {
+    "width": 1440,
+    "height": 960
+  }
+}

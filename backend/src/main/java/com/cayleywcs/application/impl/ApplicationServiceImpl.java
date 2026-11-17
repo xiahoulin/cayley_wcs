@@ -42,6 +42,8 @@ public class ApplicationServiceImpl implements ApplicationService {
     private final ObjectProvider<DeviceHandlerRegistry> handlerRegistryProvider;
     private ApplicationConfigurationService configuration;
     private ProtocolContractService contracts;
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.cayleywcs.device.agv.SeerProtocolService seerProtocols;
     @Autowired private com.cayleywcs.application.ResourceDeletionService deletion;
     @Autowired
     void setConfiguration(ApplicationConfigurationService configuration,ProtocolContractService contracts) {
@@ -65,7 +67,7 @@ public class ApplicationServiceImpl implements ApplicationService {
 
     @Override
     public List<ApplicationEntity> listAll() {
-        var query=new QueryWrapper<ApplicationEntity>().eq("\"is_valid\"",true);
+        var query=new QueryWrapper<ApplicationEntity>().eq("\"is_valid\"",true).isNull("merged_into_app_id");
         var user=currentUserProvider.systemUser();
         if (!(Long.valueOf(0).equals(user.userId()) && "system".equals(user.userRole()))) query.eq("\"tenant_id\"",user.tenantId());
         return applicationMapper.selectList(query.orderByDesc("\"id\""));
@@ -119,6 +121,11 @@ public class ApplicationServiceImpl implements ApplicationService {
         Audits.fillCreate(entity, currentUserProvider.currentUser());
         entity.setConfiguration_state("awaiting_contract");entity.setConfiguration_epoch(0L);entity.setDesired_state("closed");
         applicationMapper.insert(entity);
+        if("seer_agv".equals(entity.getAdapter_type())) {
+            var initial=seerProtocols.initialize(entity);entity.setProtocol_id(initial.protocolId());entity.setProtocol_revision_id(initial.id());
+            entity.setConfiguration_state("active");applicationMapper.updateById(entity);
+            applicationMapper.update(null,new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ApplicationEntity>().eq("id",entity.getId()).set("configuration_state","active"));
+        }
         return entity;
     }
 

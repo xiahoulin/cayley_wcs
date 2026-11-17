@@ -52,7 +52,18 @@ class TaskPayloadExecutionIntegrationTest {
     @Autowired ConnectionManager connections;
     @Autowired DeviceSimRegistry sims;
     @Autowired TaskService tasks;
-    @Autowired TaskEngine engine;
+    @Autowired com.cayleywcs.task.mapper.TaskMapper taskRows;
+    @Autowired com.cayleywcs.device.DeviceHandlerRegistry handlers;
+    @Autowired com.cayleywcs.connection.DeviceExecutionCoordinator coordinator;
+    final ProtocolTestDriver engine=new ProtocolTestDriver();
+    class ProtocolTestDriver {
+        void advanceApp(Long app,String type) {
+            var rows=taskRows.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<TaskEntity>().eq("app_id",app).in("status","pending","waiting","dispatched","executing").orderByAsc("id"));
+            if(rows.isEmpty())return;var t=rows.getFirst();
+            coordinator.runTask(t,()->{if(execution.prepare(t))handlers.find(type).orElseThrow().advance(t);});
+            if(tasks.save(t))execution.releaseIfCompleted(t);
+        }
+    }
     @Autowired TaskExecutionService execution;
     @Autowired JdbcTemplate jdbc;
     @Autowired JwtService jwt;
@@ -90,7 +101,10 @@ class TaskPayloadExecutionIntegrationTest {
             default->throw new IllegalArgumentException();
         };
     }
-    TaskEntity dispatch(Fixture f,String no,Map<String,Object> payload) { return tasks.dispatch(new TaskService.DispatchRequest(f.down().getId(),no,0L,"TEST-2025",payload),f.up().getId()); }
+    TaskEntity dispatch(Fixture f,String no,Map<String,Object> payload) {
+        var row=new TaskEntity();row.setApp_id(f.down().getId());row.setTask_no(no);row.setPayload(payload);
+        row=tasks.create(row);execution.initialize(row,f.up().getId());tasks.save(row);return row;
+    }
     DeviceSim device(Fixture f) { return sims.find(f.down().getId()).orElseThrow(); }
     TaskEntity complete(Fixture f,TaskEntity t) {
         for(int i=0;i<24;i++) {
@@ -136,14 +150,6 @@ class TaskPayloadExecutionIntegrationTest {
         assertThatThrownBy(()->dispatch(f,"INVALID-"+UUID.randomUUID(),invalid)).isInstanceOf(WcsException.class).satisfies(ex->assertThat(((WcsException)ex).getCode()).isEqualTo(4241));
         assertThat(rows(f)).isEqualTo(before);assertThat(writes(f)).isEqualTo(beforeWrites);assertThat(device(f).snapshot()).isEqualTo(state);
     }
-    @Test void sameBusinessNumberRequiresSameContentAndTrustedCaller() {
-        Fixture f=fixture("conveyor");TaskEntity t=dispatch(f,"DUP-"+UUID.randomUUID(),payload("conveyor"));
-        assertThat(dispatch(f,t.getTask_no(),payload("conveyor")).getId()).isEqualTo(t.getId());
-        assertThatThrownBy(()->dispatch(f,t.getTask_no(),Map.of("cmd_DestStation",4))).isInstanceOf(WcsException.class).satisfies(ex->assertThat(((WcsException)ex).getCode()).isEqualTo(409));
-        ApplicationEntity other=app(publish(protocol("HTTP_DEVICE_CONTRACT")),"upstream","none");bindings.grant(other.getId(),List.of(f.down().getId()),"dispatch");
-        assertThatThrownBy(()->tasks.dispatch(new TaskService.DispatchRequest(f.down().getId(),t.getTask_no(),0L,"TEST-2025",payload("conveyor")),other.getId())).isInstanceOf(WcsException.class).satisfies(ex->assertThat(((WcsException)ex).getCode()).isEqualTo(409));
-        assertThat(rows(f)).isEqualTo(1);
-    }
     @Test void revokedAuthorityBeforeStartHoldsTaskWithZeroNewDeviceWrites() {
         Fixture f=fixture("stacker");TaskEntity t=dispatch(f,"REVOKED-"+UUID.randomUUID(),payload("stacker"));long before=writes(f);
         bindings.delete(f.binding().getId());engine.advanceApp(f.down().getId(),"stacker");
@@ -165,39 +171,26 @@ class TaskPayloadExecutionIntegrationTest {
     @Test void cancelledUnstartedReservationIsReleasedWithoutPhysicalWrite() {
         Fixture f=fixture("conveyor");TaskEntity t=dispatch(f,"CANCEL-"+UUID.randomUUID(),payload("conveyor"));long before=writes(f);
         assertThat(execution.prepare(t)).isTrue();assertThat(jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where task_id=?",Long.class,t.getId())).isEqualTo(1L);
-        assertThat(tasks.cancel(t.getId())).isTrue();assertThat(jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where task_id=?",Long.class,t.getId())).isZero();
+        execution.cleanupUnstarted(t);t.setStatus("cancelled");assertThat(tasks.save(t)).isTrue();assertThat(jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where task_id=?",Long.class,t.getId())).isZero();
         assertThat(writes(f)).isEqualTo(before);
     }
-    @Test void activeTaskPreventsApplicationVersionSwitchAndOldRetryIsRejected() {
+    @Test void activeInvocationPreventsVersionSwitchAndStaleSnapshotIsRejected() {
         Fixture f=fixture("conveyor");TaskEntity t=dispatch(f,"VERSION-"+UUID.randomUUID(),payload("conveyor"));
         ProtocolEntity newer=publish(protocols.cloneDraft(f.profile().getId()));ApplicationEntity next=apps.getById(f.down().getId());next.setProtocol_id(newer.getId());next.setProtocol_revision_id(newer.getPublished_revision_id());
         assertThatThrownBy(()->apps.update(next)).isInstanceOf(WcsException.class).hasMessageContaining("活动任务");
         jdbc.update("update wcs_task set status='failed',handshake_step='FAILED' where id=?",t.getId());
         apps.update(next);
-        assertThatThrownBy(()->tasks.retryTask(t.getId())).isInstanceOf(WcsException.class).satisfies(ex->assertThat(((WcsException)ex).getCode()).isEqualTo(409));
+        assertThat(execution.prepare(t)).isFalse();assertThat(t.getHeld_reason()).contains("版本");
     }
-    @Test void actualHttpRejectsLegacyFlatFieldsEvenWhenPayloadIsValid()throws Exception {
+    @Test void retiredQueueEndpointsCannotCreateTasksOrWriteDevices()throws Exception {
         Fixture f=fixture("stacker");
-        JsonNode issued=post("/system/token",Map.of("app_id",f.up().getId().toString(),"app_key",f.up().getApp_key(),"app_secret",f.up().getApp_secret(),"grant_type","client_credentials"),null);
-        assertThat(issued.path("errcode").asInt()).isZero();String token=issued.path("data").path("access_token").asText();
-        long beforeRows=rows(f),beforeWrites=writes(f);Map<String,Object> state=device(f).snapshot();
-        for(String field:List.of("taskType","takeRow","putColumn","portNum")) {
-            Map<String,Object> data=new LinkedHashMap<>(Map.of("appId",f.down().getId(),"taskNo","HTTP-BAD-"+UUID.randomUUID(),"payload",payload("stacker")));data.put(field,1);
-            JsonNode response=post("/open/task/dispatch",Map.of("app_id",f.up().getId().toString(),"app_key",f.up().getApp_key(),"access_token",token,"request_id","legacy-http","data",data),null);
-            assertThat(response.path("errcode").asInt()).isEqualTo(4241);
-        }
-        Map<String,Object> segment=new LinkedHashMap<>(Map.of("seq",1,"appId",f.down().getId(),"payload",payload("stacker")));segment.put("taskType",3);
-        String chainNo="HTTP-CHAIN-BAD-"+UUID.randomUUID();
-        JsonNode chain=post("/open/chain/dispatch",Map.of("app_id",f.up().getId().toString(),"app_key",f.up().getApp_key(),"access_token",token,"request_id","legacy-chain-http","data",Map.of("chainNo",chainNo,"segments",List.of(segment))),null);
-        assertThat(chain.path("errcode").asInt()).isEqualTo(4241);assertThat(jdbc.queryForObject("select count(*) from wcs_task_chain where chain_no=?",Long.class,chainNo)).isZero();
         String admin=jwt.generateToken(new JwtUser(1L,"admin","admin","admin",1L,1L),10);
-        JsonNode management=post("/task/create",Map.of("app_id",f.down().getId(),"task_no","ADMIN-LEGACY-"+UUID.randomUUID(),"take_row",1,"payload",payload("stacker")),admin);
-        assertThat(management.path("code").asInt()).isEqualTo(4241);
-        assertThat(rows(f)).isEqualTo(beforeRows);assertThat(writes(f)).isEqualTo(beforeWrites);assertThat(device(f).snapshot()).isEqualTo(state);
-        String validNo="HTTP-VALID-"+UUID.randomUUID();
-        JsonNode accepted=post("/open/task/dispatch",Map.of("app_id",f.up().getId().toString(),"app_key",f.up().getApp_key(),"access_token",token,"request_id","valid-http","data",Map.of("appId",f.down().getId(),"taskNo",validNo,"payload",payload("stacker"))),null);
-        assertThat(accepted.path("errcode").asInt()).isZero();assertThat(accepted.path("data").path("payload").path("cmd_TaskType").asInt()).isEqualTo(3);assertThat(accepted.path("data").has("take_row")).isFalse();
-        TaskEntity completed=complete(f,tasks.getById(accepted.path("data").path("id").asLong()));assertThat(completed.getTask_no()).isEqualTo(validNo);
+        long beforeRows=rows(f),beforeWrites=writes(f);
+        for(String path:List.of("/task/create","/task/retry","/chain/dispatch")) {
+            JsonNode response=post(path,Map.of("app_id",f.down().getId(),"payload",payload("stacker")),admin);
+            assertThat(response.path("code").asInt()).isEqualTo(404);
+        }
+        assertThat(rows(f)).isEqualTo(beforeRows);assertThat(writes(f)).isEqualTo(beforeWrites);
     }
     TaskEntity atClearing(Fixture f,TaskEntity task) {
         for(int i=0;i<16;i++) {device(f).tick();engine.advanceApp(f.down().getId(),f.down().getDevice_type());task=tasks.getById(task.getId());if("CLEARING".equals(task.getHandshake_step()))return task;}
@@ -263,7 +256,7 @@ class TaskPayloadExecutionIntegrationTest {
         var result=connections.responsePayload(f.down().getId());
         assertThat(result).containsKey("status_Task").doesNotContainKeys("cmd_TaskNum","WCS_Heart","PLC_Heart");
     }
-    @Test void failedPhysicalTaskKeepsItsLeaseUntilConfirmedFaultResetThenRetriesWithNewNativeNumber() {
+    @Test void failedPhysicalTaskKeepsLeaseUntilResetThenNewInvocationGetsNewNativeNumber() {
         Fixture f=fixture("stacker");TaskEntity task=dispatch(f,"FAULT-RETRY-"+UUID.randomUUID(),payload("stacker"));
         for(int i=0;i<12 && ((Number)device(f).get("status_Task")).intValue()!=1;i++) {
             engine.advanceApp(f.down().getId(),"stacker");task=tasks.getById(task.getId());
@@ -282,8 +275,8 @@ class TaskPayloadExecutionIntegrationTest {
         assertThat((List<?>)device(f).get("status_ErrorCode")).allSatisfy(value->assertThat(((Number)value).intValue()).isZero());
         assertThat(task.getStatus()).isEqualTo("failed");assertThat(task.getPhysical_started()).isFalse();
         assertThat(jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where task_id=?",Long.class,task.getId())).isZero();
-        assertThat(tasks.retryTask(task.getId())).isTrue();task=complete(f,tasks.getById(task.getId()));
-        assertThat(task.getStatus()).isEqualTo("completed");assertThat(task.getRetry_count()).isEqualTo(1L);assertThat(task.getNative_task_num()).isEqualTo(oldNative+1);
+        task=complete(f,dispatch(f,"AFTER-RESET-"+UUID.randomUUID(),payload("stacker")));
+        assertThat(task.getStatus()).isEqualTo("completed");assertThat(task.getNative_task_num()).isEqualTo(oldNative+1);
         Map<?,?> feedback=(Map<?,?>)task.getResult().get("payload");assertThat(((Number)feedback.get("status_TaskNum")).longValue()).isEqualTo(task.getNative_task_num());
         assertThat(jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where task_id=?",Long.class,task.getId())).isZero();
     }

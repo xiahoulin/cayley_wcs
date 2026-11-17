@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import TableFooter from '../components/TableFooter.vue'
+import {usePagination} from '../utils/pagination'
+import { confirmAction } from '../utils/confirm'
 import { computed, onMounted, ref, watch } from 'vue'
 import BindingMatchDetails from '../components/BindingMatchDetails.vue'
 import {
@@ -45,6 +48,8 @@ const filtered = computed(() => {
   return rows.value.filter((b) => appMatches(b.upstream_app_id, q) || appMatches(b.downstream_app_id, q))
 })
 
+const {page,total,items}=usePagination(filtered)
+
 async function load() {
   error.value = ''
   try {
@@ -85,7 +90,7 @@ async function save() {
   } finally { saving.value = false }
 }
 async function remove(b: AppBinding) {
-  if (!b.id || !confirm('删除该绑定？删除后该上位侧将无权指挥对应下位侧应用。')) return
+  if (!b.id || !await confirmAction('删除该绑定？删除后该上位侧将无权指挥对应下位侧应用。')) return
   await bindingDelete(b.id)
   await load()
 }
@@ -95,23 +100,17 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="toolbar">
-      <h2 style="margin:0">绑定明细</h2>
-      <input v-model="search" placeholder="按应用名称/编码搜索（上位侧或下位侧）" style="min-width:280px" />
-      <span class="spacer"></span>
-      <button @click="load">刷新</button>
-      <button class="primary" @click="openNew">+ 手动新建单条</button>
-    </div>
+    <div class="filter-bar"><label class="filter-field"><span>搜索应用</span><input v-model="search" placeholder="上位或下位应用名称、编码" @input="page=1" /></label><span class="spacer"/><RouterLink to="/binding-grant">批量授权</RouterLink><button @click="load">刷新</button><button class="primary" @click="openNew">新建绑定</button></div>
     <p class="hint">全部绑定明细（上位侧 → 下位侧），可手动新建/编辑/删除单条；批量按应用授权见「授权绑定」。自绑定被拒。</p>
     <p v-if="error" class="tag err">{{ error }}</p>
 
-    <div class="panel">
+    <div class="panel table-panel">
       <table>
         <thead>
           <tr><th>上位侧应用</th><th>下位侧应用</th><th>范围</th><th>启用</th><th>备注</th><th>操作</th></tr>
         </thead>
         <tbody>
-          <tr v-for="b in filtered" :key="b.id">
+          <tr v-for="b in items" :key="b.id">
             <td>{{ appLabel(b.upstream_app_id) }}</td>
             <td>{{ appLabel(b.downstream_app_id) }}</td>
             <td><code>{{ b.scope }}</code></td>
@@ -124,29 +123,29 @@ onMounted(load)
           </tr>
           <tr v-if="!filtered.length"><td colspan="6" style="color:var(--muted)">{{ search ? '无匹配的绑定' : '暂无数据' }}</td></tr>
         </tbody>
-      </table>
+      </table><TableFooter v-model:page="page" :total="total" />
     </div>
 
     <div v-if="editing" class="modal-mask" @click.self="editing = null">
-      <div class="panel modal">
+      <div v-modal class="panel modal">
         <h3>{{ editing.id ? '编辑绑定' : '新建绑定' }}</h3>
         <p v-if="error" class="tag err">{{ error }}</p>
         <div class="grid2">
           <div class="field">
             <label>上位侧应用</label>
-            <select v-model="editing.upstream_app_id">
+            <select aria-label="上位侧应用" v-model="editing.upstream_app_id">
               <option v-for="a in apps" :key="a.id" :value="a.id">{{ a.app_name }}（{{ a.app_code }} · {{ a.direction }}）</option>
             </select>
           </div>
           <div class="field">
             <label>下位侧应用</label>
-            <select v-model="editing.downstream_app_id">
+            <select aria-label="下位侧应用" v-model="editing.downstream_app_id">
               <option v-for="a in apps.filter((x) => x.id !== editing!.upstream_app_id)" :key="a.id" :value="a.id">{{ a.app_name }}（{{ a.app_code }} · {{ a.direction }}）</option>
             </select>
           </div>
           <div class="field">
             <label>权限范围</label>
-            <select v-model="editing.scope">
+            <select aria-label="权限范围" v-model="editing.scope">
               <option value="dispatch">dispatch（下发任务）</option>
               <option value="read">read（只读）</option>
               <option value="control">control（控制）</option>
@@ -154,19 +153,19 @@ onMounted(load)
           </div>
           <div class="field">
             <label>启用</label>
-            <select v-model="editing.enabled">
+            <select aria-label="启用" v-model="editing.enabled">
               <option :value="true">启用</option>
               <option :value="false">停用</option>
             </select>
           </div>
         </div>
         <BindingMatchDetails :match="match" :checking="checking" />
-        <div class="field"><label>备注</label><input v-model="editing.remark" /></div>
+        <div class="field"><label>备注</label><input aria-label="备注" v-model="editing.remark" /></div>
         <div class="toolbar" style="margin-top:8px">
           <span class="spacer"></span>
           <button @click="editing = null">取消</button>
           <button :disabled="checking" @click="checkMatch">重新检查</button>
-          <button class="primary" :disabled="saving || checking || !match?.compatible" @click="save">保存</button>
+          <button class="accent" :disabled="saving || checking || !match?.compatible" @click="save">保存</button>
         </div>
       </div>
     </div>

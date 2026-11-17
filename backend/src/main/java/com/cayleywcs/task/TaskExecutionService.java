@@ -85,7 +85,10 @@ public class TaskExecutionService {
         jdbc.update("delete from wcs_device_task_number_lease where task_id=?",task.getId());
     }
 
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.program.ProgramApplicationLease programLeases;
+
     public void assertMaintenanceIdle(ApplicationEntity app) {
+        if(programLeases!=null)programLeases.assertAvailable(app.getId());
         Long active=jdbc.queryForObject("select count(*) from wcs_task where app_id=? and is_valid=true and status not in ('completed','failed','cancelled')",Long.class,app.getId());
         Long leases=jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where app_id=?",Long.class,app.getId());
         if (active>0 || leases>0) throw new WcsException(ErrorCode.CONFLICT,"设备存在活动任务或未清理任务号，禁止运维写入");
@@ -156,12 +159,6 @@ public class TaskExecutionService {
             task.setHeld_reason(ex.getMessage());
             return false;
         }
-    }
-
-    public void assertRetryAllowed(TaskEntity task) {
-        ApplicationEntity app=requiredApp(task.getApp_id());
-        assertVersion(task,app);
-        assertAuthority(task,app);
     }
 
     public void assertCanStart(TaskEntity task) {

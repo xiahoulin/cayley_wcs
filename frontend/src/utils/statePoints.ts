@@ -4,11 +4,17 @@ import { parsePointJson } from './pointJson'
 
 export function pointQuality(point: StatePoint, state: ApplicationState, fetchedAt: number, now: number) {
   const serverNow = state.serverTime + Math.max(0, now - fetchedAt)
-  return point.readable && point.receivedAt != null && serverNow - point.receivedAt > state.staleAfterMs ? 'STALE' : point.quality
+  return point.readable && point.receivedAt != null && serverNow - point.receivedAt > (point.staleAfterMs ?? state.staleAfterMs) ? 'STALE' : point.quality
 }
 
-export const qualityLabel = (quality: string) => quality === 'NO_READBACK' ? '未提供回读' : quality === 'UNCONFIGURED' ? '待配置采集端点' : agvQualityLabel(quality)
-export const pointValueLabel = (point: StatePoint) => agvFieldValue(point.sourceField ?? point.field, point.value)
+export const qualityLabel = (quality: string) => quality === 'PARTIAL' ? '部分有效' : quality === 'NOT_COLLECTED' ? '未加入采集' : quality === 'NO_READBACK' ? '未提供回读' : quality === 'UNCONFIGURED' ? '待配置采集端点' : agvQualityLabel(quality)
+export const pointValueLabel = (point: StatePoint) => {
+ if(point.type==='OBJECT'&&point.value&&typeof point.value==='object'){
+  const group=point.value as {values?:Record<string,unknown>};const values=Object.values(group.values||{})
+  return `${values.filter(v=>v!=null).length}/${values.length} 项指标有效`
+ }
+ return agvFieldValue(point.sourceField ?? point.field, point.value)
+}
 
 export function pointGroup(point: StatePoint, state: ApplicationState): string {
   if (point.scope !== 'business') return '内部诊断'

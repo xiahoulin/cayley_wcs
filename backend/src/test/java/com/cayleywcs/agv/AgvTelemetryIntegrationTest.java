@@ -76,7 +76,8 @@ class AgvTelemetryIntegrationTest {
             until(()->{try{return ok("/agv/state",Map.of("appId",app)).path("quality").asText().equals("GOOD");}catch(Exception ex){throw new RuntimeException(ex);}},8000);
             JsonNode state=ok("/agv/state",Map.of("appId",app));
             assertThat(state.path("queries").path("seer_location").path("payload").path("x").asDouble()).isEqualTo(1.25);
-            assertThat(state.path("motionEnabled").asBoolean()).isFalse();
+            // Navigation is a separate available function; monitoring still sends read APIs only.
+            assertThat(state.path("motionEnabled").asBoolean()).isTrue();
             assertThat(call(1,"/task/create",Map.of("app_id",app,"task_no","NO_MOTION","payload",Map.of("station","AP0"))).path("isSuccess").asBoolean()).isFalse();
             assertThat(call(1,"/connection/write",Map.of("appId",app,"payload",Map.of("seer_location","x"))).path("isSuccess").asBoolean()).isFalse();
             assertThat(call(2,"/agv/state",Map.of("appId",app)).path("isSuccess").asBoolean()).isFalse();

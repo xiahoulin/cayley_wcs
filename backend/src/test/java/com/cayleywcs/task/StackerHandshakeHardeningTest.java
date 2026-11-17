@@ -185,7 +185,7 @@ class StackerHandshakeHardeningTest {
         assertThat(task.getStatus()).isEqualTo(TaskStatus.PENDING);
         org.mockito.Mockito.verify(alarm, org.mockito.Mockito.atLeastOnce())
                 .raise(org.mockito.ArgumentMatchers.eq(APP_ID),
-                        org.mockito.ArgumentMatchers.eq(com.cayleywcs.task.TaskRecoveryScheduler.FAULT_CODE_TASK_STALE),
+                        org.mockito.ArgumentMatchers.eq(-4L),
                         org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyString(),
                         org.mockito.ArgumentMatchers.anyString());

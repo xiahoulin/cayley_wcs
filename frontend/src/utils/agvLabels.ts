@@ -1,3 +1,5 @@
+import { connectionStateLabel } from './connectionLabels'
+
 // 显示术语及依据见 docs/agv-readonly-telemetry.md；设备原始字段和值保持不变。
 const fieldLabels: Record<string, string> = {
   x: '地图 X 坐标（m）', y: '地图 Y 坐标（m）', angle: '车体朝向角（rad）',
@@ -18,19 +20,12 @@ const fieldLabels: Record<string, string> = {
   containers: '载具信息', move_status_info: '运动状态说明', info: '说明', objectFile: '识别文件',
   create_on: '设备响应生成时间', ret_code: '接口返回码', err_msg: '接口错误说明',
   agvAppId: '关联车辆编号', capturedAt: '工况记录时间', quality: '数据质量',
-  connectionState: '状态连接情况', ageMs: '数据距接收时长（ms）', queries: '车辆工况',
+  connectionState: '通信状态', ageMs: '数据距接收时长（ms）', queries: '车辆工况',
   seer_location: '定位与站点', seer_speed: '运动状态', seer_navigation: '导航任务',
   api: '查询接口编号', sequence: '报文序号', receivedAt: '服务器接收时间',
   headerMode: '响应报文格式', payload: '设备状态数据',
 }
 
-const connectionLabels: Record<string, string> = {
-  NEW: '尚未连接', CONNECTING: '正在连接', CONNECTED: '已建立连接', RUNNING: '状态采集中',
-  DISCONNECTED: '连接已中断', RECONNECTING: '正在重新连接', FAILED: '连接失败', CLOSED: '连接已关闭',
-}
-const gatewayLabels: Record<string, string> = {
-  STOPPED: '采集已停用', DRAINING: '等待总线就绪', ONLINE: '通信正常', DEGRADED: '通信异常', OFFLINE: '通信已中断', UNKNOWN: '通信状态未知',
-}
 const storageLabels: Record<string, string> = { OK: '正常', RETRYING: '写入重试中' }
 const qualityLabels: Record<string, string> = {
   GOOD: '有效', UNKNOWN: '未知', STALE: '数据已过期', WARMUP_UNKNOWN: '供电时间未知',
@@ -42,8 +37,8 @@ const taskStatuses: Record<number, string> = { 0: '无任务', 1: '等待执行'
 const taskTypes: Record<number, string> = { 0: '无任务', 1: '自由导航至坐标点', 2: '自由导航至站点', 3: '沿固定路径导航至站点', 4: '巡检', 100: '其他任务' }
 
 export const agvFieldLabel = (field: string) => fieldLabels[field] ?? '设备扩展信息'
-export const agvConnectionLabel = (state?: string) => state ? connectionLabels[state] ?? '连接状态未知' : '连接状态未知'
-export const gatewayStateLabel = (state?: string) => state ? gatewayLabels[state] ?? '通信状态未知' : '未配置'
+export const agvConnectionLabel = connectionStateLabel
+export const gatewayStateLabel = connectionStateLabel
 export const storageStateLabel = (state?: string) => state ? storageLabels[state] ?? '存储状态未知' : '存储状态未知'
 export const agvQualityLabel = (state?: string) => qualityLabels[state ?? 'UNKNOWN'] ?? '未知'
 

@@ -1,0 +1,1391 @@
+{
+  "taskId": "TASK-20261112-52D24ADC",
+  "rootCauseConfirmed": false,
+  "candidateRuntime": {
+    "baseImage": "ibm-semeru-runtimes@sha256:03d2cb39ee2ab81500fa10ba648fa103b336b02fd4540b9bfd3b635c7416d005",
+    "image": "cayley_wcs-backend:openj9-candidate-20261113",
+    "version": "openjdk version \"25.0.5.0.3\" 2026-10-24 LTS\nIBM Semeru Runtime Open Edition 25.0.5.0 (build 25.0.5.0.3+1-LTS)\nEclipse OpenJ9 VM 25.0.5.0 (build 25.0.5.0.3+1-openj9-0.63.0, JRE 25 Linux amd64-64-Bit Compressed References 20261024_392 (JIT enabled, AOT enabled)\nOpenJ9   - dcc7ee16aa\nOMR      - c2a3a9ae0\nJCL      - 3edbf43d7f7 based on jdk-25.0.5.0.3+1)\n",
+    "jarSha256": "439782a243f7df4482e54f0e56acfbeb44d0a170f16a3c6c996ee8d473bff679"
+  },
+  "isolatedObservations": [
+    {
+      "name": "temurin",
+      "result": "PASS",
+      "failure": null,
+      "seconds": 600.2,
+      "samples": 1537,
+      "connections": {
+        "elapsed": 599.9,
+        "agv": "RUNNING",
+        "plc": "RUNNING"
+      }
+    },
+    {
+      "name": "openj9",
+      "result": "PASS",
+      "failure": null,
+      "seconds": 600.2,
+      "samples": 1479,
+      "connections": {
+        "elapsed": 599.9,
+        "agv": "RUNNING",
+        "plc": "RUNNING"
+      }
+    }
+  ],
+  "optimizingProbe": {
+    "result": "PASS",
+    "exitCode": 0,
+    "runtimeImage": "cayley_wcs-backend:openj9-candidate-20261113",
+    "jarSha256": "439782a243f7df4482e54f0e56acfbeb44d0a170f16a3c6c996ee8d473bff679",
+    "mybatis": "mybatis-3.5.19.jar",
+    "mybatisCompilations": 60,
+    "optimizedCompilations": 371,
+    "summary": [
+      "MYBATIS_JIT_PROBE_OK checksum=272000000 dynamicSqlCases=200000 compiler=j9jit29 compilationMs=12941"
+    ]
+  },
+  "programAcceptance": {
+    "result": "PASS",
+    "checks": [
+      "new simulator has published available protocol",
+      "second task waits while the same application is owned",
+      "serialized protocol tasks return actual destination 9",
+      "protocol results recorded and application leases released",
+      "protocol pause drains handshake and gates next node",
+      "resume completes the gated next node",
+      "system parameter stale write returns 409",
+      "SET IF ELSEIF WHILE REPEAT WAIT CALL and nested SCRIPT execute",
+      "run parameter override leaves program default intact",
+      "runtime SET persists typed system parameter",
+      "application error code 18 is returned unchanged",
+      "simulator reconciliation releases application lease",
+      "ten concurrent tasks have ten isolated Node processes",
+      "ten dedicated Java platform task threads exist",
+      "eleventh task rejected with 429 and no queue",
+      "WAIT pause preserves current node and parameters",
+      "ten tasks stay active throughout resource sampling",
+      "different application protocols execute concurrently",
+      "all ten tasks exchange real simulator data repeatedly",
+      "all workers stop after protocol cleanup and release leases",
+      "runtime capacity reusable after ten workers stop",
+      "retired queue API returns 404"
+    ],
+    "seconds": 180,
+    "samples": 88,
+    "peakConcurrentLeases": 10,
+    "nodeProcesses": 10,
+    "javaPlatformWorkers": 10,
+    "completedProtocolRounds": [
+      114,
+      115,
+      115,
+      115,
+      115,
+      115,
+      115,
+      114,
+      115,
+      114
+    ],
+    "memoryMiB": [
+      509.9,
+      672.5
+    ]
+  },
+  "navigationAcceptance": {
+    "result": "PASS",
+    "checks": [
+      "four independent protocols keep native navigation receipt and WCS completion separate",
+      "old navigation lock blocks before send without retaining the new application lease",
+      "13051 ret_code 0 means accepted, node remains pending",
+      "obstacle stop with task_status 2 cannot finish node",
+      "device suspension keeps node waiting",
+      "completed navigation at the wrong station cannot finish node",
+      "is_stop true with nonzero velocity cannot finish node",
+      "pause drains current navigation and gates the next node",
+      "arrival then resume returns real outputs and executes next node",
+      "one navigation frame only; fresh status and alarm queries used",
+      "1050 native fault 52202 returned with evidence and retained ownership",
+      "unchanged previous arrival is not mistaken for this command",
+      "3051 rejection returns native 60002 without waiting or retaining lease"
+    ],
+    "simulatorConnectionClosed": true
+  },
+  "preservation": {
+    "result": "PASS",
+    "checks": [
+      {
+        "name": "Schema remains V30",
+        "passed": true
+      },
+      {
+        "name": "wcs_task records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_task_chain records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_application records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_point records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_revision records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_app_binding records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_dict_type records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_dict_item records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_device_task_number records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_device_task_number_lease records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook_cursor records preserved",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "wcs_contract_migration_audit records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_fault_code records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_app_lease records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_open_token records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_user records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_agv_navigation_command records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_sensor_gateway records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_userrole records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_parameter records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_seer_split_audit records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_run records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_sensor_application records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_dashboard_point_selection records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_seer_function_binding records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_resource_lifecycle_lock records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook_delivery records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_event records preserved",
+        "passed": true
+      },
+      {
+        "name": "wcs_alarm records preserved",
+        "passed": true
+      },
+      {
+        "name": "Existing telemetry retained",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend environment preserved except declared JVM replacement",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend ports and mounts preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend running without OOM/restart",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend environment preserved except declared JVM replacement",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend ports and mounts preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend running without OOM/restart",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend container and image unchanged",
+        "passed": true
+      },
+      {
+        "name": "Previously exited frontend explicitly recovered",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres environment preserved except declared JVM replacement",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres ports and mounts preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres running without OOM/restart",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres container and image unchanged",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres not restarted during deployment",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis environment preserved except declared JVM replacement",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis ports and mounts preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis running without OOM/restart",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis container and image unchanged",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis not restarted during deployment",
+        "passed": true
+      },
+      {
+        "name": "Backend image applied",
+        "passed": true
+      },
+      {
+        "name": "Backend Memory preserved",
+        "passed": true
+      },
+      {
+        "name": "Backend NanoCpus preserved",
+        "passed": true
+      },
+      {
+        "name": "Backend PidsLimit preserved",
+        "passed": true
+      },
+      {
+        "name": "Backend Init preserved",
+        "passed": true
+      },
+      {
+        "name": "Backend RestartPolicy preserved",
+        "passed": true
+      },
+      {
+        "name": "Backend JAR matches validated package",
+        "passed": true
+      },
+      {
+        "name": "OpenJ9 optimizing JIT enabled",
+        "passed": true
+      },
+      {
+        "name": "No compiler disabling or tier limit flags",
+        "passed": true
+      },
+      {
+        "name": "Docker health probe succeeds",
+        "passed": true
+      },
+      {
+        "name": "Mounted device configuration unchanged",
+        "passed": true
+      },
+      {
+        "name": "Frontend index unchanged",
+        "passed": true
+      },
+      {
+        "name": "Frontend API proxy recovered",
+        "passed": true
+      },
+      {
+        "name": "CP18 old navigation lock stays cleared",
+        "passed": true
+      },
+      {
+        "name": "Failed run retained without application lease",
+        "passed": true
+      },
+      {
+        "name": "AGV status connection recovered",
+        "passed": true
+      },
+      {
+        "name": "AP0 task unchanged",
+        "passed": true
+      }
+    ],
+    "backendImage": "cayley_wcs-backend:openj9-20261113",
+    "jarSha256": "439782a243f7df4482e54f0e56acfbeb44d0a170f16a3c6c996ee8d473bff679",
+    "schema": "30",
+    "counts": {
+      "wcs_application": 19,
+      "wcs_protocol": 32,
+      "wcs_protocol_point": 546,
+      "wcs_protocol_revision": 32,
+      "wcs_program": 25,
+      "wcs_program_parameter": 8
+    },
+    "physicalMotionCommandsSent": 0,
+    "newNavigationRecords": 0
+  },
+  "backup": {
+    "bytes": 956864,
+    "sha256": "12c439ef59dfc2ba348582700a815d98ed438bf3329a1dff4f42e4248ea0c3ad",
+    "tocValidated": true
+  },
+  "openj9OriginalBoostObservation": {
+    "result": "FAIL",
+    "failure": "Backend exited, OOM or restarted",
+    "seconds": 29.2,
+    "samples": 5,
+    "startedAt": "2026-11-13T05:59:01.832631254Z",
+    "running": false,
+    "restartCount": 0,
+    "oomKilled": false,
+    "health": "unhealthy",
+    "physicalMotionCommandsSent": 0,
+    "agv": {
+      "runningSamples": 5,
+      "freshSamples": 5,
+      "advancingSamples": 5,
+      "states": [
+        "RUNNING"
+      ]
+    },
+    "plc": {
+      "runningSamples": 5,
+      "freshSamples": 5,
+      "advancingSamples": 5,
+      "states": [
+        "RUNNING"
+      ]
+    }
+  },
+  "openj9Crash": {
+    "signal": "SIGSEGV",
+    "exitCode": 255,
+    "oomKilled": false,
+    "signalAt": "2026-11-13T05:59:54Z",
+    "finishedAt": "2026-11-13T06:00:33.128721419Z",
+    "nativeFunction": "OMR::ValuePropagation::getValueNumber",
+    "method": "org/apache/ibatis/executor/resultset/DefaultResultSetHandler.createAutomaticMappings",
+    "inaccessibleAddress": "0x8",
+    "jitDumpRecompilationRc": 0,
+    "systemCoreCaptured": false,
+    "artifacts": {
+      "javacore.private.txt": {
+        "bytes": 3613015,
+        "sha256": "01297590d7fb52f95738893b18128cd26f0ad644464ae1b43d82b6451c6831d9"
+      },
+      "jitdump.private.dmp": {
+        "bytes": 30606744,
+        "sha256": "88944526b07554f6d2911ef8f50942dc11e122b094a54bd93a5e829142345a26"
+      },
+      "Snap.private.trc": {
+        "bytes": 919752,
+        "sha256": "c3e28cc65e80044d4c8ccabc72e73e103228a1e2f2cd194eafba3b370a338d3f"
+      }
+    }
+  },
+  "replay": [
+    {
+      "label": "assembler",
+      "runs": [
+        {
+          "iteration": 0,
+          "exitCode": 0,
+          "faithful": true,
+          "compiled": [
+            "36492  243    b  4       org.apache.plc4x.java.spi.codegen.io.DataReaderSimpleUnsignedByte::read (7 bytes)"
+          ],
+          "parseErrors": []
+        },
+        {
+          "iteration": 1,
+          "exitCode": 0,
+          "faithful": true,
+          "compiled": [
+            "45312  243    b  4       org.apache.plc4x.java.spi.codegen.io.DataReaderSimpleUnsignedByte::read (7 bytes)"
+          ],
+          "parseErrors": []
+        }
+      ]
+    },
+    {
+      "label": "loopphi",
+      "runs": [
+        {
+          "iteration": 0,
+          "exitCode": 0,
+          "faithful": false,
+          "compiled": [
+            "36778  243   !b  4       java.util.concurrent.ThreadPoolExecutor::getTask (177 bytes)"
+          ],
+          "parseErrors": [
+            "Error while parsing line 16879 at position 193: tag mismatch: wrong class files?"
+          ]
+        },
+        {
+          "iteration": 1,
+          "exitCode": 0,
+          "faithful": false,
+          "compiled": [
+            "44676  243   !b  4       java.util.concurrent.ThreadPoolExecutor::getTask (177 bytes)"
+          ],
+          "parseErrors": [
+            "Error while parsing line 16879 at position 193: tag mismatch: wrong class files?"
+          ]
+        }
+      ]
+    }
+  ],
+  "hostEvidence": {
+    "cpu": "Intel Core i9-14900HX",
+    "bios": "P5CN30WW",
+    "wsl": "2.4.13",
+    "kernel": "5.15.167.4-microsoft-standard-WSL2",
+    "dockerDesktop": "4.40.0",
+    "dockerEngine": "28.0.4",
+    "correctedProcessorError": {
+      "time": "2026-11-13T13:16:40+09:00",
+      "eventId": 19,
+      "error": "Internal parity",
+      "apicId": 25
+    },
+    "causalLinkEstablished": false
+  },
+  "boostContrast": {
+    "beforeAC": 2,
+    "beforeDC": 2,
+    "testAC": 0,
+    "testDC": 0,
+    "durationSeconds": 600,
+    "scope": "system-wide CPU boost policy",
+    "automaticRestore": true,
+    "applied": true,
+    "startedAt": "2026-11-13T06:05:14.8461634Z",
+    "restoredAt": "2026-11-13T06:15:19.3060592Z",
+    "restored": true
+  },
+  "current": {
+    "image": "cayley_wcs-backend:openj9-20261113",
+    "state": "running",
+    "startedAt": "2026-11-13T07:03:14.344595729Z",
+    "finishedAt": "2026-11-13T06:26:44.697616099Z",
+    "restartCount": 0,
+    "oomKilled": false,
+    "health": "healthy"
+  },
+  "physicalMotionCommandsSent": 0,
+  "boostDisabledObservation": {
+    "result": "PASS",
+    "failure": null,
+    "seconds": 483.3,
+    "samples": 88,
+    "startedAt": "2026-11-13T06:05:28.384035724Z",
+    "running": true,
+    "restartCount": 0,
+    "oomKilled": false,
+    "health": "healthy",
+    "physicalMotionCommandsSent": 0,
+    "agv": {
+      "runningSamples": 88,
+      "freshSamples": 88,
+      "advancingSamples": 88,
+      "states": [
+        "RUNNING"
+      ]
+    },
+    "plc": {
+      "runningSamples": 88,
+      "freshSamples": 88,
+      "advancingSamples": 88,
+      "states": [
+        "RUNNING"
+      ]
+    }
+  },
+  "boostRestoredObservation": {
+    "result": "PASS",
+    "failure": null,
+    "seconds": 303.1,
+    "samples": 56,
+    "startedAt": "2026-11-13T06:15:31.850577275Z",
+    "running": true,
+    "restartCount": 0,
+    "oomKilled": false,
+    "health": "healthy",
+    "physicalMotionCommandsSent": 0,
+    "agv": {
+      "runningSamples": 56,
+      "freshSamples": 56,
+      "advancingSamples": 56,
+      "states": [
+        "RUNNING"
+      ]
+    },
+    "plc": {
+      "runningSamples": 56,
+      "freshSamples": 56,
+      "advancingSamples": 56,
+      "states": [
+        "RUNNING"
+      ]
+    }
+  },
+  "boostCompilerMetric": {
+    "availableTags": [
+      {
+        "tag": "compiler",
+        "values": [
+          "j9jit29"
+        ]
+      }
+    ],
+    "baseUnit": "ms",
+    "description": "The approximate accumulated elapsed time spent in compilation",
+    "measurements": [
+      {
+        "statistic": "COUNT",
+        "value": 63138.0
+      }
+    ],
+    "name": "jvm.compilation.time"
+  },
+  "wslMaintenance": {
+    "result": "PASS",
+    "rootCauseConfirmed": false,
+    "upgrade": {
+      "result": "PASS",
+      "fromWsl": "2.4.13.0",
+      "toWsl": "3.0.5.0",
+      "kernel": "6.18.58.1-microsoft-standard-WSL2",
+      "dockerEngine": "28.0.4",
+      "dockerDesktop": "4.40.0",
+      "installedAt": "2026-11-13T15:44:44+09:00",
+      "installerExitCode": 0,
+      "windowsInstallerEvent": 11707,
+      "downloadSha256": "2313efc5873e3f8552f42e77f950fabd913c0289078fa89d2100f3421a525eaa",
+      "authenticode": "Valid; Microsoft Corporation",
+      "diskCheckpoint": {
+        "result": "PASS",
+        "disks": 2,
+        "method": "size, modification time, first and last 1 MiB SHA256; not a full disk digest"
+      },
+      "windowsRestarted": false,
+      "biosFlashed": false
+    },
+    "backup": {
+      "result": "PASS",
+      "method": "offline read-only volume TAR plus every regular file SHA256",
+      "timing": "after WSL upgrade, before business services restart",
+      "approvedServices": 13,
+      "volumes": 9,
+      "bytes": 2917506249,
+      "logicalDumpInterruptedByUserStop": true
+    },
+    "restoredServices": [
+      {
+        "name": "cayleywcs-backend",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywcs-frontend",
+        "running": true,
+        "health": null,
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-security-frontend-diagnostic-309-ui208",
+        "running": true,
+        "health": null,
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-security-stage-3309",
+        "running": true,
+        "health": null,
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-frontend",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-security-redis-261",
+        "running": true,
+        "health": null,
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-security-postgres-261",
+        "running": true,
+        "health": null,
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-backend",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-bot-service",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-postgres",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywcs-postgres",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywcs-redis",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      },
+      {
+        "name": "cayleywms-redis",
+        "running": true,
+        "health": "healthy",
+        "oomKilled": false,
+        "restartCount": 0,
+        "configurationPreserved": true
+      }
+    ],
+    "isolatedAcceptance": {
+      "temurin": {
+        "program": {
+          "result": "PASS",
+          "checks": [
+            "new simulator has published available protocol",
+            "second task waits while the same application is owned",
+            "serialized protocol tasks return actual destination 9",
+            "protocol results recorded and application leases released",
+            "protocol pause drains handshake and gates next node",
+            "resume completes the gated next node",
+            "system parameter stale write returns 409",
+            "SET IF ELSEIF WHILE REPEAT WAIT CALL and nested SCRIPT execute",
+            "run parameter override leaves program default intact",
+            "runtime SET persists typed system parameter",
+            "application error code 18 is returned unchanged",
+            "simulator reconciliation releases application lease",
+            "ten concurrent tasks have ten isolated Node processes",
+            "ten dedicated Java platform task threads exist",
+            "eleventh task rejected with 429 and no queue",
+            "WAIT pause preserves current node and parameters",
+            "ten tasks stay active throughout resource sampling",
+            "different application protocols execute concurrently",
+            "all ten tasks exchange real simulator data repeatedly",
+            "all workers stop after protocol cleanup and release leases",
+            "runtime capacity reusable after ten workers stop",
+            "retired queue API returns 404"
+          ],
+          "seconds": 180,
+          "samples": 83,
+          "peakConcurrentLeases": 10,
+          "completedProtocolRounds": [
+            109,
+            109,
+            109,
+            109,
+            109,
+            110,
+            109,
+            109,
+            108,
+            108
+          ],
+          "nodeProcesses": 10,
+          "javaPlatformWorkers": 10,
+          "memoryMiB": [
+            921.2,
+            1085.44
+          ]
+        },
+        "navigation": {
+          "result": "PASS",
+          "checks": [
+            "four independent protocols keep native navigation receipt and WCS completion separate",
+            "old navigation lock blocks before send without retaining the new application lease",
+            "13051 ret_code 0 means accepted, node remains pending",
+            "obstacle stop with task_status 2 cannot finish node",
+            "device suspension keeps node waiting",
+            "completed navigation at the wrong station cannot finish node",
+            "is_stop true with nonzero velocity cannot finish node",
+            "pause drains current navigation and gates the next node",
+            "arrival then resume returns real outputs and executes next node",
+            "one navigation frame only; fresh status and alarm queries used",
+            "1050 native fault 52202 returned with evidence and retained ownership",
+            "unchanged previous arrival is not mistaken for this command",
+            "3051 rejection returns native 60002 without waiting or retaining lease"
+          ],
+          "simulatorConnectionClosed": true
+        },
+        "runtime": {
+          "startedAt": "2026-11-13T06:51:50.857147522Z",
+          "running": true,
+          "restartCount": 0,
+          "oomKilled": false
+        },
+        "physicalMotionCommandsSent": 0
+      },
+      "openj9": {
+        "program": {
+          "result": "PASS",
+          "checks": [
+            "new simulator has published available protocol",
+            "second task waits while the same application is owned",
+            "serialized protocol tasks return actual destination 9",
+            "protocol results recorded and application leases released",
+            "protocol pause drains handshake and gates next node",
+            "resume completes the gated next node",
+            "system parameter stale write returns 409",
+            "SET IF ELSEIF WHILE REPEAT WAIT CALL and nested SCRIPT execute",
+            "run parameter override leaves program default intact",
+            "runtime SET persists typed system parameter",
+            "application error code 18 is returned unchanged",
+            "simulator reconciliation releases application lease",
+            "ten concurrent tasks have ten isolated Node processes",
+            "ten dedicated Java platform task threads exist",
+            "eleventh task rejected with 429 and no queue",
+            "WAIT pause preserves current node and parameters",
+            "ten tasks stay active throughout resource sampling",
+            "different application protocols execute concurrently",
+            "all ten tasks exchange real simulator data repeatedly",
+            "all workers stop after protocol cleanup and release leases",
+            "runtime capacity reusable after ten workers stop",
+            "retired queue API returns 404"
+          ],
+          "seconds": 180,
+          "samples": 81,
+          "peakConcurrentLeases": 10,
+          "completedProtocolRounds": [
+            107,
+            108,
+            107,
+            108,
+            108,
+            107,
+            107,
+            107,
+            107,
+            108
+          ],
+          "nodeProcesses": 10,
+          "javaPlatformWorkers": 10,
+          "memoryMiB": [
+            617.7,
+            765.9
+          ]
+        },
+        "navigation": {
+          "result": "PASS",
+          "checks": [
+            "four independent protocols keep native navigation receipt and WCS completion separate",
+            "old navigation lock blocks before send without retaining the new application lease",
+            "13051 ret_code 0 means accepted, node remains pending",
+            "obstacle stop with task_status 2 cannot finish node",
+            "device suspension keeps node waiting",
+            "completed navigation at the wrong station cannot finish node",
+            "is_stop true with nonzero velocity cannot finish node",
+            "pause drains current navigation and gates the next node",
+            "arrival then resume returns real outputs and executes next node",
+            "one navigation frame only; fresh status and alarm queries used",
+            "1050 native fault 52202 returned with evidence and retained ownership",
+            "unchanged previous arrival is not mistaken for this command",
+            "3051 rejection returns native 60002 without waiting or retaining lease"
+          ],
+          "simulatorConnectionClosed": true
+        },
+        "runtime": {
+          "startedAt": "2026-11-13T06:51:51.059864696Z",
+          "running": true,
+          "restartCount": 0,
+          "oomKilled": false
+        },
+        "physicalMotionCommandsSent": 0
+      }
+    },
+    "isolatedJitCompilation": {
+      "temurin": {
+        "level4Entries": 5623,
+        "bytes": 3411368,
+        "sha256": "32b79acf75c2126ec7b14db64809129e81cd6832bd8836756048f09a9a4fbd03"
+      },
+      "openj9": {
+        "hotEntries": 5,
+        "bytes": 3592554,
+        "sha256": "b7fe1102b79e0cb496aaa0f71eec610d0cbda0927a5a24d75b5a8bef1f077dd1"
+      }
+    },
+    "productionPreservation": {
+      "result": "PASS",
+      "checks": [
+        {
+          "name": "Schema remains V30",
+          "passed": true
+        },
+        {
+          "name": "wcs_task records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_task_chain records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_application records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_protocol records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_protocol_point records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_protocol_revision records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_app_binding records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_dict_type records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_dict_item records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_device_task_number records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_device_task_number_lease records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_webhook_cursor records preserved",
+          "passed": true
+        },
+        {
+          "name": "Webhook cursor only advances",
+          "passed": true
+        },
+        {
+          "name": "wcs_contract_migration_audit records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_fault_code records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_program_app_lease records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_open_token records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_user records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_webhook records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_agv_navigation_command records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_sensor_gateway records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_userrole records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_program records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_program_parameter records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_seer_split_audit records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_program_run records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_sensor_application records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_dashboard_point_selection records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_seer_function_binding records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_resource_lifecycle_lock records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_webhook_delivery records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_program_event records preserved",
+          "passed": true
+        },
+        {
+          "name": "wcs_alarm existing records preserved",
+          "passed": true
+        },
+        {
+          "name": "New startup alarms only report observed AGV connection timeout",
+          "passed": true
+        },
+        {
+          "name": "Existing telemetry retained",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-backend environment preserved except declared JVM replacement",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-backend ports and mounts preserved",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-backend running without OOM/restart",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-backend container and image unchanged",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-backend restarted during authorized WSL maintenance",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-frontend environment preserved except declared JVM replacement",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-frontend ports and mounts preserved",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-frontend running without OOM/restart",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-frontend container and image unchanged",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-frontend restarted during authorized WSL maintenance",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-postgres environment preserved except declared JVM replacement",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-postgres ports and mounts preserved",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-postgres running without OOM/restart",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-postgres container and image unchanged",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-postgres restarted during authorized WSL maintenance",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-redis environment preserved except declared JVM replacement",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-redis ports and mounts preserved",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-redis running without OOM/restart",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-redis container and image unchanged",
+          "passed": true
+        },
+        {
+          "name": "/cayleywcs-redis restarted during authorized WSL maintenance",
+          "passed": true
+        },
+        {
+          "name": "Backend image applied",
+          "passed": true
+        },
+        {
+          "name": "Backend Memory preserved",
+          "passed": true
+        },
+        {
+          "name": "Backend NanoCpus preserved",
+          "passed": true
+        },
+        {
+          "name": "Backend PidsLimit preserved",
+          "passed": true
+        },
+        {
+          "name": "Backend Init preserved",
+          "passed": true
+        },
+        {
+          "name": "Backend RestartPolicy preserved",
+          "passed": true
+        },
+        {
+          "name": "Backend JAR matches validated package",
+          "passed": true
+        },
+        {
+          "name": "OpenJ9 optimizing JIT enabled",
+          "passed": true
+        },
+        {
+          "name": "No compiler disabling or tier limit flags",
+          "passed": true
+        },
+        {
+          "name": "Docker health probe succeeds",
+          "passed": true
+        },
+        {
+          "name": "Mounted device configuration unchanged",
+          "passed": true
+        },
+        {
+          "name": "Frontend index unchanged",
+          "passed": true
+        },
+        {
+          "name": "Frontend API proxy recovered",
+          "passed": true
+        },
+        {
+          "name": "CP18 old navigation lock stays cleared",
+          "passed": true
+        },
+        {
+          "name": "Failed run retained without application lease",
+          "passed": true
+        },
+        {
+          "name": "AGV status connection recovered",
+          "passed": true
+        },
+        {
+          "name": "AP0 task unchanged",
+          "passed": true
+        }
+      ],
+      "backendImage": "cayley_wcs-backend:openj9-20261113",
+      "jarSha256": "439782a243f7df4482e54f0e56acfbeb44d0a170f16a3c6c996ee8d473bff679",
+      "schema": "30",
+      "counts": {
+        "wcs_application": 19,
+        "wcs_protocol": 32,
+        "wcs_protocol_point": 546,
+        "wcs_protocol_revision": 32,
+        "wcs_program": 25,
+        "wcs_program_parameter": 8
+      },
+      "physicalMotionCommandsSent": 0,
+      "newNavigationRecords": 0
+    },
+    "productionObservation": {
+      "result": "PASS",
+      "failure": null,
+      "seconds": 602.2,
+      "samples": 111,
+      "startedAt": "2026-11-13T07:03:14.344595729Z",
+      "running": true,
+      "restartCount": 0,
+      "oomKilled": false,
+      "health": "healthy",
+      "physicalMotionCommandsSent": 0,
+      "agv": {
+        "runningSamples": 111,
+        "freshSamples": 111,
+        "advancingSamples": 111,
+        "states": [
+          "RUNNING"
+        ]
+      },
+      "plc": {
+        "runningSamples": 111,
+        "freshSamples": 111,
+        "advancingSamples": 111,
+        "states": [
+          "RUNNING"
+        ]
+      }
+    },
+    "compilerMetrics": {
+      "jvm.compilation.time": {
+        "name": "jvm.compilation.time",
+        "baseUnit": "ms",
+        "measurements": [
+          {
+            "statistic": "COUNT",
+            "value": 36989.0
+          }
+        ],
+        "availableTags": [
+          {
+            "tag": "compiler",
+            "values": [
+              "j9jit29"
+            ]
+          }
+        ]
+      },
+      "system.cpu.count": {
+        "name": "system.cpu.count",
+        "measurements": [
+          {
+            "statistic": "VALUE",
+            "value": 4.0
+          }
+        ],
+        "availableTags": []
+      },
+      "process.uptime": {
+        "name": "process.uptime",
+        "baseUnit": "seconds",
+        "measurements": [
+          {
+            "statistic": "VALUE",
+            "value": 778.722
+          }
+        ],
+        "availableTags": []
+      },
+      "collectedAt": "2026-11-13T07:16:13.228875+00:00",
+      "cgroupV2Limits": {
+        "memory.max": "8589934592",
+        "cpu.max": "400000 100000",
+        "pids.max": "512"
+      }
+    },
+    "compilerMetricsEarlier": {
+      "jvm.compilation.time": {
+        "name": "jvm.compilation.time",
+        "baseUnit": "ms",
+        "measurements": [
+          {
+            "statistic": "COUNT",
+            "value": 34238.0
+          }
+        ],
+        "availableTags": [
+          {
+            "tag": "compiler",
+            "values": [
+              "j9jit29"
+            ]
+          }
+        ]
+      },
+      "system.cpu.count": {
+        "name": "system.cpu.count",
+        "measurements": [
+          {
+            "statistic": "VALUE",
+            "value": 4.0
+          }
+        ],
+        "availableTags": []
+      },
+      "process.uptime": {
+        "name": "process.uptime",
+        "baseUnit": "seconds",
+        "measurements": [
+          {
+            "statistic": "VALUE",
+            "value": 344.896
+          }
+        ],
+        "availableTags": []
+      },
+      "collectedAt": "2026-11-13T07:08:59.403066+00:00",
+      "cgroupV2Limits": {
+        "memory.max": "8589934592",
+        "cpu.max": "400000 100000",
+        "pids.max": "512"
+      }
+    },
+    "wheaObservation": {
+      "since": "2026-11-13T15:44:44+09:00",
+      "checkedAt": "2026-11-13T16:16:40.5114096+09:00",
+      "count": 0,
+      "events": []
+    },
+    "physicalMotionCommandsSent": 0,
+    "observedAt": "2026-11-13T07:16:40.768128+00:00",
+    "startupChecks": {
+      "result": "FAIL",
+      "failedChecks": [
+        "wcs_alarm records preserved",
+        "AGV status connection recovered"
+      ],
+      "cause": "One new AGV connect-timeout alarm during restart; existing alarm rows unchanged; connection automatically recovered before continuous observation",
+      "newConnectionAlarms": 1
+    }
+  }
+}

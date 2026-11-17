@@ -19,6 +19,12 @@ public final class SensorProfile {
                         "vibration_displacement_y","vibration_displacement_z","vibration_frequency_x","vibration_frequency_y","vibration_frequency_z")),
                 new Block("noise",1,0,1,List.of("noise")), new Block("infrared",2,infraredOffset,1,List.of("infrared_temperature")));
     }
+    public static List<Block> sharedPlan(int infraredOffset) {
+        var old=plan(infraredOffset);return List.of(old.get(0),
+                new Block("vibration_temperature",80,0x40,1,List.of("vibration_chip_temperature")),
+                new Block("vibration_displacement",80,0x41,3,List.of("vibration_displacement_x","vibration_displacement_y","vibration_displacement_z")),
+                new Block("vibration_frequency",80,0x44,3,List.of("vibration_frequency_x","vibration_frequency_y","vibration_frequency_z")),old.get(2),old.get(3));
+    }
     public static Map<String,Measurement> decode(Block block, int[] raw, long receivedAt, Long powerOnAt,
             double infraredMin, double infraredMax, long revision, Map<String,Object> context) {
         if (raw.length != block.count()) throw new IllegalArgumentException("register count mismatch");

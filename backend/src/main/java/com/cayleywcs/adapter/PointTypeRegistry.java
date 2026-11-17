@@ -46,8 +46,10 @@ public final class PointTypeRegistry {
             case "REAL", "FLOAT", "FLOAT32" -> "FLOAT32";
             case "LREAL", "DOUBLE", "FLOAT64", "NUMBER" -> "FLOAT64";
             case "DECIMAL" -> "DECIMAL";
+            case "OBJECT" -> "OBJECT";
             default -> throw invalid("未知原生类型: " + nativeType);
         };
+        if ("OBJECT".equals(result) && !Set.of("tcp","http","mqtt","sim","loopback").contains(protocol)) throw invalid("该协议未定义结构化对象编码");
         if ("modbus_tcp".equals(protocol) && Set.of("STRING", "DECIMAL").contains(result)) throw invalid("Modbus 未定义该类型的寄存器编码: " + nativeType);
         if ("opcua".equals(protocol) && "UINT64".equals(result)) throw invalid("当前PLC4X OPC UA驱动不能无损读写UInt64，禁止发布或发送");
         if (Set.of("opcua", "s7").contains(protocol) && "DECIMAL".equals(result)) throw invalid("协议不支持 DECIMAL 原生类型: " + protocol);
@@ -71,6 +73,7 @@ public final class PointTypeRegistry {
             for (Object item : values) { if (item == null) throw invalid("数组元素不允许为空"); result.add(convert(protocol, childType, item, reading)); }
             return result;
         }
+        if ("OBJECT".equals(logical)) { if (!(value instanceof Map<?,?>)) throw invalid("OBJECT 要求 JSON 对象"); return jsonValue(value,0,new int[]{0}); }
         if ("BOOL".equals(logical)) { if (!(value instanceof Boolean)) throw invalid("布尔类型要求 true 或 false"); return value; }
         if ("STRING".equals(logical)) { if (!(value instanceof String)) throw invalid("字符串类型不接受数值或对象"); return value; }
         if (!NUMERIC.contains(logical)) throw invalid("类型无法编码: " + logical);
@@ -126,9 +129,19 @@ public final class PointTypeRegistry {
         if (!declared.matches()) return List.of();
         return java.util.Arrays.stream(dimensions(declared.group(1))).boxed().toList();
     }
+    private static Object jsonValue(Object value,int depth,int[] count) {
+        if(depth>12 || ++count[0]>4096)throw invalid("对象超过深度或大小限制");
+        if(value==null || value instanceof Boolean)return value;
+        if(value instanceof String s){if(s.length()>16384)throw invalid("对象字符串过长");return s;}
+        if(value instanceof Number n){number(n);if(number(n).abs().compareTo(new BigDecimal(JSON_SAFE))>0)throw invalid("对象数字超过JSON安全范围");return n;}
+        if(value instanceof Map<?,?> m){var out=new LinkedHashMap<String,Object>();for(var e:m.entrySet()){if(!(e.getKey() instanceof String k) || k.length()>128)throw invalid("对象键名无效");out.put(k,jsonValue(e.getValue(),depth+1,count));}return out;}
+        if(value instanceof Collection<?> list){var out=new ArrayList<>();for(var item:list)out.add(jsonValue(item,depth+1,count));return out;}
+        throw invalid("对象包含不支持的值");
+    }
     private static Object unwrap(Object value) {
         if (!(value instanceof JsonNode node)) return value;
         if (node.isNull()) return null; if (node.isNumber()) return node.numberValue(); if (node.isBoolean()) return node.booleanValue(); if (node.isTextual()) return node.textValue();
+        if(node.isObject()){var result=new LinkedHashMap<String,Object>();node.properties().forEach(e->result.put(e.getKey(),unwrap(e.getValue())));return result;}
         if (node.isArray()) { List<Object> result = new ArrayList<>(); node.forEach(item -> result.add(unwrap(item))); return result; }
         throw invalid("点位值不支持未定义的对象类型");
     }
@@ -142,7 +155,7 @@ public final class PointTypeRegistry {
     }
     public static List<String> options(String protocol) {
         protocol(protocol);
-        return List.of("BOOL", "STRING", "INT8", "UINT8", "INT16", "UINT16", "INT32", "UINT32", "INT64", "UINT64", "FLOAT32", "FLOAT64", "DECIMAL").stream()
+        return List.of("BOOL", "STRING", "INT8", "UINT8", "INT16", "UINT16", "INT32", "UINT32", "INT64", "UINT64", "FLOAT32", "FLOAT64", "DECIMAL", "OBJECT").stream()
                 .filter(type -> { try { canonical(protocol, type); return true; } catch (IllegalArgumentException ex) { return false; } }).toList();
     }
     private static void protocol(String value) { if (!PROTOCOLS.contains(value)) throw invalid("未注册协议类型: " + value); }

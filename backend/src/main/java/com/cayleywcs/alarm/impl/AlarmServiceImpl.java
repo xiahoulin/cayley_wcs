@@ -38,7 +38,7 @@ public class AlarmServiceImpl implements AlarmService {
                 .eq("\"is_valid\"", true)
                 .eq("\"app_id\"", appId)
                 .eq("\"fault_code\"", faultCode)
-                .eq("\"status\"", "raised")
+                .in("\"status\"", "raised", "ack")
                 .last("limit 1"));
         if (active != null) {
             return active; // 去重
@@ -56,7 +56,7 @@ public class AlarmServiceImpl implements AlarmService {
         row.setCreate_time(now);
         row.setLast_update_time(now);
         row.setIs_valid(true);
-        row.setTenant_id(1L);
+        row.setTenant_id(jdbc==null?1L:jdbc.queryForObject("select tenant_id from wcs_application where id=?",Long.class,appId));
         alarmMapper.insert(row);
         return row;
     }
@@ -107,6 +107,26 @@ public class AlarmServiceImpl implements AlarmService {
                 .eq("\"app_id\"", appId)
                 .eq("\"fault_code\"", faultCode)
                 .in("\"status\"", "raised", "ack"));
+    }
+
+    @Override @Transactional public void synchronizeDeviceFaults(Long appId,List<com.cayleywcs.faultcode.FaultInfo> faults) {
+        if(lifecycle!=null) {
+            lifecycle.references();
+            if(jdbc.queryForObject("select count(*) from wcs_application where id=? and is_valid=true",Long.class,appId)==0)return;
+        }
+        var defined=new java.util.LinkedHashMap<Long,com.cayleywcs.faultcode.FaultInfo>();
+        faults.stream().filter(com.cayleywcs.faultcode.FaultInfo::known).forEach(info->defined.put(info.code(),info));
+        for(var row:listActive(appId)) {
+            if(row.getFault_code()<=0)continue;
+            var info=defined.remove(row.getFault_code());
+            if(info==null) { clear(row.getId());continue; }
+            String message=info.name()+"："+info.message();
+            if(!java.util.Objects.equals(row.getLevel(),info.level()) || !java.util.Objects.equals(row.getMessage(),message)
+                    || !java.util.Objects.equals(row.getSuggestion(),info.suggestion())) {
+                row.setLevel(info.level());row.setMessage(message);row.setSuggestion(info.suggestion());row.setLast_update_time(LocalDateTime.now());alarmMapper.updateById(row);
+            }
+        }
+        defined.values().forEach(info->raise(appId,info.code(),info.level(),info.name()+"："+info.message(),info.suggestion()));
     }
 
     @Override

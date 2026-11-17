@@ -34,7 +34,15 @@ services:
       args:
         CAYLEYWCS_BACKEND_PORT: ${CAYLEYWCS_BACKEND_INTERNAL_PORT:-20021}
     container_name: cayleywcs-backend
+    mem_limit: ${CAYLEYWCS_BACKEND_MEMORY:-8g}
+    cpus: ${CAYLEYWCS_BACKEND_CPUS:-4}
+    pids_limit: 512
+    init: true
     environment:
+      JAVA_TOOL_OPTIONS: ${CAYLEYWCS_JAVA_OPTIONS:--Xms512m -Xmx2g -Xss1m -XX:MaxDirectMemorySize=512m}
+      CAYLEYWCS_JS_HEAP_MB: ${CAYLEYWCS_JS_HEAP_MB:-128}
+      CAYLEYWCS_PROGRAM_ROOT: /root/wcsdata/agv-script
+      CAYLEYWCS_DB_POOL_SIZE: ${CAYLEYWCS_DB_POOL_SIZE:-20}
       CAYLEYWCS_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${CAYLEYWCS_DB_NAME:-cayleywcs}?stringtype=unspecified
       CAYLEYWCS_DB_USER: ${CAYLEYWCS_DB_USER:-cayley}
       CAYLEYWCS_DB_PASSWORD: ${CAYLEYWCS_DB_PASSWORD:-cayley}
@@ -48,6 +56,8 @@ services:
       SPRING_PROFILES_ACTIVE: ${CAYLEYWCS_BACKEND_PROFILES:-simulator}
     ports:
       - "${CAYLEYWCS_BACKEND_PORT:-20021}:${CAYLEYWCS_BACKEND_INTERNAL_PORT:-20021}"
+    volumes:
+      - cayleywcs-program-data:/root/wcsdata/agv-script
     depends_on:
       postgres:
         condition: service_healthy
@@ -71,3 +81,4 @@ services:
 
 volumes:
   cayleywcs-postgres-data:
+  cayleywcs-program-data:

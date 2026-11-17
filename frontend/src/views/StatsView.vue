@@ -40,22 +40,13 @@ async function load() {
   } catch (e: any) { error.value = e?.message || '加载失败' } finally { loading.value = false }
 }
 
+function range(days:number){const end=new Date(),start=new Date();start.setDate(start.getDate()-(days-1));start.setHours(0,0,0,0);const local=(d:Date)=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);fromStr.value=local(start);toStr.value=local(end);void load()}
 onMounted(load)
 </script>
 
 <template>
   <div>
-    <div class="toolbar">
-      <h2 style="margin:0">运行统计</h2>
-      <select v-model.number="appId" style="width:170px;margin-left:12px">
-        <option :value="null">全部设备</option>
-        <option v-for="a in apps" :key="a.id" :value="a.id">{{ a.app_name }}</option>
-      </select>
-      <label class="rng">起 <input type="datetime-local" v-model="fromStr" /></label>
-      <label class="rng">止 <input type="datetime-local" v-model="toStr" /></label>
-      <span class="spacer"></span>
-      <button class="primary" :disabled="loading" @click="load">{{ loading ? '查询中…' : '查询' }}</button>
-    </div>
+    <div class="filter-bar"><label class="filter-field"><span>设备应用</span><select v-model.number="appId"><option :value="null">全部设备</option><option v-for="a in apps" :key="a.id" :value="a.id">{{a.app_name}}</option></select></label><label class="filter-field"><span>开始时间</span><input type="datetime-local" v-model="fromStr" /></label><label class="filter-field"><span>结束时间</span><input type="datetime-local" v-model="toStr" /></label><span class="spacer"/><button @click="range(1)">今天</button><button @click="range(7)">最近 7 天</button><button class="primary" :disabled="loading" @click="load">{{loading?'查询中…':'查询'}}</button></div>
     <p v-if="error" class="tag err">{{ error }}</p>
 
     <div v-if="summary" class="cards">
@@ -63,8 +54,8 @@ onMounted(load)
       <div class="panel stat"><div class="n" style="color:var(--ok)">{{ summary.completed }}</div><div class="l">已完成</div></div>
       <div class="panel stat"><div class="n" style="color:var(--err)">{{ summary.failed }}</div><div class="l">失败</div></div>
       <div class="panel stat"><div class="n" style="color:var(--muted)">{{ summary.cancelled }}</div><div class="l">已取消</div></div>
-      <div class="panel stat"><div class="n" style="color:var(--warn)">{{ summary.inFlight }}</div><div class="l">在飞</div></div>
-      <div class="panel stat"><div class="n">{{ summary.pending }}</div><div class="l">排队</div></div>
+      <div class="panel stat"><div class="n" style="color:var(--warn)">{{ summary.inFlight }}</div><div class="l">执行中</div></div>
+      <div class="panel stat"><div class="n">{{ summary.pending }}</div><div class="l">待执行</div></div>
       <div class="panel stat"><div class="n">{{ pct(summary.completionRate) }}</div><div class="l">完成率</div></div>
       <div class="panel stat"><div class="n">{{ secs(summary.avgExecMillis) }}</div><div class="l">平均时长</div></div>
     </div>
@@ -123,14 +114,17 @@ onMounted(load)
 </template>
 
 <style scoped>
+.grid>.panel:nth-child(2) th:nth-child(-n+3),.grid>.panel:nth-child(2) td:nth-child(-n+3){min-width:60px;white-space:nowrap}.grid>.panel:nth-child(2) table{font-size:12px}
+
 .rng { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; margin-left: 8px; }
 .rng input { width: 190px; }
+.filter-bar .filter-field{min-width:160px}.filter-bar input,.filter-bar select{width:200px}
 .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
-.stat { padding: 14px; text-align: center; }
-.stat .n { font-size: 24px; font-weight: 700; }
+.stat { padding: 20px; text-align: left;display:flex;flex-direction:column-reverse;gap:12px; }
+.stat .n { font-size: 28px; font-weight: 700; }
 .stat .l { color: var(--muted); margin-top: 2px; font-size: 12px; }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
-.grid .panel:first-child { grid-column: 1 / -1; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+.grid .panel:first-child { grid-column: auto; }.grid .panel:last-child{grid-column:1 / -1}.grid>.panel{padding:16px}.grid .ph{border:0;padding:0 0 16px;font-size:15px;font-weight:500}
 .ph { padding: 10px 12px; font-weight: 600; border-bottom: 1px solid var(--border); }
 .bar { display: inline-block; width: 120px; height: 8px; background: #eef0f2; border-radius: 4px; overflow: hidden; vertical-align: middle; margin-right: 6px; }
 .fill { height: 100%; background: var(--primary); }

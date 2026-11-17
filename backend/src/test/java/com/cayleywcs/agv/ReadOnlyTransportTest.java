@@ -36,7 +36,7 @@ class ReadOnlyTransportTest {
         }
     }
     @ParameterizedTest @ValueSource(strings={"sequence","api","version","length","reserved","ret","missing","json"})
-    void rejectsWrongSeerFramesAndClosesGeneration(String fault) throws Exception {
+    void rejectsWrongSeerFramesAndRetainsTransportForValidRemoteErrors(String fault) throws Exception {
         try(var server=new ServerSocket(0);var worker=Executors.newVirtualThreadPerTaskExecutor();
             var client=new SeerQuerySession(new DeviceEndpoints.Endpoint("127.0.0.1",server.getLocalPort(),500,false))) {
             var sent=worker.submit(()->{
@@ -52,7 +52,7 @@ class ReadOnlyTransportTest {
                 }return true;
             });
             assertThatThrownBy(()->client.query(1004)).isInstanceOf(IOException.class);
-            assertThat(client.connected()).isFalse();assertThat(sent.get(2,TimeUnit.SECONDS)).isTrue();
+            assertThat(client.connected()).isEqualTo(fault.equals("ret"));assertThat(sent.get(2,TimeUnit.SECONDS)).isTrue();
         }
     }
     @Test void absoluteDeadlineStopsTricklingFrame() throws Exception {

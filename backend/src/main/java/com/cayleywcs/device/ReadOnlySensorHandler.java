@@ -9,6 +9,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReadOnlySensorHandler implements DeviceHandler {
     @Override public String deviceType() { return "vibration_sensor"; }
-    @Override public List<String> deviceTypes() { return List.copyOf(SensorPointCatalog.UNITS.keySet()); }
+    @Override public List<String> deviceTypes() { return List.copyOf(SensorPointCatalog.deviceTypes()); }
     @Override public boolean advance(TaskEntity task) { throw new WcsException(4223,"传感器应用仅采集状态，不接受设备任务"); }
 }

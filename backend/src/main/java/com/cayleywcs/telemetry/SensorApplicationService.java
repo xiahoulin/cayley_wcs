@@ -9,5 +9,6 @@ public interface SensorApplicationService {
     List<Link> provision(Long gatewayId);
     Link find(Long appId,Long tenantId);
     boolean hasApplications(Long gatewayId);
+    Long sharedApplication(Long gatewayId);
     Set<Integer> activeUnits(SensorGatewayEntity gateway);
 }

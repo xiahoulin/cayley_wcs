@@ -11,7 +11,6 @@ import com.cayleywcs.task.entity.TaskChainEntity;
 import com.cayleywcs.task.entity.TaskEntity;
 import com.cayleywcs.task.mapper.TaskChainMapper;
 import com.cayleywcs.task.mapper.TaskMapper;
-import com.cayleywcs.task.orchestrate.ChainService;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
@@ -29,7 +28,6 @@ class DatabasePaginationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private TaskService taskService;
     @Autowired private AlarmService alarmService;
-    @Autowired private ChainService chainService;
     @Autowired private TaskMapper taskMapper;
     @Autowired private AlarmMapper alarmMapper;
     @Autowired private TaskChainMapper chainMapper;
@@ -51,8 +49,7 @@ class DatabasePaginationTest {
                 .eq("\"is_valid\"", true).orderByDesc("\"id\"")));
         assertPages(alarmService::page, () -> alarmMapper.selectList(new QueryWrapper<AlarmEntity>()
                 .eq("\"is_valid\"", true).orderByDesc("\"id\"")));
-        assertPages(chainService::page, () -> chainMapper.selectList(new QueryWrapper<TaskChainEntity>()
-                .eq("\"is_valid\"", true).orderByDesc("\"id\"")));
+
     }
 
     private static <T extends com.cayleywcs.common.entity.BaseEntity> void assertPages(

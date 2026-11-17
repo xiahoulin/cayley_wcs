@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
-  connectionStatus, alarmActive, chainList,
-  monitorWsTicket, type ConnectionSnapshot, type SlotUsage, type Alarm, type TaskChain,
+  connectionStatus, alarmActive,
+  monitorWsTicket, type ConnectionSnapshot, type SlotUsage, type Alarm,
 } from '../api/wcs'
+import {post} from '../api/client'
+import {terminal,type Run} from '../program/model'
 import { auth } from '../store/auth'
 import { dashboardDevices, saveDashboardSelection, type DashboardDevice } from '../api/dashboard'
+import DesignIcon from '../components/DesignIcon.vue'
 import DashboardDeviceCard from '../components/DashboardDeviceCard.vue'
 import { pointDisplayName } from '../utils/pointLabels'
 
 const conns = ref<ConnectionSnapshot[]>([])
 const slots = ref<SlotUsage>({ max: 0, used: 0 })
 const alarms = ref<Alarm[]>([])
-const chains = ref<TaskChain[]>([])
+const programRuns = ref<Run[]>([])
 const devices = ref<DashboardDevice[]>([]), deviceError = ref(''), devicesFetchedAt = ref(Date.now()), clockNow = ref(Date.now())
 const editing = ref<DashboardDevice>(), selectedFields = ref<string[]>([]), saving = ref(false), editError = ref('')
 let devicesPending = false, devicesVersion = 0
@@ -30,20 +33,21 @@ let lastCalibrationAt = 0
 let reconnectAttempts = 0
 let connectionsPending = false
 let alarmsPending = false
-let chainsPending = false
+let programsPending = false
 const requests = new Set<AbortController>()
 const FRAME_STALE_MS = 5000
 const WS_RECONNECT_SILENCE_MS = 12_000
 const FRAME_CLOCK_SKEW_MS = 30_000
 const REST_CALIBRATION_MS = 30_000
 
-const runningCount = computed(() => conns.value.filter((c) => c.state === 'RUNNING').length)
-const runningChains = computed(() => chains.value.filter((c) => c.status === 'running' || c.status === 'pending'))
+const programNames = ref<Record<string,string>>({})
+const normalCommunicationCount = computed(() => conns.value.filter((c) => c.state === 'RUNNING').length)
+const runningPrograms = computed(() => programRuns.value.filter((c) => !terminal(c.state)))
 
 function levelClass(l: string) {
   return l === 'warn' ? 'warn' : l === 'info' ? 'muted' : 'err'
 }
-function chainStateClass(s: string) {
+function programStateClass(s: string) {
   if (s === 'completed') return 'ok'
   if (s === 'failed') return 'err'
   if (s === 'running') return 'warn'
@@ -119,14 +123,14 @@ async function loadAlarms() {
   finally { alarmsPending = false }
 }
 
-async function loadChains() {
-  if (chainsPending) return
-  chainsPending = true
+async function loadPrograms() {
+  if (programsPending) return
+  programsPending = true
   try {
-    const rows = await request((signal) => chainList(1, 100, signal))
-    if (!stopped) chains.value = rows.rows
+    const rows = await request((signal) => post<Run[]>('/program/runs',{},signal))
+    if (!stopped) programRuns.value = rows
   } catch { /* ignore transient */ }
-  finally { chainsPending = false }
+  finally { programsPending = false }
 }
 
 function refresh() {
@@ -141,7 +145,7 @@ function refresh() {
     void loadConnections()
     void loadAlarms()
   }
-  void loadChains()
+  void loadPrograms()
   void loadDevices()
 }
 
@@ -225,6 +229,7 @@ async function connectWs() {
 }
 
 onMounted(() => {
+  void post<{id:string;name:string}[]>('/program/list').then(ps=>{programNames.value=Object.fromEntries(ps.map(p=>[p.id,p.name]))}).catch(()=>{})
   refresh()
   timer = window.setInterval(refresh, 2000)
   void connectWs()
@@ -241,20 +246,13 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <div class="toolbar">
-      <h2 style="margin:0">实时看板</h2>
-      <span :class="['tag', wsConnected ? 'ok' : 'muted']">{{ wsConnected ? 'WebSocket 已连' : '轮询模式' }}</span>
-      <span class="spacer"></span>
-    </div>
-
+    <div class="dashboard-live"><span :class="['live-dot',wsConnected?'online':'']"></span><span>{{wsConnected?'实时数据已连接':'状态轮询中'}}</span><span class="spacer"/><span>连接槽 {{slots.used}} / {{slots.max}}</span></div>
     <div class="cards">
-      <div class="panel stat"><div class="n">{{ conns.length }}</div><div class="l">连接数</div></div>
-      <div class="panel stat"><div class="n" style="color:var(--ok)">{{ runningCount }}</div><div class="l">运行中</div></div>
-      <div class="panel stat"><div class="n" style="color:var(--warn)">{{ runningChains.length }}</div><div class="l">进行中链</div></div>
-      <div class="panel stat"><div class="n" style="color:var(--err)">{{ alarms.length }}</div><div class="l">活动报警</div></div>
-      <div class="panel stat"><div class="n">{{ slots.used }}/{{ slots.max }}</div><div class="l">连接槽</div></div>
+      <div class="panel stat"><div class="stat-label">设备应用<DesignIcon name="dashboard/imgFrame14" /></div><div class="n">{{devices.length||conns.length}}</div></div>
+      <div class="panel stat"><div class="stat-label">通信正常<DesignIcon name="dashboard/imgFrame15" /></div><div class="n" style="color:var(--ok)">{{normalCommunicationCount}}</div></div>
+      <div class="panel stat"><div class="stat-label">进行中任务<DesignIcon name="dashboard/imgFrame16" /></div><div class="n" style="color:var(--primary-text)">{{runningPrograms.length}} / 10</div></div>
+      <div class="panel stat"><div class="stat-label">活动报警<DesignIcon name="dashboard/imgFrame17" /></div><div class="n" :style="{color:alarms.length?'var(--err)':'var(--text)'}">{{alarms.length}}</div></div>
     </div>
-
     <div class="layout">
       <div class="devices">
         <p v-if="deviceError" class="tag err device-error" role="alert">{{ deviceError }}</p>
@@ -272,28 +270,28 @@ onUnmounted(() => {
               <small class="muted">应用#{{ a.app_id }} · 码{{ a.fault_code }}</small>
             </div>
           </div>
-          <div v-if="!alarms.length" style="padding:16px;color:var(--muted)">无活动报警</div>
+          <div v-if="!alarms.length" class="alarm-empty"><DesignIcon name="dashboard/imgFrame21" /><strong>当前无活动报警</strong><p>收到设备故障后在此显示，并同步实际作业状态。</p></div><div class="summary-action"><RouterLink to="/alarm" class="summary-link">查看报警</RouterLink></div>
         </div>
 
         <div class="panel alarms">
-          <div class="alarm-head">进行中任务链</div>
-          <div v-for="c in runningChains" :key="c.id" class="alarm-row">
-            <span :class="['tag', chainStateClass(c.status)]">{{ c.status }}</span>
+          <div class="alarm-head">进行中程序任务</div>
+          <div v-for="c in runningPrograms" :key="c.id" class="alarm-row">
+            <span :class="['tag', programStateClass(c.state)]">{{ {running:'运行中',waiting_navigation:'等待导航到站',waiting_application:'等待应用',paused:'已暂停',pausing:'正在暂停',stopping:'正在停止'}[c.state]||c.state }}</span>
             <div class="alarm-msg">
-              <div>{{ c.chain_no }}</div>
-              <small class="muted">策略 {{ c.select_strategy }} · 优先级 {{ c.priority }}</small>
+              <div>{{programNames[c.program_id]||c.program_id}}</div>
+              <small class="muted">{{c.message||"准备中"}}</small><RouterLink :to="{path:'/task',query:{programId:c.program_id}}" class="summary-link">定位当前步骤</RouterLink>
             </div>
           </div>
-          <div v-if="!runningChains.length" style="padding:16px;color:var(--muted)">无进行中任务链</div>
+          <div v-if="!runningPrograms.length" style="padding:16px;color:var(--muted)">无进行中程序任务</div>
         </div>
       </div>
     </div>
     <div v-if="editing" class="modal-mask" @click.self="closeEditor" @keydown.esc.stop="closeEditor">
-      <form class="panel modal display-editor" role="dialog" aria-modal="true" aria-label="看板展示编辑" @submit.prevent="saveDisplay">
+      <form v-modal class="panel modal display-editor" role="dialog" aria-modal="true" aria-label="看板展示编辑" @submit.prevent="saveDisplay">
         <div class="toolbar"><h3>看板展示编辑</h3><span class="spacer"></span><button type="button" :disabled="saving" @click="closeEditor">关闭</button></div>
         <p class="editor-app">{{ editing.appName }}</p><p class="editor-hint">勾选需要展示的点位，每行显示两个；内容超出后可在应用看板内滚动。</p>
-        <div class="toolbar"><span>已选择 {{ selectedFields.length }} 项</span><span class="spacer"></span><button type="button" :disabled="saving" @click="selectedFields = editing.points.map(p => p.field)">全选</button><button type="button" :disabled="saving" @click="selectedFields = []">清空</button></div>
-        <div class="point-choices"><label v-for="p in editing.points" :key="p.field"><input v-model="selectedFields" type="checkbox" :value="p.field" :disabled="saving" :aria-label="pointDisplayName(p)" /><span>{{ pointDisplayName(p) }}<small v-if="p.unit">（{{ p.unit }}）</small><small v-if="!p.readable"> · 未提供回读</small></span></label></div>
+        <div class="toolbar"><span>已选择 {{ selectedFields.length }} 项</span><span class="spacer"></span><button type="button" :disabled="saving" @click="selectedFields = editing.points.filter(p=>p.collected!==false).map(p => p.key || p.field)">全选</button><button type="button" :disabled="saving" @click="selectedFields = []">清空</button></div>
+        <div class="point-choices"><label v-for="p in editing.points.filter(p=>p.collected!==false)" :key="p.key || p.field"><input v-model="selectedFields" type="checkbox" :value="p.key || p.field" :disabled="saving" :aria-label="pointDisplayName(p)" /><span>{{ pointDisplayName(p) }}<small v-if="p.unit">（{{ p.unit }}）</small><small v-if="!p.readable"> · 未提供回读</small></span></label></div>
         <p v-if="editError" class="tag err" role="alert">{{ editError }}</p>
         <div class="toolbar editor-footer"><small>选择按当前账号和应用保存</small><span class="spacer"></span><button type="button" :disabled="saving" @click="closeEditor">取消</button><button class="primary" :disabled="saving" type="submit">{{ saving ? '正在保存…' : '保存展示' }}</button></div>
       </form>
@@ -302,16 +300,18 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 14px; }
-.stat { padding: 16px; text-align: center; }
-.stat .n { font-size: 28px; font-weight: 700; }
+.dashboard-live{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);margin:-8px 0 16px}.live-dot{width:6px;height:6px;border-radius:50%;background:#94a3b8}.live-dot.online{background:var(--ok)}.stat-label{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:12px}.stat-label :deep(img){width:auto}.alarm-empty{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:20px}.alarm-empty p{font-size:12px;line-height:1.8;margin:0;color:var(--muted)}.alarm-empty strong{font-size:13px;font-weight:500}.summary-action{padding:0 20px 20px}.summary-link{display:inline-flex;align-items:center;min-height:34px;padding:7px 12px;background:white;border:1px solid var(--border);border-radius:4px;font-size:12px}.alarm-msg .summary-link{margin-top:12px}
+
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+.stat { padding: 18px 20px; text-align: left; min-height:116px; }
+.stat .n { font-size: 28px; font-weight: 700; line-height:40px; margin-top:14px; }
 .stat .l { color: var(--muted); margin-top: 2px; }
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; }
-.devices { min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 12px; align-content: start; }
+.layout { display: grid; grid-template-columns: minmax(0, 2.12fr) minmax(280px,1fr); gap: 20px; }
+.devices { min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; align-content: start; }
 .device-error { grid-column: 1 / -1; margin: 0; }
 .side-col { display: flex; flex-direction: column; gap: 14px; align-self: start; }
 .alarms { padding: 0; }
-.alarm-head { padding: 12px 14px; font-weight: 600; border-bottom: 1px solid var(--border); }
+.alarm-head { padding: 18px 20px 0; font-weight: 500; font-size:15px; }
 .alarm-row { display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); align-items: flex-start; }
 .alarm-msg { min-width: 0; }
 .muted { color: var(--muted); }

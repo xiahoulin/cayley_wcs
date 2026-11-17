@@ -2,6 +2,8 @@ package com.cayleywcs.adapter.seer;
 
 import com.cayleywcs.adapter.AbstractProtocolAdapter;
 import com.cayleywcs.adapter.AdapterContext;
+import com.cayleywcs.adapter.CollectionContract;
+import com.cayleywcs.adapter.FaultFeedback;
 import com.cayleywcs.adapter.ProtocolException;
 import com.cayleywcs.adapter.readonly.DeviceEndpoints;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
@@ -9,7 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
 
 public final class SeerTcpAdapter extends AbstractProtocolAdapter {
-    public static final Map<String,Integer> FIELDS = Map.of("seer_location",1004,"seer_speed",1005,"seer_navigation",1020);
+    public static final Map<String,Integer> FIELDS = Map.of("seer_location",1004,"seer_speed",1005,"seer_navigation",1020,"seer_faults",1050);
     private final DeviceEndpoints endpoints;
     private final ObjectMapper json = new ObjectMapper();
     private volatile SeerQuerySession session;
@@ -23,11 +25,30 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
     @Override protected void doDisconnect() { SeerQuerySession active = session; session = null; if (active != null) active.close(); }
     @Override public boolean isConnected() { SeerQuerySession active = session; return active != null && active.connected(); }
     @Override public boolean heartbeat() { return isConnected(); }
+    @Override public CollectionContract.Capability collectionCapability(AdapterContext definition) {
+        if(!protocolType().equals(definition.protocolType()))return CollectionContract.Capability.unsupported("协议传输类型与仙工适配器不匹配");
+        int api=SeerFunctionCatalog.api(definition.points());
+        if(api==3051)return CollectionContract.Capability.unsupported("导航下发属于设备动作，禁止加入周期采集");
+        if(!SeerFunctionCatalog.QUERIES.contains(api))return CollectionContract.Capability.unsupported("该协议未声明仙工只读查询能力");
+        return new CollectionContract.Capability(true,"",List.of("POLL"),definition.points().stream().filter(p->"response".equals(p.getDirection())).toList(),api==1050);
+    }
+    @Override public CollectionContract.Operation planCollection(AdapterContext definition,long bindingId,String operation,String mode,long intervalMs) {
+        var plan=super.planCollection(definition,bindingId,operation,mode,intervalMs);
+        if(SeerFunctionCatalog.api(definition.points())==1050 && definition.points().stream().noneMatch(p->"seer_faults".equals(p.getField_name())))
+            throw new ProtocolException(4223,"故障查询必须选择实时故障反馈点位");
+        return plan;
+    }
+    @Override public CollectionContract.Sample collect(CollectionContract.Operation operation) {
+        var values=readAll(operation.points());var times=new LinkedHashMap<String,Long>();long now=System.currentTimeMillis();
+        for(var p:operation.points())if(values.get(p.getField_name())!=null)times.put(p.getField_name(),now);
+        var faults=values.containsKey("seer_faults")?readFaults(values):FaultFeedback.unsupported();
+        return new CollectionContract.Sample(values,times,faults);
+    }
     @Override public Object read(ProtocolPointEntity point) {
         if(SeerPointCatalog.NAV_SENT.equals(point.getField_name())) return navigationSent;
         int api = api(point);
         try { requireConnected(); return value(point,session.query(api)); }
-        catch (Exception ex) { doDisconnect(); throw ProtocolException.io(point.getField_name(), ex); }
+        catch (Exception ex) { doDisconnect(); throw failure(point.getField_name(), ex); }
     }
     /** Every poll queries each status packet once, regardless of the number of scalar points. */
     @Override public Map<String,Object> readAll(List<ProtocolPointEntity> points) {
@@ -43,9 +64,15 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
                 result.put(point.getField_name(),value(point,packets.get(api)));
             }
             return result;
-        } catch(Exception ex) { doDisconnect(); throw ProtocolException.io("仙工状态",ex); }
+        } catch(SeerQuerySession.RemoteError ex) {throw new ProtocolException(ex.code,ex.getMessage(),ex);}
+        catch(Exception ex) { doDisconnect(); throw failure("仙工状态",ex); }
     }
     private int api(ProtocolPointEntity point) {
+        if(Long.valueOf(4).equals(point.getTemplate_version()) && Set.of("ret_code","err_msg").contains(point.getField_name())) {
+            int api=Integer.parseInt(point.getAddress().split(":")[0]);
+            if(SeerFunctionCatalog.QUERIES.contains(api) && point.getAddress().equals(api+":/"+point.getField_name()) && "response".equals(point.getDirection()))return api;
+            throw new ProtocolException(4223,"该功能不能通过状态通道读取");
+        }
         Integer legacy=FIELDS.get(point.getField_name());
         var field=SeerPointCatalog.field(point.getField_name());
         String address=legacy!=null?legacy.toString():field!=null?field.address():null;
@@ -54,6 +81,8 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
         return legacy!=null?legacy:field.api();
     }
     private Object value(ProtocolPointEntity point,Map<String,Object> packet) throws Exception {
+        if(Long.valueOf(4).equals(point.getTemplate_version()) && Set.of("ret_code","err_msg").contains(point.getField_name()))
+            return ((Map<?,?>)packet.get("payload")).get(point.getField_name());
         var field=SeerPointCatalog.field(point.getField_name());
         if(field==null)return json.writeValueAsString(packet);
         Object raw=((Map<?,?>)packet.get("payload")).get(field.key());
@@ -80,12 +109,67 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
                     || Math.abs(((Number)speed.get("vy")).doubleValue())>0.001
                     || Math.abs(((Number)speed.get("w")).doubleValue())>0.001)
                 throw new com.cayleywcs.common.exception.WcsException(409,"车辆正在执行任务或尚未停稳，禁止覆盖导航");
-        } catch(java.io.IOException ex) { doDisconnect();throw ProtocolException.io("导航前状态确认",ex); }
+        } catch(java.io.IOException ex) { doDisconnect();throw failure("导航前状态确认",ex); }
+    }
+    /** API 1050 is a live alarm source, independent of the last navigation result. */
+    @Override public FaultFeedback readFaults(Map<String,Object> feedback) {
+        try {
+            requireConnected();
+            var packet=feedback.get("seer_faults") instanceof String raw?json.readValue(raw,Map.class):session.query(1050);
+            if(!(packet.get("payload") instanceof Map<?,?> alarms))return FaultFeedback.unknown("1050");
+            var signals=new ArrayList<FaultFeedback.Signal>();
+            for(String level:List.of("fatals","errors","warnings")) {
+                // An omitted category is unknown, never an all-clear confirmation.
+                if(!(alarms.get(level) instanceof List<?> entries))return FaultFeedback.unknown("1050");
+                for(Object entry:entries) {
+                    if(!(entry instanceof Map<?,?> item))return FaultFeedback.unknown("1050");
+                    var codes=item.keySet().stream().filter(k->k instanceof String s && s.matches("[1-9][0-9]{0,8}")).map(Object::toString).toList();
+                    if(codes.isEmpty() || item.containsKey("code") && (!(item.get("code") instanceof Number code)
+                            || codes.size()!=1 || !codes.contains(code.toString())))return FaultFeedback.unknown("1050");
+                    for(String code:codes)signals.add(new FaultFeedback.Signal(Long.parseLong(code),level.equals("fatals")?"fatal":level.equals("errors")?"error":"warn"));
+                }
+            }
+            return FaultFeedback.good(signals,"1050");
+        } catch(Exception ex) {
+            log.debug("AGV live fault query unavailable: {}",ex.getClass().getSimpleName());
+            return FaultFeedback.unknown("1050");
+        }
     }
     public SeerNavigationSession.Result navigate(String station) {
         requireConnected();
         var result=SeerNavigationSession.send(SeerConnectionSettings.endpoint(context.application(),endpoints,true),station);
         navigationSent=result.status().equals("unknown")?null:result.sent();
         return result;
+    }
+    @SuppressWarnings("unchecked")
+    public SeerNavigationTracker.Feedback navigationFeedback() {
+        try {
+            requireConnected();var active=session;
+            var before=(Map<String,Object>)active.query(1020).get("payload");
+            var location=(Map<String,Object>)active.query(1004).get("payload");
+            var speed=(Map<String,Object>)active.query(1005).get("payload");
+            var alarms=(Map<String,Object>)active.query(1050).get("payload");
+            for(String level:List.of("fatals","errors","warnings"))if(alarms.containsKey(level) && !(alarms.get(level) instanceof List<?>))
+                throw new java.io.IOException("SEER alarm array invalid: "+level);
+            for(String level:List.of("fatals","errors"))if(alarms.get(level) instanceof List<?> list)for(Object item:list) {
+                if(!(item instanceof Map<?,?> map))
+                    throw new java.io.IOException("SEER alarm code format unconfirmed: "+level);
+                // SRC includes code/desc/time metadata beside the numeric native-code key.
+                var codes=map.keySet().stream().filter(key->key instanceof String text && text.matches("[1-9][0-9]{0,8}")).toList();
+                if(codes.isEmpty() || map.containsKey("code") && (!(map.get("code") instanceof Number code)
+                        || codes.size()!=1 || !codes.contains(code.toString())))
+                    throw new java.io.IOException("SEER alarm code format unconfirmed: "+level);
+            }
+            var navigation=(Map<String,Object>)active.query(1020).get("payload");
+            return new SeerNavigationTracker.Feedback(active,before,location,speed,alarms,navigation,System.currentTimeMillis());
+        } catch(SeerQuerySession.RemoteError ex) {throw new ProtocolException(ex.code,ex.getMessage(),ex);}
+        catch(java.io.IOException ex) {doDisconnect();throw failure("导航到站状态采样",ex);}
+    }
+    private static RuntimeException failure(String operation,Throwable cause) {
+        if(cause instanceof SeerQuerySession.QueryFailure query)
+            return new ProtocolException(4222,"协议点位收发失败："+operation+"（API "+query.api+"："+query.description()+"）",query,query.details());
+        if(cause instanceof java.io.IOException && Objects.toString(cause.getMessage(),"").startsWith("SEER alarm"))
+            return new ProtocolException(4222,"协议点位收发失败："+operation+"（API 1050：告警数据格式无效）",cause,Map.of("api",1050,"reason","INVALID_ALARM","detail",cause.getMessage()));
+        return ProtocolException.io(operation,cause);
     }
 }

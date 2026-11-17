@@ -1,0 +1,162 @@
+{
+  "taskId": "TASK-20261117-32BDD479",
+  "passed": true,
+  "before": [
+    {
+      "bottom": 1151.4107666015625,
+      "field": "vibration",
+      "lastTileBottom": 1357.4286422729492,
+      "overflowsCell": true,
+      "top": 1077.4107666015625,
+      "valueHeight": 52.000003814697266
+    },
+    {
+      "bottom": 1241.4107666015625,
+      "field": "noise",
+      "lastTileBottom": 1274.7500534057615,
+      "overflowsCell": true,
+      "top": 1167.4107666015625,
+      "valueHeight": 52.000003814697266
+    },
+    {
+      "bottom": 1331.4107666015625,
+      "field": "infrared_temperature",
+      "lastTileBottom": 1364.7500534057615,
+      "overflowsCell": true,
+      "top": 1257.4107666015625,
+      "valueHeight": 52.000003814697266
+    }
+  ],
+  "after": [
+    {
+      "bottom": 1366.4286499023438,
+      "field": "vibration",
+      "lastTileBottom": 1361.4286422729492,
+      "overflowsCell": false,
+      "top": 1077.4107666015625,
+      "valueHeight": 263.01788330078125
+    },
+    {
+      "bottom": 1498.7678833007812,
+      "field": "noise",
+      "lastTileBottom": 1493.7678756713867,
+      "overflowsCell": false,
+      "top": 1382.4285888671875,
+      "valueHeight": 90.33928680419922
+    },
+    {
+      "bottom": 1631.1072387695312,
+      "field": "infrared_temperature",
+      "lastTileBottom": 1626.1072311401367,
+      "overflowsCell": false,
+      "top": 1514.7679443359375,
+      "valueHeight": 90.33928680419922
+    }
+  ],
+  "responsive": [
+    {
+      "width": 1000,
+      "groups": [
+        {
+          "bottom": 1489.2410736083984,
+          "contained": true,
+          "field": "vibration",
+          "lastTileBottom": 1484.2411422729492,
+          "top": 1286.5625
+        },
+        {
+          "bottom": 1621.5803833007812,
+          "contained": true,
+          "field": "noise",
+          "lastTileBottom": 1616.5803756713867,
+          "top": 1505.2410888671875
+        },
+        {
+          "bottom": 1753.9197387695312,
+          "contained": true,
+          "field": "infrared_temperature",
+          "lastTileBottom": 1748.9197311401367,
+          "top": 1637.5804443359375
+        }
+      ],
+      "metrics": 12,
+      "noHorizontalOverflow": true,
+      "noOverlap": true
+    },
+    {
+      "width": 1920,
+      "groups": [
+        {
+          "bottom": 1280.089340209961,
+          "contained": true,
+          "field": "vibration",
+          "lastTileBottom": 1275.0892868041992,
+          "top": 1077.4107666015625
+        },
+        {
+          "bottom": 1412.4286499023438,
+          "contained": true,
+          "field": "noise",
+          "lastTileBottom": 1407.4286422729492,
+          "top": 1296.08935546875
+        },
+        {
+          "bottom": 1544.7678833007812,
+          "contained": true,
+          "field": "infrared_temperature",
+          "lastTileBottom": 1539.7678756713867,
+          "top": 1428.4285888671875
+        }
+      ],
+      "metrics": 12,
+      "noHorizontalOverflow": true,
+      "noOverlap": true
+    },
+    {
+      "width": 2560,
+      "groups": [
+        {
+          "bottom": 1193.7500610351562,
+          "contained": true,
+          "field": "vibration",
+          "lastTileBottom": 1188.7500534057615,
+          "top": 1077.4107666015625
+        },
+        {
+          "bottom": 1326.0892944335938,
+          "contained": true,
+          "field": "noise",
+          "lastTileBottom": 1321.0892868041992,
+          "top": 1209.75
+        },
+        {
+          "bottom": 1458.4286499023438,
+          "contained": true,
+          "field": "infrared_temperature",
+          "lastTileBottom": 1453.4286422729492,
+          "top": 1342.08935546875
+        }
+      ],
+      "metrics": 12,
+      "noHorizontalOverflow": true,
+      "noOverlap": true
+    }
+  ],
+  "scroll": {
+    "lastPointVisible": true,
+    "scrollTop": 123.42857360839844
+  },
+  "scalarValues": {
+    "allBounded": true,
+    "count": 18
+  },
+  "hiddenBrowser": true,
+  "nativeInputUsed": false,
+  "viewportRestored": true,
+  "configurationChanged": false,
+  "screenshots": [
+    "before.jpg",
+    "after-wide.jpg",
+    "after-scroll.jpg"
+  ]
+}

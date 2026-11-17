@@ -1,0 +1,20 @@
+{
+  "fixedApplication": true,
+  "readOnlySources": 4,
+  "navigationCollectionBlocked": true,
+  "live1050Visible": true,
+  "sharedPointEditor": true,
+  "savedRangePersisted": true,
+  "savedIntervalPersisted": true,
+  "connectionEntry": true,
+  "sensorSubscription": true,
+  "originalProgramTree": true,
+  "dashboardSelectedCount": 10,
+  "dashboardQualifiedPointKeys": true,
+  "taskId": "TASK-20261116-BE2BE247",
+  "consoleErrors": [],
+  "browserVisibility": "hidden",
+  "desktopInputUsed": false,
+  "deviceMotionRequested": false,
+  "observedUnconfiguredFaultCode": 54030
+}

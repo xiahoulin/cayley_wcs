@@ -1,6 +1,6 @@
 export const logicalPointTypes = [
   'BOOL', 'INT8', 'UINT8', 'INT16', 'UINT16', 'INT32', 'UINT32',
-  'INT64', 'UINT64', 'FLOAT32', 'FLOAT64', 'DECIMAL', 'STRING',
+  'INT64', 'UINT64', 'FLOAT32', 'FLOAT64', 'DECIMAL', 'STRING', 'OBJECT',
 ]
 
 const typeNames: Record<string, string> = {
@@ -9,7 +9,7 @@ const typeNames: Record<string, string> = {
   INT32: '32 位有符号整数', UINT32: '32 位无符号整数',
   INT64: '64 位有符号整数', UINT64: '64 位无符号整数',
   FLOAT32: '32 位浮点数', FLOAT64: '64 位浮点数',
-  DECIMAL: '十进制数', STRING: '字符串',
+  DECIMAL: '十进制数', STRING: '字符串', OBJECT: '结构化指标',
 }
 const aliases: Record<string, string> = {
   BOOLEAN: 'BOOL', BIT: 'BOOL', TEXT: 'STRING', CHARACTERSTRING: 'STRING', WSTRING: 'STRING',

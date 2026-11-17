@@ -11,7 +11,7 @@ public final class ApplicationAdapterCatalog {
     public static final List<Option> OPTIONS = List.of(
             new Option("standard", "通用协议适配器", "", Set.of()),
             new Option("seer_agv", "仙工 AGV 适配器", "tcp", Set.of("agv")),
-            new Option("dr164_sensor", "DR164 共享采集适配器", "tcp", SensorPointCatalog.UNITS.keySet()));
+            new Option("dr164_sensor", "DR164 共享采集适配器", "tcp", SensorPointCatalog.deviceTypes()));
     private ApplicationAdapterCatalog() { }
     public static String type(ApplicationEntity app) {
         return app.getAdapter_type() == null || app.getAdapter_type().isBlank() ? "standard" : app.getAdapter_type();

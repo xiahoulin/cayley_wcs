@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import TableFooter from '../components/TableFooter.vue'
+import {usePagination,loadPagedRows} from '../utils/pagination'
+import { confirmAction } from '../utils/confirm'
+import { computed, onMounted, ref } from 'vue'
 import {
   webhookList, webhookCreate, webhookUpdate, webhookDelete, webhookDeliveries,
   applicationAll, type Webhook, type WebhookDelivery, type Application,
@@ -13,6 +16,9 @@ const EVENT_TYPES = [
 
 const rows = ref<Webhook[]>([])
 const apps = ref<Application[]>([])
+const search=ref(''),enabledFilter=ref('')
+const filtered=computed(()=>rows.value.filter(w=>(!enabledFilter.value||String(w.enabled)===enabledFilter.value)&&(w.name+' '+w.url).toLowerCase().includes(search.value.toLowerCase())))
+const {page,total,items}=usePagination(filtered)
 const error = ref('')
 const editing = ref<Webhook | null>(null)
 const deliveries = ref<WebhookDelivery[] | null>(null)
@@ -35,7 +41,7 @@ async function load() {
   error.value = ''
   try {
     apps.value = await applicationAll()
-    rows.value = (await webhookList()).rows
+    rows.value = await loadPagedRows(webhookList)
   } catch (e: any) { error.value = e?.message || '加载失败' }
 }
 
@@ -63,7 +69,7 @@ async function save() {
   } catch (e: any) { error.value = e?.message || '保存失败' }
 }
 async function remove(w: Webhook) {
-  if (!w.id || !confirm(`删除 Webhook「${w.name}」？`)) return
+  if (!w.id || !await confirmAction(`删除 Webhook「${w.name}」？`)) return
   try { await webhookDelete(w.id); await load() } catch (e: any) { error.value = e?.message || '删除失败' }
 }
 async function showDeliveries(w: Webhook) {
@@ -71,25 +77,21 @@ async function showDeliveries(w: Webhook) {
   deliveryTitle.value = `${w.name} · 最近投递`
   try { deliveries.value = await webhookDeliveries(w.id, 50) } catch (e: any) { error.value = e?.message || '加载投递记录失败' }
 }
+onMounted(load)
 </script>
 
 <template>
   <div>
-    <div class="toolbar">
-      <h2 style="margin:0">Webhook 订阅</h2>
-      <span class="spacer"></span>
-      <button @click="load">刷新</button>
-      <button class="primary" @click="openNew">+ 新建 Webhook</button>
-    </div>
+    <div class="filter-bar"><label class="filter-field"><span>筛选范围</span><select v-model="enabledFilter" @change="page=1"><option value="">全部订阅</option><option value="true">已启用</option><option value="false">已停用</option></select></label><label class="filter-field"><span>搜索</span><input v-model="search" placeholder="订阅名称或回调地址" @input="page=1" /></label><span class="spacer"/><button @click="load">刷新</button><button class="primary" @click="openNew">新建订阅</button></div>
     <p v-if="error" class="tag err">{{ error }}</p>
 
-    <div class="panel">
+    <div class="panel table-panel">
       <table>
         <thead>
           <tr><th>名称</th><th>回调 URL</th><th>订阅事件</th><th>作用域</th><th>启用</th><th>操作</th></tr>
         </thead>
         <tbody>
-          <tr v-for="w in rows" :key="w.id">
+          <tr v-for="w in items" :key="w.id">
             <td>{{ w.name }}</td>
             <td><code>{{ w.url }}</code></td>
             <td style="white-space:normal">
@@ -106,17 +108,18 @@ async function showDeliveries(w: Webhook) {
               <button class="danger" @click="remove(w)">删除</button>
             </td>
           </tr>
-          <tr v-if="!rows.length"><td colspan="6" style="color:var(--muted)">暂无 Webhook</td></tr>
+          <tr v-if="!items.length"><td colspan="6" style="color:var(--muted)">暂无 Webhook</td></tr>
         </tbody>
-      </table>
+      </table><TableFooter v-model:page="page" :total="total" />
     </div>
 
     <div v-if="editing" class="modal-mask" @click.self="editing = null">
-      <div class="panel modal">
+      <div v-modal class="panel modal">
         <h3>{{ editing.id ? '编辑 Webhook' : '新建 Webhook' }}</h3>
-        <div class="field"><label>名称</label><input v-model="editing.name" /></div>
-        <div class="field"><label>回调 URL（http/https）</label><input v-model="editing.url" placeholder="https://wms.example.com/wcs/hook" /></div>
-        <div class="field"><label>签名密钥 secret</label><input v-model="editing.secret" placeholder="用于 HMAC 验签" /></div>
+        <p v-if="error" class="tag err" role="alert">{{error}}</p>
+        <div class="field"><label>名称</label><input aria-label="名称" v-model="editing.name" /></div>
+        <div class="field"><label>回调 URL（http/https）</label><input aria-label="回调 URL（http/https）" v-model="editing.url" placeholder="https://wms.example.com/wcs/hook" /></div>
+        <div class="field"><label>签名密钥 secret</label><input type="password" aria-label="签名密钥 secret" v-model="editing.secret" placeholder="用于 HMAC 验签" /></div>
         <div class="field">
           <label>订阅事件类型</label>
           <div class="checks">
@@ -127,25 +130,25 @@ async function showDeliveries(w: Webhook) {
         </div>
         <div class="field">
           <label>作用域应用（多选，留空=全部设备）</label>
-          <select v-model="editing.scope_app_ids" multiple size="4">
+          <select aria-label="作用域应用（多选，留空=全部设备）" v-model="editing.scope_app_ids" multiple size="4">
             <option v-for="a in apps" :key="a.id" :value="a.id">{{ a.app_name }}</option>
           </select>
         </div>
         <div class="field">
           <label>启用</label>
-          <select v-model="editing.enabled"><option :value="true">启用</option><option :value="false">停用</option></select>
+          <select aria-label="启用" v-model="editing.enabled"><option :value="true">启用</option><option :value="false">停用</option></select>
         </div>
-        <div class="field"><label>备注</label><input v-model="editing.remark" /></div>
+        <div class="field"><label>备注</label><input aria-label="备注" v-model="editing.remark" /></div>
         <div class="toolbar" style="margin-top:8px">
           <span class="spacer"></span>
           <button @click="editing = null">取消</button>
-          <button class="primary" @click="save">保存</button>
+          <button class="accent" @click="save">保存</button>
         </div>
       </div>
     </div>
 
     <div v-if="deliveries" class="modal-mask" @click.self="deliveries = null">
-      <div class="panel modal" style="width:860px">
+      <div v-modal class="panel modal" style="width:860px">
         <h3>{{ deliveryTitle }}</h3>
         <table>
           <thead><tr><th>事件</th><th>业务ID</th><th>状态</th><th>尝试</th><th>下次重投</th><th>最近响应</th></tr></thead>

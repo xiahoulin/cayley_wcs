@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import {confirmAction} from '../utils/confirm'
 import { onMounted, ref } from 'vue'
+import ApplicationContext from './ApplicationContext.vue'
 import { ApiError } from '../api/client'
 import { navigationState, navigationEnable, navigationSend, navigationAcknowledge, type NavigationState } from '../api/agv'
 const props = defineProps<{ appId: number; appName: string }>()
@@ -32,7 +34,7 @@ async function send() {
 }
 async function acknowledge() {
   const command = state.value?.lastCommand
-  if (!command || busy.value || !confirm('已核对车辆实际状态、上一条导航及现场工作区，确认可以结束本次下发核对？后台还将检查车辆任务已结束且停稳。')) return
+  if (!command || busy.value || !await confirmAction('已核对车辆实际状态、上一条导航及现场工作区，确认可以结束本次下发核对？后台还将检查车辆任务已结束且停稳。')) return
   busy.value = true; error.value = ''
   try { state.value!.lastCommand = await navigationAcknowledge(props.appId, command.requestId); attempt.value = undefined }
   catch (e) { error.value = e instanceof Error ? e.message : String(e) }
@@ -43,13 +45,13 @@ onMounted(refresh)
 
 <template>
   <div class="modal-mask" @click.self="!busy && emit('close')">
-    <section class="panel modal navigation-panel" role="dialog" aria-modal="true" aria-label="导航至站点">
-      <div class="toolbar"><h3>导航至站点 · {{ appName }}</h3><span class="spacer"></span><button :disabled="busy" @click="emit('close')">关闭</button></div>
+    <section v-modal class="panel modal navigation-panel" role="dialog" aria-modal="true" aria-label="导航至站点">
+      <div class="toolbar"><h3>导航至站点<ApplicationContext :name="appName" heading /></h3><span class="spacer"></span><button :disabled="busy" @click="emit('close')">关闭</button></div>
       <p>填写当前地图的站点 ID（如 AP0）。车辆按地图路线和该站点已配置的动作执行。</p>
       <p class="hint">每次仅发送一条导航指令，不抢占控制权。下发成功表示设备已接收，是否到站请查看实时状态。</p>
       <p v-if="error" class="tag err" role="alert">{{ error }}</p>
       <template v-if="state">
-        <div v-if="!state.navigationEnabled" class="notice"><p>当前协议仅包含状态采集。启用后增加导航目标和下发结果点位，保留原发布版本。</p><button :disabled="busy || !state.canOperate" @click="enable">启用站点导航协议</button></div>
+        <div v-if="!state.navigationEnabled" class="notice"><p>当前协议仅包含状态采集。启用后增加导航目标和下发结果点位。</p><button :disabled="busy || !state.canOperate" @click="enable">启用站点导航协议</button></div>
         <form v-else @submit.prevent="send">
           <div class="field"><label for="navigation-station">站点名称（地图站点 ID）</label><input id="navigation-station" v-model="station" maxlength="128" autocomplete="off" :disabled="busy || !!attempt || !!state.lastCommand?.needsAcknowledgement" /></div>
           <button class="primary" :disabled="busy || !state.canOperate || !station.trim() || !!state.lastCommand?.needsAcknowledgement">{{ busy ? '处理中…' : attempt ? '重试本次导航请求' : '发送导航指令' }}</button>

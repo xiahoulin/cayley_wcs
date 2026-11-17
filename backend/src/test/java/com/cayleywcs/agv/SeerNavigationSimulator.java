@@ -15,6 +15,12 @@ final class SeerNavigationSimulator implements AutoCloseable {
     final List<Integer> stateApis=new CopyOnWriteArrayList<>();
     volatile String mode="ok";
     volatile boolean moving;
+    volatile String currentStation="AP0",targetStation="AP0";
+    volatile Integer taskStatus;
+    volatile Boolean stopped;
+    volatile int errorCode,queryError;
+    volatile int silentAfterCommand;
+    volatile Map<String,Object> errorDetails;
     private final Set<Socket> sockets=ConcurrentHashMap.newKeySet();
     private final ExecutorService workers=Executors.newVirtualThreadPerTaskExecutor();
     private final ObjectMapper json=new ObjectMapper();
@@ -40,6 +46,16 @@ final class SeerNavigationSimulator implements AutoCloseable {
                 if(command) {
                     if(api!=3051)return;
                     commands.add(json.readValue(body,Map.class));
+                    if(responseMode.equals("missing-station")) {
+                        targetStation=String.valueOf(commands.getLast().get("id"));moving=false;taskStatus=5;
+                        errorDetails=Map.of("52701",1497698402,"code",52701,"dateTime","2026-01-01T00:00:00Z",
+                                "desc",json.writeValueAsString(List.of("can not find target id {1}",targetStation)),
+                                "describe","","method","","reason","","times",1,"timestamp",1497698402);
+                    }
+                    if(responseMode.equals("journey") || responseMode.equals("hold")) {
+                        targetStation=String.valueOf(commands.getLast().get("id"));moving=true;
+                        if(responseMode.equals("journey"))workers.execute(()->{try{Thread.sleep(300);currentStation=targetStation;moving=false;}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
+                    }
                     if(responseMode.equals("timeout"))continue;
                     reply=switch(responseMode) {
                         case "reject","generic" -> Map.of("ret_code",60002,"err_msg","站点不存在");
@@ -49,10 +65,12 @@ final class SeerNavigationSimulator implements AutoCloseable {
                     };
                 } else {
                     if(length!=0)return;stateApis.add(api);
+                    if(silentAfterCommand>0 && commands.size()>=silentAfterCommand)continue;
                     reply=switch(api) {
-                        case 1004 -> Map.of("ret_code",0,"x",1.25,"y",2.5,"angle",0.1,"confidence",0.95,"current_station","AP0");
-                        case 1005 -> Map.of("ret_code",0,"vx",moving?0.2:0.0,"vy",0,"w",0,"is_stop",!moving);
-                        case 1020 -> Map.of("ret_code",0,"task_status",moving?2:4,"target_id","AP0");
+                        case 1004 -> Map.of("ret_code",0,"x",1.25,"y",2.5,"angle",0.1,"confidence",0.95,"current_station",currentStation);
+                        case 1005 -> Map.of("ret_code",0,"vx",moving?0.2:0.0,"vy",0,"w",0,"is_stop",stopped==null?!moving:stopped);
+                        case 1020 -> Map.of("ret_code",queryError,"err_msg",queryError==0?"":"query rejected","task_status",taskStatus==null?(moving?2:4):taskStatus,"task_type",3,"target_id",targetStation);
+                        case 1050 -> Map.of("ret_code",0,"fatals",List.of(),"errors",errorDetails!=null?List.of(errorDetails):errorCode==0?List.of():List.of(Map.of(String.valueOf(errorCode),1497698402)),"warnings",List.of(Map.of("54231",1497698402,"code",54231,"desc","robot is blocked","times",1)));
                         default -> throw new IOException("unexpected state API");
                     };
                 }

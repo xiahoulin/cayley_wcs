@@ -1,0 +1,31 @@
+[
+  {
+    "suite": "com.cayleywcs.agv.AgvNavigationIntegrationTest",
+    "tests": 10,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "cases": [
+      "orphanCommandsStayLockedWhenMotionTargetEpochOrMultiplicityIsUnconfirmed",
+      "justAcceptedNavigationCannotBeRetiredUsingAnUnchangedArrival",
+      "manualRerunReconcilesOldCommunicationFailureAfterFreshIdleRecovery",
+      "owningProgramCanRepeatNavigationWhileConfigurationAndOtherSendersRemainBlocked",
+      "manualRerunCannotReconcileNavigationFromAnotherConfiguration",
+      "programReconcilesAnIdleOrphanCommandBeforeSendingOnlyTheNewNavigation",
+      "oldNavigationLockRejectsBeforeSendWithoutRetainingNewProgramLease",
+      "lostNavigationAcknowledgementRetainsLeaseAndDoesNotReplay",
+      "reconciliationEndpointRetiresOnlyTheOldRecordWithoutSendingNavigation",
+      "manualNavigationAlsoReconcilesAnIdleOrphanWithoutReplayingIt"
+    ]
+  },
+  {
+    "suite": "com.cayleywcs.protocol.CurrentProtocolMaintenanceTest",
+    "tests": 1,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "cases": [
+      "runningProgramPreventsMidProgramConfigurationChangesEvenBetweenProtocolNodes"
+    ]
+  }
+]

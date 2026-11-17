@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import ApplicationContext from './ApplicationContext.vue'
 import { agvCreate, agvList, agvUpgrade, gatewayApplications, gatewayList, gatewayConfigure, gatewayEnable, gatewayPower, telemetryHistory, telemetryLatest,
   type AgvState, type Gateway, type Telemetry, type Cycle, type Measurement } from '../api/agv'
 import { gatewayStateLabel, storageStateLabel, agvQualityLabel } from '../utils/agvLabels'
@@ -30,7 +31,7 @@ const labels: Record<string, string> = {
   vibration_displacement_z: 'Z 轴位移', vibration_frequency_x: 'X 轴频率', vibration_frequency_y: 'Y 轴频率',
   vibration_frequency_z: 'Z 轴频率', noise: '噪声', infrared_temperature: '红外温度',
 }
-const metricLabels = computed(() => Object.fromEntries(Object.entries(labels).filter(([key]) => !props.sensorKind || (props.sensorKind === 'vibration_sensor' ? key.startsWith('vibration_') : props.sensorKind === 'noise_sensor' ? key === 'noise' : key === 'infrared_temperature'))))
+const metricLabels = computed(() => Object.fromEntries(Object.entries(labels).filter(([key]) => !props.sensorKind || props.sensorKind==='sensor_gateway' || (props.sensorKind === 'vibration_sensor' ? key.startsWith('vibration_') : props.sensorKind === 'noise_sensor' ? key === 'noise' : key === 'infrared_temperature'))))
 function date(value?: number | null) { return value == null ? '—' : new Date(value).toLocaleString() }
 function value(sample?: Measurement | null) { return sample?.value == null ? '—' : Number(sample.value.toFixed(3)).toString() }
 const chart = computed(() => {
@@ -131,7 +132,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(refreshTimer) })
       <button :disabled="busy" type="submit">创建只读车辆</button>
     </form>
     <div class="toolbar">
-      <label>所属车辆 <select v-model="selectedId" :disabled="!!props.agvAppId"><option v-for="item in vehicles" :key="item.appId" :value="item.appId">{{ item.appName }} · {{ item.appCode }}</option></select></label>
+      <template v-if="props.agvAppId"><span>所属车辆</span><ApplicationContext :name="vehicle?.appName" label="所属车辆" /></template>
+      <label v-else>所属车辆 <select v-model="selectedId" :disabled="busy"><option v-for="item in vehicles" :key="item.appId" :value="item.appId">{{ item.appName }} · {{ item.appCode }}</option></select></label>
       <button :disabled="refreshing" @click="refresh">刷新</button>
       <span v-if="refreshing" class="muted">更新中</span>
     </div>
@@ -142,7 +144,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(refreshTimer) })
         <div class="heading"><h3>三传感器网关</h3><div class="toolbar"><span class="badge" :title="telemetry?.connectionState">{{ gatewayStateLabel(telemetry?.connectionState) }}</span>
           <button :disabled="busy || gateway?.enabled || !!telemetry?.activeUnits?.length" @click="editGateway">{{ gateway ? '编辑采集档案' : '配置网关' }}</button>
           <button v-if="gateway && !telemetry?.applicationManaged && gateway.enabled" :disabled="busy" @click="act(() => gatewayEnable(gateway!, false))">停止原网关采集</button>
-          <button v-if="gateway && !telemetry?.applicationManaged" :disabled="busy || gateway.enabled" @click="act(() => gatewayApplications(gateway!.id))">创建三个传感器应用</button></div></div>
+          <button v-if="gateway && !telemetry?.applicationManaged" :disabled="busy || gateway.enabled" @click="act(() => gatewayApplications(gateway!.id))">创建共享网关应用</button></div></div>
         <form v-if="showConfigure" class="fields" @submit.prevent="saveGateway">
           <label>采集端点引用<input v-model="gatewayForm.endpointRef" required placeholder="运维配置的引用名" /></label>
           <label>红外零基寄存器<select v-model.number="gatewayForm.infraredOffset"><option :value="0">0x0000</option><option :value="1">0x0001</option></select></label>

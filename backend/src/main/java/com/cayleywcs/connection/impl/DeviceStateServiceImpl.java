@@ -25,6 +25,9 @@ public class DeviceStateServiceImpl implements DeviceStateService {
     private final TelemetryService telemetry;
     private final AgvReadService agvs;
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.device.agv.SeerProtocolService seerProtocols;
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.faultcode.FaultCodeResolver faultCodes;
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.collection.CollectionService collections;
     public DeviceStateServiceImpl(ApplicationService applications,ProtocolService protocols,ProtocolContractService contracts,
             ConnectionManager connections,DeviceExecutionCoordinator coordinator,SensorApplicationService sensors,TelemetryService telemetry,AgvReadService agvs,JdbcTemplate jdbc) {
         this.applications=applications;this.protocols=protocols;this.contracts=contracts;this.connections=connections;
@@ -45,7 +48,7 @@ public class DeviceStateServiceImpl implements DeviceStateService {
     private Map<String,Object> summary(ApplicationEntity app) {
         Map<String,Object> row=new LinkedHashMap<>();var snapshot=connections.cachedSnapshot(app.getId());
         row.put("appId",app.getId());row.put("appCode",app.getApp_code());row.put("appName",app.getApp_name());row.put("deviceType",app.getDevice_type());
-        row.put("protocolType",app.getProtocol_id()==null?"":protocols.getById(app.getProtocol_id()).getProtocol_type());row.put("revisionId",app.getProtocol_revision_id());
+        row.put("protocolId",app.getProtocol_id());row.put("protocolType",app.getProtocol_id()==null?"":protocols.getById(app.getProtocol_id()).getProtocol_type());row.put("revisionId",app.getProtocol_revision_id());
         row.put("configurationEpoch",app.getConfiguration_epoch());row.put("enabled",app.getEnabled());row.put("workMode",app.getWork_mode());
         row.put("adapterType",com.cayleywcs.adapter.ApplicationAdapterCatalog.type(app));
         row.put("desiredState",app.getDesired_state());row.put("state",app.getProtocol_revision_id()==null?"UNCONFIGURED":snapshot==null?"CLOSED":snapshot.state());
@@ -55,19 +58,24 @@ public class DeviceStateServiceImpl implements DeviceStateService {
     private String sensorState(ApplicationEntity app,SensorApplicationService.Link link,Map<String,Object> live) {
         if(!Boolean.TRUE.equals(live.get("endpointConfigured")))return "UNCONFIGURED";
         if(!Boolean.TRUE.equals(app.getEnabled()) || !"open".equals(app.getDesired_state()))return "STOPPED";
-        if(live.get("sensorHealth") instanceof Map<?,?> health && health.get(SensorPointCatalog.UNITS.get(link.sensorKind()).toString()) instanceof Map<?,?> unit)
+        if(!"sensor_gateway".equals(link.sensorKind()) && live.get("sensorHealth") instanceof Map<?,?> health && health.get(SensorPointCatalog.UNITS.get(link.sensorKind()).toString()) instanceof Map<?,?> unit)
             return String.valueOf(unit.get("state"));
         return String.valueOf(live.getOrDefault("connectionState","UNKNOWN"));
     }
     @Override public Map<String,Object> state(Long appId) {
         var app=applications.getById(appId);var result=summary(app);
         if(app.getProtocol_revision_id()==null) {
+            result.put("faults",Map.of("supported",false,"quality","UNSUPPORTED","active",List.of(),"unconfiguredCodes",List.of()));
             result.put("points",List.of());result.put("serverTime",System.currentTimeMillis());result.put("staleAfterMs",6000);
             result.put("settingReason","应用尚未选定已发布协议，请先在应用所属协议下维护点位");return result;
         }
         // Disabled applications still expose their selected point definitions, but cannot be set.
         boolean enabled=Boolean.TRUE.equals(app.getEnabled());app.setEnabled(true);
         var revision=contracts.resolve(app);app.setEnabled(enabled);
+        var collectionPoints=collections.statePoints(app);
+        var collectionIndex=new HashMap<Long,Map<String,Object>>();for(var point:collectionPoints)collectionIndex.put(((Number)point.get("pointId")).longValue(),point);
+        var visiblePoints=collectionPoints.stream().map(p->(com.cayleywcs.protocol.entity.ProtocolPointEntity)p.get("definition")).toList();
+        var samples=connections.collectionSamples(appId);
         var snapshot=connections.cachedSnapshot(appId);
         var cache=snapshot==null || snapshot.latest()==null?Map.<String,Object>of():snapshot.latest();
         long now=System.currentTimeMillis();
@@ -80,39 +88,58 @@ public class DeviceStateServiceImpl implements DeviceStateService {
         if(link!=null) {result.put("gatewayId",link.gatewayId());result.put("sensorKind",link.sensorKind());result.put("state",sensorState(app,link,live));}
         Map<?,?> queries="agv".equals(app.getDevice_type()) && agvs.state(appId).get("queries") instanceof Map<?,?> q?q:Map.of();
         List<Map<String,Object>> rows=new ArrayList<>();
-        for(var point:revision.points().stream().sorted(Comparator.comparing(p->p.getSort()==null?0L:p.getSort())).toList()) {
+        for(var point:visiblePoints.stream().sorted(Comparator.comparing(p->p.getSort()==null?0L:p.getSort())).toList()) {
             var row=new LinkedHashMap<String,Object>();String name=point.getField_name();
             boolean readable="response".equals(point.getDirection());
             boolean writable="business".equals(point.getPoint_scope()) && "request".equals(point.getDirection())
-                    && !"agv".equals(app.getDevice_type()) && !SensorPointCatalog.isSensor(app.getDevice_type());
+                    && Objects.equals(point.getProtocol_id(),app.getProtocol_id()) && !"agv".equals(app.getDevice_type()) && !SensorPointCatalog.isSensor(app.getDevice_type());
+            var source=collectionIndex.get(point.getId());String key=String.valueOf(source.get("key"));boolean collected=Boolean.TRUE.equals(source.get("collected"));
+            row.put("key",key);row.put("pointId",point.getId());row.put("protocolId",source.get("protocolId"));row.put("protocolName",source.get("protocolName"));row.put("collected",collected);
+            row.put("staleAfterMs",Math.max(6000,((Number)source.get("intervalMs")).longValue()*3));
             row.put("field",name);row.put("label",point.getSymbol_name()==null?name:point.getSymbol_name());row.put("type",point.getLogical_type());
             row.put("scope",point.getPoint_scope());row.put("address",point.getAddress());row.put("description",point.getDescription());
             row.put("unit",PointContractValidator.constraints(point).getOrDefault("unit",""));row.put("constraints",point.getConstraints());
             row.put("readable",readable);row.put("writable",writable);row.put("canSet",writable && gate.isEmpty());
             row.put("reason",writable?gate:readable?"设备反馈，只读":"驱动内部控制点，使用专用操作");
             if(SeerPointCatalog.NAV_STATION.equals(name) && "seer_agv".equals(app.getAdapter_type()))row.put("reason","请使用连接监控中的导航至站点操作");
-            Object value=readable?cache.get(name):null;
-            String quality=!readable?"NO_READBACK":value==null?"UNKNOWN":fresh?"GOOD":"STALE";
-            Object receivedAt=readable && value!=null && snapshot!=null?snapshot.lastHeartbeatAt():null;
+            var sample=samples.getOrDefault(key,Map.of());Object value=readable?sample.get("value"):null;
+            String quality=!readable?"NO_READBACK":!collected?"NOT_COLLECTED":!fresh?"STALE":String.valueOf(sample.getOrDefault("quality","UNKNOWN"));
+            Object receivedAt=sample.get("receivedAt");if(sample.get("message")!=null)row.put("collectionMessage",sample.get("message"));
             var field=SeerPointCatalog.field(name);
             if(field!=null) {
                 row.put("sourceField",field.key());
                 String packet=field.api()==1004?"seer_location":field.api()==1005?"seer_speed":"seer_navigation";
-                if(queries.get(packet) instanceof Map<?,?> query && query.get("receivedAt") instanceof String time) {
+                if(!collected && queries.get(packet) instanceof Map<?,?> query && query.get("receivedAt") instanceof String time) {
                     receivedAt=java.time.Instant.parse(time).toEpochMilli();
                     if(value!=null && now-((Number)receivedAt).longValue()>6000)quality="STALE";
                 }
             }
-            if(link!=null && measurements.get(name) instanceof Map<?,?> sample) {
-                quality=String.valueOf(sample.get("quality"));value=sample.get("value");receivedAt=sample.get("receivedAt");
-                row.put("raw",sample.get("raw"));row.put("lastGood",sample.get("lastGood"));
+            if(link!=null && !"sensor_gateway".equals(link.sensorKind()) && collected && measurements.get(name) instanceof Map<?,?> sensorSample) {
+                quality=String.valueOf(sensorSample.get("quality"));value=sensorSample.get("value");receivedAt=sensorSample.get("receivedAt");
+                row.put("raw",sensorSample.get("raw"));row.put("lastGood",sensorSample.get("lastGood"));
                 if(!Boolean.TRUE.equals(app.getEnabled()) || !"open".equals(app.getDesired_state()))quality=receivedAt==null?"UNKNOWN":"STALE";
                 if(!Boolean.TRUE.equals(live.get("endpointConfigured")))quality="UNCONFIGURED";
             }
+            if(link!=null && "sensor_gateway".equals(link.sensorKind()) && !Boolean.TRUE.equals(live.get("endpointConfigured")))quality="UNCONFIGURED";
             row.put("value","GOOD".equals(quality)?value:null);row.put("sampleValue",value);row.put("quality",quality);row.put("receivedAt",receivedAt);
             rows.add(row);
         }
-        result.put("points",rows);result.put("serverTime",now);result.put("staleAfterMs",link!=null || "agv".equals(app.getDevice_type())?6000:staleMs);result.put("settingReason",gate);return result;
+        long feedbackStaleMs=link!=null || "agv".equals(app.getDevice_type())?6000:staleMs;
+        result.put("faults",faultState(app,snapshot,fresh,now,feedbackStaleMs));
+        result.put("points",rows);result.put("serverTime",now);result.put("staleAfterMs",feedbackStaleMs);result.put("settingReason",gate);return result;
+    }
+    private Map<String,Object> faultState(ApplicationEntity app,ConnectionSnapshot snapshot,boolean fresh,long now,long staleMs) {
+        var feedback=snapshot==null || snapshot.faults()==null?com.cayleywcs.adapter.FaultFeedback.unsupported():snapshot.faults();
+        boolean valid=fresh && "open".equals(app.getDesired_state()) && feedback.valid() && now-feedback.receivedAt()<=staleMs;
+        var result=new LinkedHashMap<String,Object>();
+        result.put("supported",feedback.supported());result.put("quality",valid?"GOOD":feedback.supported()?(feedback.valid()?"STALE":"UNKNOWN"):"UNSUPPORTED");
+        result.put("receivedAt",feedback.receivedAt());result.put("source",feedback.source());
+        var active=new ArrayList<com.cayleywcs.faultcode.FaultInfo>();var unknown=new ArrayList<Long>();
+        if(valid)for(long code:feedback.signals().stream().map(com.cayleywcs.adapter.FaultFeedback.Signal::code).distinct().toList()) {
+            var info=faultCodes.resolveApplication(app.getId(),code);
+            if(info.known())active.add(info);else unknown.add(code);
+        }
+        result.put("active",active);result.put("unconfiguredCodes",unknown);return result;
     }
     private String settingGate(ApplicationEntity app,ConnectionSnapshot snapshot,boolean fresh) {
         if(!Boolean.TRUE.equals(app.getEnabled()))return "应用已停用";

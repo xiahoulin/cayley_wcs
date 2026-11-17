@@ -10,6 +10,9 @@ spring:
         # 核心调度池；Webhook 投递与 WS 推送分别使用独立的单线程池。
         size: 4
   datasource:
+    hikari:
+      maximum-pool-size: ${CAYLEYWCS_DB_POOL_SIZE:20}
+      minimum-idle: 2
     url: ${CAYLEYWCS_DATASOURCE_URL:jdbc:postgresql://localhost:5432/cayleywcs?stringtype=unspecified}
     username: ${CAYLEYWCS_DB_USER:cayley}
     password: ${CAYLEYWCS_DB_PASSWORD:cayley}
@@ -59,16 +62,12 @@ cayleywcs:
     # 单机自愈（M12）：FAILED 连接冷却多久后 rearm 重入重连；desired=open 应用的周期对账间隔
     reconnect-rearm-cooldown-ms: ${CAYLEYWCS_RECONNECT_REARM_COOLDOWN_MS:60000}
     recovery-reconcile-interval-ms: ${CAYLEYWCS_RECOVERY_RECONCILE_INTERVAL_MS:30000}
-  task:
-    engine-interval-ms: ${CAYLEYWCS_TASK_ENGINE_INTERVAL_MS:1000}
-    # 失败自动重试（M11）：failure_policy=auto_retry 时的退避与恢复扫描间隔
-    retry-backoff-ms: ${CAYLEYWCS_TASK_RETRY_BACKOFF_MS:30000}
-    recovery-interval-ms: ${CAYLEYWCS_TASK_RECOVERY_INTERVAL_MS:5000}
-  chain:
-    # 任务链编排（M10）
-    orchestrate-interval-ms: ${CAYLEYWCS_CHAIN_ORCHESTRATE_INTERVAL_MS:2000}
-    # 候选组全不可用时的激活超时(ms)，0=关闭（无限等待候选可用）；超时链判失败+报警
-    activation-timeout-ms: ${CAYLEYWCS_CHAIN_ACTIVATION_TIMEOUT_MS:0}
+  program:
+    root: ${CAYLEYWCS_PROGRAM_ROOT:${user.home}/wcsdata/agv-script}
+    node-command: ${CAYLEYWCS_NODE_COMMAND:node}
+    js-heap-mb: ${CAYLEYWCS_JS_HEAP_MB:128}
+    script-ms: ${CAYLEYWCS_SCRIPT_MS:500}
+    max-steps: ${CAYLEYWCS_PROGRAM_MAX_STEPS:100000}
   monitor:
     push-interval-ms: ${CAYLEYWCS_MONITOR_PUSH_INTERVAL_MS:1000}
   webhook:

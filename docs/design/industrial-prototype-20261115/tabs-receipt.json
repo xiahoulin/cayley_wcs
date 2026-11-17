@@ -1,0 +1,722 @@
+{
+  "taskId": "TASK-20261115-36B2B7E1",
+  "fileKey": "J5NEBzrPnnq1SMtmapc6DO",
+  "status": "completed",
+  "component": {
+    "componentId": "28:11724",
+    "viewportId": "28:11725",
+    "trackId": "28:11726",
+    "slotNodes": [
+      "28:11727",
+      "28:11731",
+      "28:11741",
+      "28:11751",
+      "28:11761",
+      "28:11771",
+      "28:11781",
+      "28:11791",
+      "28:11801",
+      "28:11811",
+      "28:11821",
+      "28:11831",
+      "28:11841"
+    ],
+    "state": {
+      "collectionId": "VariableCollectionId:28:11617",
+      "modeId": "28:3",
+      "active": "VariableID:28:11618",
+      "cache": {
+        "dashboard": "VariableID:28:11620",
+        "task": "VariableID:28:11621",
+        "parameters": "VariableID:28:11622",
+        "alarm": "VariableID:28:11623",
+        "stats": "VariableID:28:11624",
+        "application": "VariableID:28:11625",
+        "protocol": "VariableID:28:11626",
+        "fault-code": "VariableID:28:11627",
+        "connection": "VariableID:28:11628",
+        "binding-grant": "VariableID:28:11629",
+        "binding-detail": "VariableID:28:11630",
+        "webhook": "VariableID:28:11631",
+        "dict": "VariableID:28:11632"
+      },
+      "slots": [
+        {
+          "key": "VariableID:28:11633",
+          "label": "VariableID:28:11634",
+          "visible": "VariableID:28:11635",
+          "height": "VariableID:28:11636",
+          "fill": "VariableID:28:11637",
+          "stroke": "VariableID:28:11638",
+          "text": "VariableID:28:11639"
+        },
+        {
+          "key": "VariableID:28:11640",
+          "label": "VariableID:28:11641",
+          "visible": "VariableID:28:11642",
+          "height": "VariableID:28:11643",
+          "fill": "VariableID:28:11644",
+          "stroke": "VariableID:28:11645",
+          "text": "VariableID:28:11646"
+        },
+        {
+          "key": "VariableID:28:11647",
+          "label": "VariableID:28:11648",
+          "visible": "VariableID:28:11649",
+          "height": "VariableID:28:11650",
+          "fill": "VariableID:28:11651",
+          "stroke": "VariableID:28:11652",
+          "text": "VariableID:28:11653"
+        },
+        {
+          "key": "VariableID:28:11654",
+          "label": "VariableID:28:11655",
+          "visible": "VariableID:28:11656",
+          "height": "VariableID:28:11657",
+          "fill": "VariableID:28:11658",
+          "stroke": "VariableID:28:11659",
+          "text": "VariableID:28:11660"
+        },
+        {
+          "key": "VariableID:28:11661",
+          "label": "VariableID:28:11662",
+          "visible": "VariableID:28:11663",
+          "height": "VariableID:28:11664",
+          "fill": "VariableID:28:11665",
+          "stroke": "VariableID:28:11666",
+          "text": "VariableID:28:11667"
+        },
+        {
+          "key": "VariableID:28:11668",
+          "label": "VariableID:28:11669",
+          "visible": "VariableID:28:11670",
+          "height": "VariableID:28:11671",
+          "fill": "VariableID:28:11672",
+          "stroke": "VariableID:28:11673",
+          "text": "VariableID:28:11674"
+        },
+        {
+          "key": "VariableID:28:11675",
+          "label": "VariableID:28:11676",
+          "visible": "VariableID:28:11677",
+          "height": "VariableID:28:11678",
+          "fill": "VariableID:28:11679",
+          "stroke": "VariableID:28:11680",
+          "text": "VariableID:28:11681"
+        },
+        {
+          "key": "VariableID:28:11682",
+          "label": "VariableID:28:11683",
+          "visible": "VariableID:28:11684",
+          "height": "VariableID:28:11685",
+          "fill": "VariableID:28:11686",
+          "stroke": "VariableID:28:11687",
+          "text": "VariableID:28:11688"
+        },
+        {
+          "key": "VariableID:28:11689",
+          "label": "VariableID:28:11690",
+          "visible": "VariableID:28:11691",
+          "height": "VariableID:28:11692",
+          "fill": "VariableID:28:11693",
+          "stroke": "VariableID:28:11694",
+          "text": "VariableID:28:11695"
+        },
+        {
+          "key": "VariableID:28:11696",
+          "label": "VariableID:28:11697",
+          "visible": "VariableID:28:11698",
+          "height": "VariableID:28:11699",
+          "fill": "VariableID:28:11700",
+          "stroke": "VariableID:28:11701",
+          "text": "VariableID:28:11702"
+        },
+        {
+          "key": "VariableID:28:11703",
+          "label": "VariableID:28:11704",
+          "visible": "VariableID:28:11705",
+          "height": "VariableID:28:11706",
+          "fill": "VariableID:28:11707",
+          "stroke": "VariableID:28:11708",
+          "text": "VariableID:28:11709"
+        },
+        {
+          "key": "VariableID:28:11710",
+          "label": "VariableID:28:11711",
+          "visible": "VariableID:28:11712",
+          "height": "VariableID:28:11713",
+          "fill": "VariableID:28:11714",
+          "stroke": "VariableID:28:11715",
+          "text": "VariableID:28:11716"
+        },
+        {
+          "key": "VariableID:28:11717",
+          "label": "VariableID:28:11718",
+          "visible": "VariableID:28:11719",
+          "height": "VariableID:28:11720",
+          "fill": "VariableID:28:11721",
+          "stroke": "VariableID:28:11722",
+          "text": "VariableID:28:11723"
+        }
+      ],
+      "closingActive": "VariableID:28:11619",
+      "allocation": "VariableID:34:12137"
+    },
+    "createdNodeIds": [
+      "28:11724",
+      "28:11725",
+      "28:11726",
+      "28:11727",
+      "28:11728",
+      "I28:11728;3729:12957",
+      "28:11731",
+      "28:11732",
+      "I28:11732;3729:12957",
+      "28:11734",
+      "28:11735",
+      "I28:11735;3:203",
+      "I28:11735;3:204",
+      "I28:11735;3:205",
+      "28:11741",
+      "28:11742",
+      "I28:11742;3729:12957",
+      "28:11744",
+      "28:11745",
+      "I28:11745;3:203",
+      "I28:11745;3:204",
+      "I28:11745;3:205",
+      "28:11751",
+      "28:11752",
+      "I28:11752;3729:12957",
+      "28:11754",
+      "28:11755",
+      "I28:11755;3:203",
+      "I28:11755;3:204",
+      "I28:11755;3:205",
+      "28:11761",
+      "28:11762",
+      "I28:11762;3729:12957",
+      "28:11764",
+      "28:11765",
+      "I28:11765;3:203",
+      "I28:11765;3:204",
+      "I28:11765;3:205",
+      "28:11771",
+      "28:11772",
+      "I28:11772;3729:12957",
+      "28:11774",
+      "28:11775",
+      "I28:11775;3:203",
+      "I28:11775;3:204",
+      "I28:11775;3:205",
+      "28:11781",
+      "28:11782",
+      "I28:11782;3729:12957",
+      "28:11784",
+      "28:11785",
+      "I28:11785;3:203",
+      "I28:11785;3:204",
+      "I28:11785;3:205",
+      "28:11791",
+      "28:11792",
+      "I28:11792;3729:12957",
+      "28:11794",
+      "28:11795",
+      "I28:11795;3:203",
+      "I28:11795;3:204",
+      "I28:11795;3:205",
+      "28:11801",
+      "28:11802",
+      "I28:11802;3729:12957",
+      "28:11804",
+      "28:11805",
+      "I28:11805;3:203",
+      "I28:11805;3:204",
+      "I28:11805;3:205",
+      "28:11811",
+      "28:11812",
+      "I28:11812;3729:12957",
+      "28:11814",
+      "28:11815",
+      "I28:11815;3:203",
+      "I28:11815;3:204",
+      "I28:11815;3:205",
+      "28:11821",
+      "28:11822",
+      "I28:11822;3729:12957",
+      "28:11824",
+      "28:11825",
+      "I28:11825;3:203",
+      "I28:11825;3:204",
+      "I28:11825;3:205",
+      "28:11831",
+      "28:11832",
+      "I28:11832;3729:12957",
+      "28:11834",
+      "28:11835",
+      "I28:11835;3:203",
+      "I28:11835;3:204",
+      "I28:11835;3:205",
+      "28:11841",
+      "28:11842",
+      "I28:11842;3729:12957",
+      "28:11844",
+      "28:11845",
+      "I28:11845;3:203",
+      "I28:11845;3:204",
+      "I28:11845;3:205"
+    ],
+    "createdVariableIds": [
+      "VariableID:34:12137",
+      "VariableID:28:11618",
+      "VariableID:28:11619",
+      "VariableID:28:11620",
+      "VariableID:28:11621",
+      "VariableID:28:11622",
+      "VariableID:28:11623",
+      "VariableID:28:11624",
+      "VariableID:28:11625",
+      "VariableID:28:11626",
+      "VariableID:28:11627",
+      "VariableID:28:11628",
+      "VariableID:28:11629",
+      "VariableID:28:11630",
+      "VariableID:28:11631",
+      "VariableID:28:11632",
+      "VariableID:28:11633",
+      "VariableID:28:11634",
+      "VariableID:28:11635",
+      "VariableID:28:11636",
+      "VariableID:28:11637",
+      "VariableID:28:11638",
+      "VariableID:28:11639",
+      "VariableID:28:11640",
+      "VariableID:28:11641",
+      "VariableID:28:11642",
+      "VariableID:28:11643",
+      "VariableID:28:11644",
+      "VariableID:28:11645",
+      "VariableID:28:11646",
+      "VariableID:28:11647",
+      "VariableID:28:11648",
+      "VariableID:28:11649",
+      "VariableID:28:11650",
+      "VariableID:28:11651",
+      "VariableID:28:11652",
+      "VariableID:28:11653",
+      "VariableID:28:11654",
+      "VariableID:28:11655",
+      "VariableID:28:11656",
+      "VariableID:28:11657",
+      "VariableID:28:11658",
+      "VariableID:28:11659",
+      "VariableID:28:11660",
+      "VariableID:28:11661",
+      "VariableID:28:11662",
+      "VariableID:28:11663",
+      "VariableID:28:11664",
+      "VariableID:28:11665",
+      "VariableID:28:11666",
+      "VariableID:28:11667",
+      "VariableID:28:11668",
+      "VariableID:28:11669",
+      "VariableID:28:11670",
+      "VariableID:28:11671",
+      "VariableID:28:11672",
+      "VariableID:28:11673",
+      "VariableID:28:11674",
+      "VariableID:28:11675",
+      "VariableID:28:11676",
+      "VariableID:28:11677",
+      "VariableID:28:11678",
+      "VariableID:28:11679",
+      "VariableID:28:11680",
+      "VariableID:28:11681",
+      "VariableID:28:11682",
+      "VariableID:28:11683",
+      "VariableID:28:11684",
+      "VariableID:28:11685",
+      "VariableID:28:11686",
+      "VariableID:28:11687",
+      "VariableID:28:11688",
+      "VariableID:28:11689",
+      "VariableID:28:11690",
+      "VariableID:28:11691",
+      "VariableID:28:11692",
+      "VariableID:28:11693",
+      "VariableID:28:11694",
+      "VariableID:28:11695",
+      "VariableID:28:11696",
+      "VariableID:28:11697",
+      "VariableID:28:11698",
+      "VariableID:28:11699",
+      "VariableID:28:11700",
+      "VariableID:28:11701",
+      "VariableID:28:11702",
+      "VariableID:28:11703",
+      "VariableID:28:11704",
+      "VariableID:28:11705",
+      "VariableID:28:11706",
+      "VariableID:28:11707",
+      "VariableID:28:11708",
+      "VariableID:28:11709",
+      "VariableID:28:11710",
+      "VariableID:28:11711",
+      "VariableID:28:11712",
+      "VariableID:28:11713",
+      "VariableID:28:11714",
+      "VariableID:28:11715",
+      "VariableID:28:11716",
+      "VariableID:28:11717",
+      "VariableID:28:11718",
+      "VariableID:28:11719",
+      "VariableID:28:11720",
+      "VariableID:28:11721",
+      "VariableID:28:11722",
+      "VariableID:28:11723"
+    ],
+    "createdCollectionId": "VariableCollectionId:28:11617",
+    "counts": {
+      "slots": 13,
+      "variableCount": 107
+    },
+    "mutatedNodeIds": []
+  },
+  "pages": [
+    {
+      "key": "dashboard",
+      "id": "5:390",
+      "route": "dashboard"
+    },
+    {
+      "key": "task",
+      "id": "5:785",
+      "route": "task"
+    },
+    {
+      "key": "parameters",
+      "id": "5:1312",
+      "route": "parameters"
+    },
+    {
+      "key": "alarm",
+      "id": "5:1559",
+      "route": "alarm"
+    },
+    {
+      "key": "stats",
+      "id": "5:1818",
+      "route": "stats"
+    },
+    {
+      "key": "application",
+      "id": "5:2110",
+      "route": "application"
+    },
+    {
+      "key": "protocol",
+      "id": "5:2435",
+      "route": "protocol"
+    },
+    {
+      "key": "fault-code",
+      "id": "5:2748",
+      "route": "fault-code"
+    },
+    {
+      "key": "connection",
+      "id": "5:3059",
+      "route": "connection"
+    },
+    {
+      "key": "binding-grant",
+      "id": "5:3366",
+      "route": "binding-grant"
+    },
+    {
+      "key": "binding-detail",
+      "id": "5:3625",
+      "route": "binding-detail"
+    },
+    {
+      "key": "webhook",
+      "id": "5:3871",
+      "route": "webhook"
+    },
+    {
+      "key": "dict",
+      "id": "5:4334",
+      "route": "dict"
+    },
+    {
+      "key": "dashboard-fault",
+      "id": "5:4956",
+      "route": "dashboard"
+    },
+    {
+      "key": "dashboard-clear",
+      "id": "5:5355",
+      "route": "dashboard"
+    },
+    {
+      "key": "task-if",
+      "id": "5:5752",
+      "route": "task"
+    },
+    {
+      "key": "task-elseif",
+      "id": "5:6259",
+      "route": "task"
+    },
+    {
+      "key": "task-else",
+      "id": "5:6766",
+      "route": "task"
+    },
+    {
+      "key": "task-while",
+      "id": "5:7267",
+      "route": "task"
+    },
+    {
+      "key": "task-wait",
+      "id": "5:7774",
+      "route": "task"
+    },
+    {
+      "key": "task-repeat",
+      "id": "5:8293",
+      "route": "task"
+    },
+    {
+      "key": "task-set",
+      "id": "5:8807",
+      "route": "task"
+    },
+    {
+      "key": "task-call",
+      "id": "5:9320",
+      "route": "task"
+    },
+    {
+      "key": "task-script",
+      "id": "5:9839",
+      "route": "task"
+    },
+    {
+      "key": "task-block",
+      "id": "5:10337",
+      "route": "task"
+    },
+    {
+      "key": "task-repeat-count",
+      "id": "5:10838",
+      "route": "task"
+    },
+    {
+      "key": "task-node-menu",
+      "id": "5:11358",
+      "route": "task"
+    },
+    {
+      "key": "task-protocol-select",
+      "id": "5:11927",
+      "route": "task"
+    },
+    {
+      "key": "task-running",
+      "id": "5:12720",
+      "route": "task"
+    },
+    {
+      "key": "task-paused",
+      "id": "5:13267",
+      "route": "task"
+    },
+    {
+      "key": "task-completed",
+      "id": "5:13814",
+      "route": "task"
+    },
+    {
+      "key": "task-failed",
+      "id": "5:14366",
+      "route": "task"
+    },
+    {
+      "key": "task-stopped",
+      "id": "5:14900",
+      "route": "task"
+    },
+    {
+      "key": "task-added",
+      "id": "5:15427",
+      "route": "task"
+    },
+    {
+      "key": "task-moved",
+      "id": "5:15960",
+      "route": "task"
+    },
+    {
+      "key": "task-collapsed",
+      "id": "5:16487",
+      "route": "task"
+    },
+    {
+      "key": "parameters-task",
+      "id": "7:8946",
+      "route": "parameters"
+    },
+    {
+      "key": "alarm-history",
+      "id": "7:9919",
+      "route": "alarm"
+    },
+    {
+      "key": "protocol-points",
+      "id": "7:13208",
+      "route": "protocol"
+    },
+    {
+      "key": "protocol-status",
+      "id": "7:13492",
+      "route": "protocol"
+    },
+    {
+      "key": "protocol-location",
+      "id": "7:13762",
+      "route": "protocol"
+    },
+    {
+      "key": "protocol-speed",
+      "id": "7:14032",
+      "route": "protocol"
+    },
+    {
+      "key": "protocol-draft",
+      "id": "7:14302",
+      "route": "protocol"
+    },
+    {
+      "key": "protocol-legacy",
+      "id": "7:15621",
+      "route": "protocol"
+    },
+    {
+      "key": "binding-saved",
+      "id": "7:16849",
+      "route": "binding-grant"
+    },
+    {
+      "key": "conn-state",
+      "id": "7:17834",
+      "route": "connection"
+    },
+    {
+      "key": "conn-stacker",
+      "id": "7:18110",
+      "route": "connection"
+    },
+    {
+      "key": "conn-sensor",
+      "id": "7:18360",
+      "route": "connection"
+    },
+    {
+      "key": "conn-collection",
+      "id": "7:19728",
+      "route": "connection"
+    },
+    {
+      "key": "conn-history",
+      "id": "7:20688",
+      "route": "connection"
+    },
+    {
+      "key": "webhook-deliveries",
+      "id": "7:21520",
+      "route": "webhook"
+    },
+    {
+      "key": "task-query-status",
+      "id": "9:15934",
+      "route": "task"
+    },
+    {
+      "key": "task-query-location",
+      "id": "9:16459",
+      "route": "task"
+    },
+    {
+      "key": "task-query-speed",
+      "id": "9:16980",
+      "route": "task"
+    },
+    {
+      "key": "task-deleted",
+      "id": "9:17501",
+      "route": "task"
+    }
+  ],
+  "componentPageFix": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"mutatedNodeIds\":[\"28:11724\",\"28:11727\",\"28:11731\",\"28:11734\",\"28:11741\",\"28:11744\",\"28:11751\",\"28:11754\",\"28:11761\",\"28:11764\",\"28:11771\",\"28:11774\",\"28:11781\",\"28:11784\",\"28:11791\",\"28:11794\",\"28:11801\",\"28:11804\",\"28:11811\",\"28:11814\",\"28:11821\",\"28:11824\",\"28:11831\",\"28:11834\",\"28:11841\",\"28:11844\"],\"page\":\"0:1\",\"bounds\":{\"x\":6640,\"y\":120,\"width\":920,\"height\":72},\"firstSlotActions\":[55],\"secondSlotActions\":[55]}"
+      }
+    ],
+    "structuredContent": null,
+    "isError": false
+  },
+  "guide": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"mutatedNodeIds\":[\"10:17661\"],\"text\":\"品牌 Logo + 业务功能导航\\n顶部标签保留已打开菜单\\n切换保留页面，关闭返回相邻页\\n新建/编辑仍在当前页弹框完成\",\"bounds\":{\"x\":1520,\"y\":1098,\"width\":335,\"height\":88}}"
+      }
+    ],
+    "structuredContent": null,
+    "isError": false
+  },
+  "icons": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"mutatedNodeIds\":[\"28:11735\",\"I28:11735;3:203\",\"I28:11735;3:204\",\"I28:11735;3:205\",\"28:11745\",\"I28:11745;3:203\",\"I28:11745;3:204\",\"I28:11745;3:205\",\"28:11755\",\"I28:11755;3:203\",\"I28:11755;3:204\",\"I28:11755;3:205\",\"28:11765\",\"I28:11765;3:203\",\"I28:11765;3:204\",\"I28:11765;3:205\",\"28:11775\",\"I28:11775;3:203\",\"I28:11775;3:204\",\"I28:11775;3:205\",\"28:11785\",\"I28:11785;3:203\",\"I28:11785;3:204\",\"I28:11785;3:205\",\"28:11795\",\"I28:11795;3:203\",\"I28:11795;3:204\",\"I28:11795;3:205\",\"28:11805\",\"I28:11805;3:203\",\"I28:11805;3:204\",\"I28:11805;3:205\",\"28:11815\",\"I28:11815;3:203\",\"I28:11815;3:204\",\"I28:11815;3:205\",\"28:11825\",\"I28:11825;3:203\",\"I28:11825;3:204\",\"I28:11825;3:205\",\"28:11835\",\"I28:11835;3:203\",\"I28:11835;3:204\",\"I28:11835;3:205\",\"28:11845\",\"I28:11845;3:203\",\"I28:11845;3:204\",\"I28:11845;3:205\"],\"icons\":12}"
+      }
+    ],
+    "structuredContent": null,
+    "isError": false
+  },
+  "audit": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"problems\":[],\"checks\":[\"打开顺序及标签追加\",\"返回任务页保留 REPEAT 选中状态\",\"关闭其他标签保持当前页\",\"关闭后重新打开追加在末尾并重置模块页\",\"关闭当前页返回左侧相邻标签\",\"13 个菜单同时打开且无重复\",\"重复菜单不新增标签\",\"实时看板固定保留\"],\"businessPages\":55,\"componentSlots\":13,\"routeStatesPerTab\":55,\"componentPage\":\"0:1\"}"
+      }
+    ],
+    "structuredContent": null,
+    "isError": false
+  },
+  "browserChecks": [
+    "菜单追加与去重",
+    "切换任务编排/参数设置保留 REPEAT 节点及步骤 02",
+    "关闭非当前的授权绑定标签保持任务页",
+    "关闭任务标签返回左侧实时看板",
+    "重开任务追加在参数后，回到协议节点首页",
+    "应用编辑以弹框覆盖，关闭后标签保持"
+  ],
+  "preview": {
+    "path": "reefplex-tabs-task.png",
+    "node": "5:10838",
+    "sampleTabs": [
+      "实时看板",
+      "参数设置",
+      "任务编排",
+      "应用管理"
+    ],
+    "defaultsRestored": true
+  },
+  "scope": "Figma prototype only; no production, Docker, database or device changes"
+}

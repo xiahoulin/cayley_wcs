@@ -1,0 +1,2142 @@
+{
+  "taskId": "TASK-20261113-D6B07C34",
+  "date": "2026-11-13",
+  "result": "PASS",
+  "images": {
+    "backend": {
+      "tag": "cayley_wcs-backend:seer-functions-20261113",
+      "imageId": "sha256:864e6e9a3f282e6c9fe3f4548904f4a2293ab630540ec97b620617d94f656da8"
+    },
+    "frontend": {
+      "tag": "cayley_wcs-frontend:seer-functions-20261113",
+      "imageId": "sha256:6a958fbcae8660616bf0c2341f0f25d0337176899838f1dd2409c95e81c23dcc"
+    }
+  },
+  "backendJarSha256": "2b1a650ce6ea38dfc41dbcc309f7b0abf1219f60ed084f8dc740d47230b613e3",
+  "frontendFilesMatched": 40,
+  "frontendIndexSha256": "12ef88f5bc0fa0e5e0d1e84165d4e8e1da57ebb6739b761eb318705ecf0b7f9f",
+  "tests": [
+    {
+      "name": "AgvNavigationIntegrationTest",
+      "tests": 10,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "SeerIndependentMigrationTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "SeerNavigationTrackerTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "SeerNavigationTest",
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "ReadOnlyTransportTest",
+      "tests": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "ProgramRuntimeIntegrationTest",
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "ProgramMigrationTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "NavigationResponseMigrationTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "ResourceDeletionTest",
+      "tests": 21,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "UnifiedDeviceStateIntegrationTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "AgvTelemetryIntegrationTest",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 1
+    },
+    {
+      "name": "ProtocolContractPublicationTest",
+      "tests": 21,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "name": "ApplicationAdapterRoutingTest",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "totalTests": 109,
+  "passedTests": 108,
+  "skippedTests": 1,
+  "jsTests": 12,
+  "browser": {
+    "result": "PASS",
+    "checks": [
+      "Independent protocol selector waits for application",
+      "Selected SEER application exposes exactly four independent protocols",
+      "API 3051 has a single execution meaning",
+      "Navigation exposes only its native acknowledgement and separate WCS completion information",
+      "Navigation completion is explicitly distinct from native response",
+      "API 1020 has a single execution meaning",
+      "Query 1020 exposes only its own state fields",
+      "API 1004 has a single execution meaning",
+      "Query 1004 exposes only its own state fields",
+      "API 1005 has a single execution meaning",
+      "Query 1005 exposes only its own state fields",
+      "Unsaved node cannot start a task",
+      "Historical combined protocols hidden by default",
+      "Historical combined protocols remain accessible",
+      "No browser runtime errors or mutating requests"
+    ],
+    "errors": [],
+    "blocked": [],
+    "physicalCommandsSent": 0,
+    "programWrites": 0
+  },
+  "preservation": {
+    "result": "PASS",
+    "checks": [
+      {
+        "name": "Flyway V29 to V30",
+        "passed": true
+      },
+      {
+        "name": "Four independent bindings per SEER application",
+        "passed": true
+      },
+      {
+        "name": "wcs_task preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 387
+      },
+      {
+        "name": "wcs_task_chain preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_application preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 19
+      },
+      {
+        "name": "wcs_protocol preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 20
+      },
+      {
+        "name": "wcs_protocol_point preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 390
+      },
+      {
+        "name": "wcs_protocol_revision preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 20
+      },
+      {
+        "name": "wcs_app_binding preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_dict_type preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 13
+      },
+      {
+        "name": "wcs_dict_item preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 62
+      },
+      {
+        "name": "wcs_device_task_number preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 13
+      },
+      {
+        "name": "wcs_device_task_number_lease preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "Webhook cursor only advances",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook_cursor preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 14
+      },
+      {
+        "name": "wcs_contract_migration_audit preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 6
+      },
+      {
+        "name": "wcs_fault_code preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 48
+      },
+      {
+        "name": "wcs_program_app_lease preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_open_token preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 35
+      },
+      {
+        "name": "wcs_user preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_webhook preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 10
+      },
+      {
+        "name": "wcs_agv_navigation_command preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 8
+      },
+      {
+        "name": "wcs_sensor_gateway preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_telemetry_cycle preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_userrole preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_telemetry_latest preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "Program audit retains exact original 23f1b71c-8fa3-4474-96b7-5159cd1fc247",
+        "passed": true
+      },
+      {
+        "name": "Program increments version once 23f1b71c-8fa3-4474-96b7-5159cd1fc247",
+        "passed": true
+      },
+      {
+        "name": "Program audit retains exact original aa50d400-5ba9-4466-ab8e-955382ef470a",
+        "passed": true
+      },
+      {
+        "name": "Program increments version once aa50d400-5ba9-4466-ab8e-955382ef470a",
+        "passed": true
+      },
+      {
+        "name": "Program audit retains exact original 1bc15af6-7b14-4793-9b32-50a5d9e70a59",
+        "passed": true
+      },
+      {
+        "name": "Program increments version once 1bc15af6-7b14-4793-9b32-50a5d9e70a59",
+        "passed": true
+      },
+      {
+        "name": "wcs_program preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 24
+      },
+      {
+        "name": "wcs_program_parameter preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 8
+      },
+      {
+        "name": "wcs_program_run preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 27
+      },
+      {
+        "name": "wcs_sensor_application preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 3
+      },
+      {
+        "name": "wcs_dashboard_point_selection preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_resource_lifecycle_lock preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_webhook_delivery preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 2159
+      },
+      {
+        "name": "wcs_program_event preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 3524
+      },
+      {
+        "name": "Only recovered communication alarm clears 8746",
+        "passed": true
+      },
+      {
+        "name": "wcs_alarm preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 8737
+      },
+      {
+        "name": "Complete migration audit coverage",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 3051 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 navigation native fields only",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_station",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 1020 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_containers",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_finished_path",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_move_status_info",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_running_status",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_dist",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_id",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_label",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_point",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_task_status",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_task_type",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_unfinished_path",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained seer_navigation",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 1004 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_angle",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_confidence",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_correction_errs",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_current_station",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_in_forbidden_area",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_last_station",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_loc_method",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_loc_notify",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_loc_state",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_reliabilities",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_similarity",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_update_reason",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_x",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_y",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained seer_location",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 1005 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained seer_speed",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_detect_skid",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_is_stop",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_motor_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_spin",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_steer",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_vx",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_vy",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_w",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_spin",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_steer",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_vx",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_vy",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_w",
+        "passed": true
+      },
+      {
+        "name": "App 23 fault definitions copied",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 3051 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 navigation native fields only",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_station",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 1020 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_containers",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_finished_path",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_move_status_info",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_running_status",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_dist",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_id",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_label",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_point",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_task_status",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_task_type",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_unfinished_path",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained seer_navigation",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 1004 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_angle",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_confidence",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_correction_errs",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_current_station",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_in_forbidden_area",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_last_station",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_loc_method",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_loc_notify",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_loc_state",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_reliabilities",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_similarity",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_update_reason",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_x",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_y",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained seer_location",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 1005 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained seer_speed",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_detect_skid",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_is_stop",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_motor_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_spin",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_steer",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_vx",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_vy",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_w",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_spin",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_steer",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_vx",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_vy",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_w",
+        "passed": true
+      },
+      {
+        "name": "App 39 fault definitions copied",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 3051 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 navigation native fields only",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_station",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 1020 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_containers",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_finished_path",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_move_status_info",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_running_status",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_dist",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_id",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_label",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_point",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_task_status",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_task_type",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_unfinished_path",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained seer_navigation",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 1004 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_angle",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_confidence",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_correction_errs",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_current_station",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_in_forbidden_area",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_last_station",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_loc_method",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_loc_notify",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_loc_state",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_reliabilities",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_similarity",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_update_reason",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_x",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_y",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained seer_location",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 1005 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained seer_speed",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_detect_skid",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_is_stop",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_motor_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_spin",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_steer",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_vx",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_vy",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_w",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_spin",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_steer",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_vx",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_vy",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_w",
+        "passed": true
+      },
+      {
+        "name": "App 40 fault definitions copied",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_revision expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_point expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_fault_code expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_task row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_task_chain row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_application row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_app_binding row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_dict_type row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_dict_item row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_device_task_number row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_device_task_number_lease row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook_cursor row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_contract_migration_audit row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_app_lease row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_open_token row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_user row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_agv_navigation_command row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_sensor_gateway row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_telemetry_cycle row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_userrole row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_telemetry_latest row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_parameter row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_run row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_sensor_application row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_dashboard_point_selection row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_resource_lifecycle_lock row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook_delivery preserves rows while appending runtime events",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_event row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_alarm preserves rows while appending runtime events",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-postgres container and volumes unchanged",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-redis container and volumes unchanged",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend environment preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend ports and mounts preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-backend running without OOM or restart",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend environment preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend ports and mounts preserved",
+        "passed": true
+      },
+      {
+        "name": "/cayleywcs-frontend running without OOM or restart",
+        "passed": true
+      },
+      {
+        "name": "Device endpoint files unchanged",
+        "passed": true
+      },
+      {
+        "name": "Backend limits retained",
+        "passed": true
+      }
+    ],
+    "migratedApplications": 3,
+    "migratedPrograms": 3
+  },
+  "rehearsal": {
+    "result": "PASS",
+    "checks": [
+      {
+        "name": "Flyway V29 to V30",
+        "passed": true
+      },
+      {
+        "name": "Four independent bindings per SEER application",
+        "passed": true
+      },
+      {
+        "name": "wcs_task preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 387
+      },
+      {
+        "name": "wcs_task_chain preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_application preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 19
+      },
+      {
+        "name": "wcs_protocol preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 20
+      },
+      {
+        "name": "wcs_protocol_point preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 390
+      },
+      {
+        "name": "wcs_protocol_revision preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 20
+      },
+      {
+        "name": "wcs_app_binding preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_dict_type preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 13
+      },
+      {
+        "name": "wcs_dict_item preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 62
+      },
+      {
+        "name": "wcs_device_task_number preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 13
+      },
+      {
+        "name": "wcs_device_task_number_lease preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_userrole preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_user preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_sensor_gateway preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_resource_lifecycle_lock preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_dashboard_point_selection preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 1
+      },
+      {
+        "name": "wcs_sensor_application preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 3
+      },
+      {
+        "name": "wcs_contract_migration_audit preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 6
+      },
+      {
+        "name": "wcs_program_parameter preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 8
+      },
+      {
+        "name": "wcs_agv_navigation_command preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 8
+      },
+      {
+        "name": "wcs_webhook preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 10
+      },
+      {
+        "name": "wcs_webhook_cursor preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 14
+      },
+      {
+        "name": "wcs_open_token preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 35
+      },
+      {
+        "name": "Program audit retains exact original 23f1b71c-8fa3-4474-96b7-5159cd1fc247",
+        "passed": true
+      },
+      {
+        "name": "Program increments version once 23f1b71c-8fa3-4474-96b7-5159cd1fc247",
+        "passed": true
+      },
+      {
+        "name": "Program audit retains exact original aa50d400-5ba9-4466-ab8e-955382ef470a",
+        "passed": true
+      },
+      {
+        "name": "Program increments version once aa50d400-5ba9-4466-ab8e-955382ef470a",
+        "passed": true
+      },
+      {
+        "name": "Program audit retains exact original 1bc15af6-7b14-4793-9b32-50a5d9e70a59",
+        "passed": true
+      },
+      {
+        "name": "Program increments version once 1bc15af6-7b14-4793-9b32-50a5d9e70a59",
+        "passed": true
+      },
+      {
+        "name": "wcs_program preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 24
+      },
+      {
+        "name": "wcs_fault_code preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 48
+      },
+      {
+        "name": "wcs_program_run preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 27
+      },
+      {
+        "name": "wcs_telemetry_cycle preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_telemetry_latest preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_program_app_lease preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 0
+      },
+      {
+        "name": "wcs_program_event preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 3524
+      },
+      {
+        "name": "wcs_webhook_delivery preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 2159
+      },
+      {
+        "name": "wcs_alarm preserves original records with audited migration only",
+        "passed": true,
+        "originalRows": 8736
+      },
+      {
+        "name": "Complete migration audit coverage",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 3051 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 navigation native fields only",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_station",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 1020 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_containers",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_finished_path",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_move_status_info",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_running_status",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_dist",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_id",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_label",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_target_point",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_task_status",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_task_type",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained nav_unfinished_path",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained seer_navigation",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 1004 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_angle",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_confidence",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_correction_errs",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_current_station",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_in_forbidden_area",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_last_station",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_loc_method",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_loc_notify",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_loc_state",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_reliabilities",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_similarity",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_update_reason",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_x",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained loc_y",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained seer_location",
+        "passed": true
+      },
+      {
+        "name": "App 23 API 1005 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained seer_speed",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_detect_skid",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_is_stop",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_motor_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_spin",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_steer",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_vx",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_vy",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_r_w",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_spin",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_steer",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_vx",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_vy",
+        "passed": true
+      },
+      {
+        "name": "App 23 existing field settings retained speed_w",
+        "passed": true
+      },
+      {
+        "name": "App 23 fault definitions copied",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 3051 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 navigation native fields only",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_station",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 1020 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_containers",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_finished_path",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_move_status_info",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_running_status",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_dist",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_id",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_label",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_target_point",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_task_status",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_task_type",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained nav_unfinished_path",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained seer_navigation",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 1004 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_angle",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_confidence",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_correction_errs",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_current_station",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_in_forbidden_area",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_last_station",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_loc_method",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_loc_notify",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_loc_state",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_reliabilities",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_similarity",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_update_reason",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_x",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained loc_y",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained seer_location",
+        "passed": true
+      },
+      {
+        "name": "App 39 API 1005 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained seer_speed",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_detect_skid",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_is_stop",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_motor_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_spin",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_steer",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_vx",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_vy",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_r_w",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_spin",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_steer",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_vx",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_vy",
+        "passed": true
+      },
+      {
+        "name": "App 39 existing field settings retained speed_w",
+        "passed": true
+      },
+      {
+        "name": "App 39 fault definitions copied",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 3051 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 navigation native fields only",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_station",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 1020 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_containers",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_finished_path",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_move_status_info",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_running_status",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_dist",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_id",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_label",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_target_point",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_task_status",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_task_type",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained nav_unfinished_path",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained seer_navigation",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 1004 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_angle",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_confidence",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_correction_errs",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_current_station",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_in_forbidden_area",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_last_station",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_loc_method",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_loc_notify",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_loc_state",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_reliabilities",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_similarity",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_update_reason",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_x",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained loc_y",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained seer_location",
+        "passed": true
+      },
+      {
+        "name": "App 40 API 1005 points isolated",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained seer_speed",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_detect_skid",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_is_stop",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_motor_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_spin",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_steer",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_vx",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_vy",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_r_w",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_spin",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_steer",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_steer_angles",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_vx",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_vy",
+        "passed": true
+      },
+      {
+        "name": "App 40 existing field settings retained speed_w",
+        "passed": true
+      },
+      {
+        "name": "App 40 fault definitions copied",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_revision expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_protocol_point expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_fault_code expected appended count",
+        "passed": true
+      },
+      {
+        "name": "wcs_task row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_task_chain row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_application row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_app_binding row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_dict_type row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_dict_item row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_device_task_number row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_device_task_number_lease row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_userrole row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_user row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_sensor_gateway row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_resource_lifecycle_lock row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_dashboard_point_selection row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_sensor_application row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_contract_migration_audit row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_parameter row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_agv_navigation_command row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook_cursor row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_open_token row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_run row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_telemetry_cycle row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_telemetry_latest row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_app_lease row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_program_event row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_webhook_delivery row count unchanged",
+        "passed": true
+      },
+      {
+        "name": "wcs_alarm row count unchanged",
+        "passed": true
+      }
+    ],
+    "migratedApplications": 3,
+    "migratedPrograms": 3,
+    "jarSha256": "2b1a650ce6ea38dfc41dbcc309f7b0abf1219f60ed084f8dc740d47230b613e3",
+    "backupSha256": "727b038a289cf7a72abfb1248c76ddc59757bea1ca45e87c80fdf382f585f5b2",
+    "idempotent": true
+  },
+  "backup": {
+    "bytes": 939685,
+    "sha256": "5f74f020fcad22ee25a59c994a8a49ce3c63daec960d491f44e55d2aaf966b84",
+    "tocValidated": true
+  },
+  "postcheck": {
+    "schema": "30",
+    "applications": 19,
+    "protocols": 32,
+    "points": 546,
+    "revisions": 32,
+    "programs": 24,
+    "parameterRows": 8,
+    "migratedPrograms": 3,
+    "historicalCombinedProtocols": 4,
+    "activeProgramRuns": 0,
+    "programLeases": 0,
+    "unchangedUnacknowledgedNavigationRecords": 1
+  },
+  "runtime": {
+    "health": "UP",
+    "restarts": 0,
+    "oomKilled": false,
+    "environmentUnchanged": true,
+    "memoryGiB": 8,
+    "cpu": 4,
+    "isolatedDatabaseStopped": true
+  },
+  "scope": [
+    "Real loopback TCP simulation for navigation arrival, error propagation, pause/resume and independent queries.",
+    "Ten-task concurrency and application exclusion verified by integration tests.",
+    "Production UI verification is read-only, with no program save/start and no physical motion commands.",
+    "Original navigation journal, including an unacknowledged manual command, preserved verbatim."
+  ],
+  "limitations": [
+    "Optional physical-device test skipped. User will perform manual validation.",
+    "Existing JVM C2 issue remains outside this change; short-term health does not prove long-term stability."
+  ]
+}

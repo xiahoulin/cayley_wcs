@@ -28,6 +28,7 @@ public class AgvReadServiceImpl implements AgvReadService {
     private final DeviceEndpoints endpoints;
     private final com.cayleywcs.system.CurrentUserProvider users;
     private final ObjectMapper json = new ObjectMapper();
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.device.agv.SeerProtocolService seerProtocols;
     public AgvReadServiceImpl(ApplicationService applications, ProtocolService protocols,
             ConnectionManager connections, DeviceEndpoints endpoints,com.cayleywcs.system.CurrentUserProvider users) {
         this.applications=applications; this.protocols=protocols; this.connections=connections; this.endpoints=endpoints;
@@ -43,36 +44,18 @@ public class AgvReadServiceImpl implements AgvReadService {
         app.setAdapter_type("seer_agv");
         app.setConn_params(Map.of("endpointRef",request.endpointRef())); app.setEnabled(true); app.setHeartbeat_interval_ms(1000L); app.setMax_retry(5L);
         app = applications.create(app);
-        ProtocolEntity protocol = new ProtocolEntity();
-        protocol.setApp_id(app.getId());
-        protocol.setProtocol_code("AGV_RO_"+request.appCode()); protocol.setProtocol_name(request.appName()+" 只读状态");
-        protocol.setProtocol_type("tcp"); protocol.setStatus("enabled");
-        protocol.setData_format(Map.of()); protocol.setTransport_template(Map.of()); protocol = protocols.create(protocol);
-        for(var point:SeerPointCatalog.points(protocol.getId()))protocols.createPoint(point);
-        protocol = protocols.getById(protocol.getId()); protocol = protocols.publish(protocol.getId(),protocol.getRow_version());
-        app.setProtocol_id(protocol.getId()); app.setProtocol_revision_id(protocol.getPublished_revision_id());
-        app = applications.update(app);
         return state(app.getId());
     }
     @Override @Transactional public Map<String,Object> upgrade(Long appId) {
         var app=applications.getById(appId);
         if(!"agv".equals(app.getDevice_type()))throw new WcsException(4223,"不是 AGV 应用");
-        var current=protocols.revisions(app.getProtocol_id()).stream().filter(r->r.getId().equals(app.getProtocol_revision_id())).findFirst().orElseThrow();
-        if(current.getPoints().stream().anyMatch(p->Long.valueOf(2).equals(p.getTemplate_version()) || Long.valueOf(3).equals(p.getTemplate_version())))return state(appId);
+        if(seerProtocols.independent(app))return state(appId);
+        var anchor=seerProtocols.initialize(app);
         boolean reopen="open".equals(app.getDesired_state());
-        var protocol=new ProtocolEntity();protocol.setProtocol_code("AGV_POINTS_"+appId);protocol.setProtocol_name(app.getApp_name()+" 状态点位");
-        protocol.setApp_id(appId);
-        protocol.setProtocol_type("tcp");protocol.setStatus("enabled");protocol.setData_format(Map.of());protocol.setTransport_template(Map.of());
-        protocol=protocols.create(protocol);
-        for(var point:SeerPointCatalog.points(protocol.getId()))protocols.createPoint(point);
-        protocol=protocols.getById(protocol.getId());protocol=protocols.publish(protocol.getId(),protocol.getRow_version());
-        app.setAdapter_type("seer_agv");
-        app.setProtocol_id(protocol.getId());app.setProtocol_revision_id(protocol.getPublished_revision_id());applications.update(app);
+        app.setProtocol_id(anchor.protocolId());app.setProtocol_revision_id(anchor.id());applications.update(app);
         if(reopen) {
             applications.updateDesiredState(appId,"open");
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
-                @Override public void afterCommit(){connections.open(appId);}
-            });
+            com.cayleywcs.common.support.ResourceLifecycleGuard.afterCommit(()->connections.open(appId));
         }
         return state(appId);
     }
@@ -85,7 +68,7 @@ public class AgvReadServiceImpl implements AgvReadService {
         Map<String,Object> result = cachedState(appId);
         result.put("appId",appId); result.put("appCode",app.getApp_code()); result.put("appName",app.getApp_name());
         result.put("endpointRef",app.getConn_params().getOrDefault("endpointRef",""));
-        result.put("motionEnabled",app.getProtocol_revision_id()!=null && protocols.revisions(app.getProtocol_id()).stream()
+        result.put("motionEnabled",seerProtocols.independent(app)?seerProtocols.navigationEnabled(app):app.getProtocol_revision_id()!=null && protocols.revisions(app.getProtocol_id()).stream()
                 .filter(r->r.getId().equals(app.getProtocol_revision_id())).flatMap(r->r.getPoints().stream())
                 .anyMatch(p->SeerPointCatalog.NAV_STATION.equals(p.getField_name())));
         return result;

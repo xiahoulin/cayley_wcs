@@ -122,6 +122,10 @@ public final class PointContractValidator {
             logicalValue = PointTypeRegistry.encode("http", logicalWireType, number);
             PointTypeRegistry.encode(protocol, point.getData_type(), number);
         } catch (RuntimeException ex) { throw new WcsException(errorCode, "payload." + point.getField_name() + ": " + ex.getMessage()); }
+        if ("sensor_gateway".equals(point.getTemplate_code())) {
+            try {com.cayleywcs.telemetry.profile.SharedGatewayPoints.validate(point.getField_name(),logicalValue);}
+            catch(IllegalArgumentException ex){fail(errorCode,point,ex.getMessage());}
+        }
         if (number instanceof Number) {
             BigDecimal val = PointTypeRegistry.number(number);
             if (rules.containsKey("min") && val.compareTo(decimal(rules.get("min"))) < 0) fail(errorCode, point, "低于最小值 " + rules.get("min"));

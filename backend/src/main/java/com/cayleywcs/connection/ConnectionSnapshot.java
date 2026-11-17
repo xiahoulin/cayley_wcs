@@ -13,8 +13,12 @@ public record ConnectionSnapshot(
         String state,
         long lastHeartbeatAt,
         int retryCount,
-        @JsonProperty("payload") Map<String, Object> latest
+        @JsonProperty("payload") Map<String, Object> latest,
+        com.cayleywcs.adapter.FaultFeedback faults
 ) {
+    public ConnectionSnapshot(Long appId,String appCode,String appName,String deviceType,String protocolType,String state,long lastHeartbeatAt,int retryCount,Map<String,Object> latest) {
+        this(appId,appCode,appName,deviceType,protocolType,state,lastHeartbeatAt,retryCount,latest,com.cayleywcs.adapter.FaultFeedback.unsupported());
+    }
     @JsonProperty("quality") public String quality() { return "RUNNING".equals(state) && latest!=null && !latest.isEmpty()?"good":"bad"; }
     @JsonProperty("capturedAt") public long capturedAt() { return lastHeartbeatAt; }
 }

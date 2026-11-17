@@ -1,0 +1,13 @@
+{
+  "taskId": "TASK-20261116-441CCD5A",
+  "image": "cayley_wcs-frontend:state-app-context-20261116",
+  "frontendContainer": "6716ddb1e51e2ba322549694d5065517266af653319db76dbe2090c57d1987d5",
+  "frontendStartedAt": "2026-11-16T08:17:07.211160917Z",
+  "frontendStatus": 200,
+  "backendPostgresRedisPreserved": true,
+  "environmentPreserved": true,
+  "portsPreserved": true,
+  "mountsPreserved": true,
+  "databaseChanged": false,
+  "testContainersCreated": 0
+}

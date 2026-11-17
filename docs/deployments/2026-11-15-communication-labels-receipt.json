@@ -1,0 +1,14 @@
+{
+  "taskId": "TASK-20261115-F9510A52",
+  "frontendImage": "cayley_wcs-frontend:communication-labels-20261115",
+  "frontendStartedAt": "2026-11-15T09:29:34.073679777Z",
+  "frontendRunning": true,
+  "backendRestarted": false,
+  "databaseContainersRestarted": false,
+  "volumesEnvironmentPortsUnchanged": true,
+  "testsRun": false,
+  "testPolicy": "User explicitly requested no tests",
+  "databaseMigration": false,
+  "fullDatabaseBackup": false,
+  "physicalMotionCommandsSent": 0
+}

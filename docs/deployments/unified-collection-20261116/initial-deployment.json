@@ -1,0 +1,84 @@
+{
+  "taskId": "TASK-20261116-BE2BE247",
+  "backendImage": "cayley_wcs-backend:unified-collection-20261116",
+  "frontendImage": "cayley_wcs-frontend:unified-collection-20261116",
+  "backendContainer": "ea0abed08704a9fea1a13d1ab3576af6b16a53c0f9741c3e3c4a85e770e43866",
+  "frontendContainer": "04c782b6a6c75db05482002391b964ee3f918bc4dc7b6c90bc6c14c573ec6cae",
+  "backendStartedAt": "2026-11-16T13:47:01.254733663Z",
+  "frontendStartedAt": "2026-11-16T13:47:01.555169053Z",
+  "backendHealthy": true,
+  "frontendProxyStatus": 200,
+  "postgresRedisContainersPreserved": true,
+  "configurationPreserved": true,
+  "configurationDifferences": [],
+  "configurationRows": {
+    "wcs_application": {
+      "before": 6,
+      "after": 6,
+      "existingRowsPreserved": true
+    },
+    "wcs_protocol": {
+      "before": 11,
+      "after": 12,
+      "existingRowsPreserved": true
+    },
+    "wcs_protocol_point": {
+      "before": 220,
+      "after": 223,
+      "existingRowsPreserved": true
+    },
+    "wcs_protocol_revision": {
+      "before": 11,
+      "after": 12,
+      "existingRowsPreserved": true
+    },
+    "wcs_seer_function_binding": {
+      "before": 4,
+      "after": 5,
+      "existingRowsPreserved": true
+    },
+    "wcs_program": {
+      "before": 8,
+      "after": 8,
+      "existingRowsPreserved": true
+    },
+    "wcs_program_parameter": {
+      "before": 1,
+      "after": 1,
+      "existingRowsPreserved": true
+    },
+    "wcs_fault_code": {
+      "before": 347,
+      "after": 347,
+      "existingRowsPreserved": true
+    },
+    "wcs_app_binding": {
+      "before": 1,
+      "after": 1,
+      "existingRowsPreserved": true
+    },
+    "wcs_sensor_gateway": {
+      "before": 1,
+      "after": 1,
+      "existingRowsPreserved": true
+    },
+    "wcs_sensor_application": {
+      "before": 3,
+      "after": 3,
+      "existingRowsPreserved": true
+    },
+    "wcs_dashboard_point_selection": {
+      "before": 1,
+      "after": 1,
+      "existingRowsPreserved": true
+    }
+  },
+  "runtimeSettingsPreserved": true,
+  "flywayVersion": "34",
+  "collectionBindings": 8,
+  "collectionPointReferences": 71,
+  "navigationCommandsBefore": 327,
+  "navigationCommandsAfter": 327,
+  "activePrograms": 0,
+  "databaseBackup": false
+}

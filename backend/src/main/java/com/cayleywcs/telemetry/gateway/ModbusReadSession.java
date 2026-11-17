@@ -16,6 +16,7 @@ public final class ModbusReadSession implements AutoCloseable {
     public ModbusReadSession(DeviceEndpoints.Endpoint endpoint) { channel = new DeadlineSocket(endpoint); }
     public synchronized int[] read(int unit, int offset, int count) throws IOException, InterruptedException {
         if (!((unit == 80 && offset == 0x3a && count == 3) || (unit == 80 && offset == 0x40 && count == 7)
+                || (unit == 80 && offset == 0x40 && count == 1) || (unit == 80 && (offset == 0x41 || offset == 0x44) && count == 3)
                 || (unit == 1 && offset == 0 && count == 1) || (unit == 2 && (offset == 0 || offset == 1) && count == 1)))
             throw new IllegalArgumentException("register block not in the sensor profile");
         long remaining = 250_000_000L - (System.nanoTime() - completedNanos);

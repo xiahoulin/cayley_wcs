@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import DesignIcon from '../components/DesignIcon.vue'
+import TableFooter from '../components/TableFooter.vue'
+import { confirmAction } from '../utils/confirm'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   alarmList, alarmActive, alarmAck, alarmClear, alarmResetFault,
   applicationAll, type Alarm, type Application,
@@ -10,6 +13,7 @@ const apps = ref<Application[]>([])
 const error = ref('')
 const tab = ref<'active' | 'history'>('active')
 const resetAppId = ref<number | null>(null)
+const search=ref('')
 
 function appName(id: number) {
   return apps.value.find((a) => a.id === id)?.app_name || `#${id}`
@@ -32,64 +36,61 @@ function canAck(s: string) { return s === 'raised' }
 function canClear(s: string) { return s !== 'cleared' }
 
 const shown = computed(() =>
-  tab.value === 'active' ? rows.value.filter((r) => r.status !== 'cleared') : rows.value,
+  rows.value.filter(r=>(tab.value!=='active'||r.status!=='cleared')&&(!resetAppId.value||r.app_id===resetAppId.value)&&(r.message+' '+r.fault_code+' '+appName(r.app_id)).toLowerCase().includes(search.value.toLowerCase())),
 )
 
+const page=ref(1),historyTotal=ref(0),loading=ref(false)
+const total=computed(()=>tab.value==='history'?historyTotal.value:shown.value.length)
+const items=computed(()=>tab.value==='history'?shown.value:shown.value.slice((page.value-1)*20,page.value*20))
+let loadGeneration=0
+
 async function load() {
-  error.value = ''
+  error.value = '';loading.value=true
+  const generation=++loadGeneration,currentTab=tab.value,currentPage=page.value
   try {
-    apps.value = await applicationAll()
-    rows.value = tab.value === 'active' ? await alarmActive() : (await alarmList()).rows
+    if(!apps.value.length)apps.value = await applicationAll()
+    if(currentTab==='active'){const list=await alarmActive();if(generation===loadGeneration)rows.value=list}
+    else {const result=await alarmList(currentPage,20);if(generation===loadGeneration){rows.value=result.rows;historyTotal.value=result.totals}}
   } catch (e: any) {
-    error.value = e?.message || '加载失败'
-  }
+    if(generation===loadGeneration)error.value = e?.message || '加载失败'
+  } finally {if(generation===loadGeneration)loading.value=false}
 }
 function switchTab(t: 'active' | 'history') {
   tab.value = t
-  load()
+  page.value=1
 }
 async function ack(a: Alarm) {
   try { await alarmAck(a.id); await load() } catch (e: any) { error.value = e?.message || '确认失败' }
 }
 async function clear(a: Alarm) {
-  if (!confirm(`清除报警「${a.message}」？`)) return
+  if (!await confirmAction(`清除报警「${a.message}」？`)) return
   try { await alarmClear(a.id); await load() } catch (e: any) { error.value = e?.message || '清除失败' }
 }
 async function resetFault() {
   if (!resetAppId.value) { error.value = '请选择要复位的设备应用'; return }
-  if (!confirm(`向应用「${appName(resetAppId.value)}」下发故障复位脉冲？`)) return
+  if (!await confirmAction(`向应用「${appName(resetAppId.value)}」下发故障复位脉冲？`)) return
   try { await alarmResetFault(resetAppId.value); await load() } catch (e: any) { error.value = e?.message || '复位失败' }
 }
 
+watch([tab,page],load)
 onMounted(load)
 </script>
 
 <template>
   <div>
-    <div class="toolbar">
-      <h2 style="margin:0">报警中心</h2>
-      <div class="tabs">
-        <button :class="{ primary: tab === 'active' }" @click="switchTab('active')">活动报警</button>
-        <button :class="{ primary: tab === 'history' }" @click="switchTab('history')">历史</button>
-      </div>
-      <span class="spacer"></span>
-      <select v-model.number="resetAppId" style="width:180px">
-        <option :value="null">选择设备…</option>
-        <option v-for="a in apps" :key="a.id" :value="a.id">{{ a.app_name }}</option>
-      </select>
-      <button @click="resetFault">故障复位</button>
-      <button @click="load">刷新</button>
-    </div>
-    <p v-if="error" class="tag err">{{ error }}</p>
+    <div class="section-tabs"><button :class="{primary:tab==='active'}" @click="switchTab('active');page=1">活动报警</button><button :class="{primary:tab==='history'}" @click="switchTab('history');page=1">历史记录</button></div>
+    <div class="filter-bar"><label class="filter-field"><span>设备应用</span><select v-model.number="resetAppId" @change="page=1"><option :value="null">全部设备</option><option v-for="a in apps" :key="a.id" :value="a.id">{{a.app_name}}</option></select></label><label class="filter-field"><span>搜索</span><input v-model="search" :placeholder="tab==='history'?'搜索当前页的报警信息或故障码':'报警信息或故障码'" @input="page=1" /></label><span class="spacer"/><button @click="load">刷新</button><button :disabled="!resetAppId" @click="resetFault">故障复位</button></div>
+    <p class="info-banner"><DesignIcon name="parameters/imgFrame14" />设备故障由实时反馈同步，名称、级别和处理建议来自应用故障码配置。</p>
+    <p v-if="loading" role="status" class="tag info">正在加载记录…</p><p v-if="error" class="tag err">{{ error }}</p>
 
-    <div class="panel">
+    <div class="panel table-panel">
       <table>
         <thead>
           <tr><th>级别</th><th>设备</th><th>故障码</th><th>报警信息</th><th>处理建议</th><th>状态</th><th>触发时间</th><th>操作</th></tr>
         </thead>
         <tbody>
-          <tr v-for="a in shown" :key="a.id">
-            <td><span :class="['tag', levelClass(a.level)]">{{ a.level }}</span></td>
+          <tr v-for="a in items" :key="a.id">
+            <td><span :class="['tag', levelClass(a.level)]">{{ {fatal:'严重故障',error:'故障',warn:'警告',info:'提示'}[a.level]||a.level }}</span></td>
             <td>{{ appName(a.app_id) }}</td>
             <td><code>{{ a.fault_code }}</code></td>
             <td>{{ a.message }}</td>
@@ -101,13 +102,15 @@ onMounted(load)
               <button v-if="canClear(a.status)" class="danger" @click="clear(a)">清除</button>
             </td>
           </tr>
-          <tr v-if="!shown.length"><td colspan="8" style="color:var(--muted)">无报警</td></tr>
+          <tr v-if="!items.length"><td colspan="8" style="color:var(--muted)">无报警</td></tr>
         </tbody>
-      </table>
+      </table><TableFooter v-model:page="page" :total="total" />
     </div>
   </div>
 </template>
 
 <style scoped>
+.section-tabs{display:flex;gap:8px;margin-bottom:20px}.section-tabs button{min-width:96px}
+
 .tabs { display: flex; gap: 4px; margin-left: 14px; }
 </style>

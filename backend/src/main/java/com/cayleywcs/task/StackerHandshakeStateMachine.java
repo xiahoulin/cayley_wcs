@@ -95,9 +95,9 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
             // 设备被他人任务占用/残留：长期不就绪要人可见（有界计数报警而非无限静默等待，不 fail——等待是安全的）
             if (bumpStall(task) >= STALL_LIMIT * 10) {
                 resetStall(task);
-                raiseOpsAlarm(appId, TaskRecoveryScheduler.FAULT_CODE_TASK_STALE,
+                raiseOpsAlarm(appId, -4L,
                         "任务 " + task.getTask_no() + " 前置检查长期不就绪：设备任务态=" + st
-                                + "，设备任务号=" + deviceTaskNum + "（非本任务），队列等待中",
+                                + "，设备任务号=" + deviceTaskNum + "（非本任务），协议等待中",
                         "检查设备是否有残留任务待确认（必要时 /alarm/reset-fault 复位）");
             }
             return true;

@@ -1,0 +1,16 @@
+{
+  "taskId": "TASK-20261117-32BDD479",
+  "frontendImage": "cayley_wcs-frontend:gateway-layout-20261117",
+  "previousImage": "cayley_wcs-frontend:shared-gateway-20261117",
+  "frontendContainer": "bdf71ff23754dd3f275385703b1060c771e7d77414f8cdc66a2ae11d466619b2",
+  "frontendStartedAt": "2026-11-17T02:51:58.697846884Z",
+  "frontendStatus": 200,
+  "proxyStatus": 200,
+  "backendPostgresRedisPreserved": true,
+  "frontendPortsPreserved": true,
+  "frontendEnvironmentPreserved": true,
+  "frontendMountsPreserved": true,
+  "databaseMigration": false,
+  "deviceCommandsSent": false,
+  "testContainersCreated": 0
+}

@@ -1,0 +1,11 @@
+{
+  "taskId": "TASK-20261116-C9E69171",
+  "testExitCode": 0,
+  "removedContainers": [
+    "wcs-navigation-dispatch-guard-pg-c9e69171",
+    "wcs-navigation-dispatch-guard-redis-c9e69171"
+  ],
+  "remainingTaskContainers": [],
+  "productionContainersPreserved": true,
+  "persistentVolumesCreated": false
+}

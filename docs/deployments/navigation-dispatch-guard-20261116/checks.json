@@ -1,0 +1,27 @@
+[
+  {
+    "suite": "com.cayleywcs.agv.AgvNavigationIntegrationTest",
+    "tests": 6,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "cases": [
+      "busyVehicleRejectedBeforeAdmissionDoesNotRetainLeaseOrCreateCommand",
+      "owningProgramCanRepeatNavigationWhileConfigurationAndOtherSendersRemainBlocked",
+      "oldNavigationLockRejectsBeforeSendWithoutRetainingNewProgramLease",
+      "acknowledgementBlockedPauseAndFalseStopNeverFinishNodeUntilActualArrival",
+      "lostNavigationAcknowledgementRetainsLeaseAndDoesNotReplay",
+      "jsProgramNavigatesThroughRealSrcFramesAndPropagatesNativeRejection"
+    ]
+  },
+  {
+    "suite": "com.cayleywcs.protocol.CurrentProtocolMaintenanceTest",
+    "tests": 1,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "cases": [
+      "runningProgramPreventsMidProgramConfigurationChangesEvenBetweenProtocolNodes"
+    ]
+  }
+]

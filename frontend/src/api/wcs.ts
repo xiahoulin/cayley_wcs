@@ -2,6 +2,7 @@ import { post, type PageData } from './client'
 
 // ===== 类型 =====
 export interface Protocol {
+  function_api?:number; superseded?:boolean
   id?: number
   app_id?: number
   legacy_template?: boolean
@@ -98,44 +99,14 @@ export interface DictItem {
 
 export interface FaultCode {
   id?: number
-  protocol_id: number
+  protocol_id?: number
+  app_id?: number
+  source_ref?: string
   code: number
   level: string
   name: string
   message: string
   suggestion: string
-}
-
-export interface Task {
-  id: number
-  task_no: string
-  app_id: number
-  task_type: string
-  status: string
-  handshake_step: string
-  error_code: number
-  priority: number
-  chain_id?: number
-  seq_no?: number
-  retry_count?: number
-  dispatch_time?: string
-  finish_time?: string
-  payload?: Record<string, unknown>
-  result?: PointResult | null
-  native_task_num?: number
-  protocol_revision_id?: number
-}
-
-export interface TaskChain {
-  id: number
-  chain_no: string
-  upstream_app_id: number
-  status: string
-  select_strategy: string
-  priority: number
-  error_message?: string
-  segments?: Record<string, unknown>[]
-  finish_time?: string
 }
 
 export interface Webhook {
@@ -304,28 +275,13 @@ export const dictItemDelete = (id: number) => post<boolean>('/dict/item/delete',
 
 // ===== 故障码 =====
 export const faultCodeList = (protocolId: number) => post<FaultCode[]>('/fault-code/list', { id: protocolId })
+export const applicationFaultCodes = (appId: number) => post<FaultCode[]>('/fault-code/application/list', { id: appId })
 export const faultCodeCreate = (f: FaultCode) => post<FaultCode>('/fault-code/create', f)
 export const faultCodeUpdate = (f: FaultCode) => post<FaultCode>('/fault-code/update', f)
 export const faultCodeDelete = (id: number) => post<boolean>('/fault-code/delete', { id })
 
-// ===== 任务 =====
-export const taskList = (pageIndex = 1, pageSize = 100) =>
-  post<PageData<Task>>('/task/list', { pageIndex, pageSize })
-export const taskDetail = (id: number) => post<Task>('/task/detail', { id })
-export const taskCancel = (id: number) => post<boolean>('/task/cancel', { id })
-export const taskPauseApp = (appId: number) => post<boolean>('/task/pause-app', { appId })
-export const taskResumeApp = (appId: number) => post<boolean>('/task/resume-app', { appId })
-export const taskReprioritize = (id: number, priority: number) => post<boolean>('/task/reprioritize', { id, priority })
-export const taskRetry = (id: number) => post<boolean>('/task/retry', { id })
-
-// ===== 任务链 =====
-export const chainList = (pageIndex = 1, pageSize = 100, signal?: AbortSignal) =>
-  post<PageData<TaskChain>>('/chain/list', { pageIndex, pageSize }, signal)
-
 export const monitorWsTicket = (signal?: AbortSignal) =>
   post<{ ticket: string; expiresAtMillis: number }>('/monitor/ws-ticket', {}, signal)
-export const chainDetail = (id: number) => post<{ chain: TaskChain; tasks: Task[] }>('/chain/detail', { id })
-export const chainCancel = (id: number) => post<boolean>('/chain/cancel', { id })
 
 // ===== 统计 =====
 export const statsTaskSummary = (appId: number | null, fromMillis = 0, toMillis = 0) =>

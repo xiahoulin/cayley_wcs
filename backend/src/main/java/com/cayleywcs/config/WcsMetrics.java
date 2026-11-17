@@ -13,9 +13,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class WcsMetrics {
     private static final Map<String, String> DELAY_PROPERTIES = Map.of(
-            "task-engine", "cayleywcs.task.engine-interval-ms",
-            "task-recovery", "cayleywcs.task.recovery-interval-ms",
-            "chain-orchestrator", "cayleywcs.chain.orchestrate-interval-ms",
             "connection-watchdog", "cayleywcs.connection.watchdog-interval-ms",
             "connection-recovery", "cayleywcs.connection.recovery-reconcile-interval-ms",
             "webhook-scanner", "cayleywcs.webhook.scan-interval-ms",
@@ -23,9 +20,6 @@ public class WcsMetrics {
             "monitor-push", "cayleywcs.monitor.push-interval-ms",
             "webhook-probe", "cayleywcs.metrics.webhook-probe-interval-ms");
     private static final Map<String, Long> DEFAULT_DELAYS = Map.of(
-            "task-engine", 1000L,
-            "task-recovery", 5000L,
-            "chain-orchestrator", 2000L,
             "connection-watchdog", 5000L,
             "connection-recovery", 30000L,
             "webhook-scanner", 3000L,
@@ -70,10 +64,6 @@ public class WcsMetrics {
                     .record(Math.max(0, finished - started), TimeUnit.NANOSECONDS);
             lastFinished.put(job, finished);
         }
-    }
-
-    public void registerTaskWorker(Set<Long> busy) {
-        Gauge.builder("wcs.task.worker.active", busy, Set::size).register(registry);
     }
 
     public long auditFailure(String kind) {

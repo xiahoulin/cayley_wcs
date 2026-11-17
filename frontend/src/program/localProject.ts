@@ -1,0 +1,102 @@
+/** Native directory handles stay on this browser; local paths are never sent to the WCS server. */
+export type LocalDirectory = FileSystemDirectoryHandle & {
+  queryPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>
+  requestPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>
+}
+type PickerWindow = Window & { showDirectoryPicker?: (options: { id: string; mode: 'readwrite'; startIn?: FileSystemDirectoryHandle }) => Promise<LocalDirectory> }
+const fileNames = ['program.js', 'steps.xml'] as const
+let connection: Promise<IDBDatabase> | undefined
+
+function database() {
+  if (!connection) connection = new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('cayleywcs-local-programs', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('directories')
+    request.onsuccess = () => {
+      const db = request.result
+      db.onversionchange = () => { db.close(); connection = undefined }
+      resolve(db)
+    }
+    request.onerror = () => { connection = undefined; reject(request.error) }
+  })
+  return connection
+}
+export async function rememberedDirectory(programId: string): Promise<LocalDirectory | null> {
+  if (!programId) return null
+  const db = await database()
+  return new Promise((resolve, reject) => {
+    const request = db.transaction('directories').objectStore('directories').get(programId)
+    request.onsuccess = () => resolve(request.result?.kind === 'directory' ? request.result : null)
+    request.onerror = () => reject(request.error)
+  })
+}
+export async function rememberDirectory(programId: string, directory: LocalDirectory) {
+  const db = await database()
+  return new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction('directories', 'readwrite')
+    transaction.objectStore('directories').put(directory, programId)
+    transaction.oncomplete = () => resolve()
+    transaction.onerror = () => reject(transaction.error)
+    transaction.onabort = () => reject(transaction.error)
+  })
+}
+export function pickLocalDirectory(previous?: LocalDirectory | null) {
+  const picker = (window as PickerWindow).showDirectoryPicker
+  if (!window.isSecureContext || !picker) throw new Error('本机目录保存需要使用 Chrome 或 Edge，并通过 localhost 或 HTTPS 打开 WCS。也可使用“导出”下载工程。')
+  // Invoke before network/storage awaits so the native picker retains the button's user activation.
+  return picker.call(window, { id: 'wcs-program-save', mode: 'readwrite', ...(previous ? { startIn: previous } : {}) })
+}
+export async function allowDirectoryWrite(directory: LocalDirectory) {
+  if (!directory.queryPermission || await directory.queryPermission({ mode: 'readwrite' }) === 'granted') return
+  if (!directory.requestPermission || await directory.requestPermission({ mode: 'readwrite' }) !== 'granted')
+    throw new Error('尚未允许写入本机文件夹，请重新选择保存目录并允许写入。')
+}
+export function isPickerCancelled(error: unknown) { return error instanceof DOMException && error.name === 'AbortError' }
+export function localProjectName(name: string) {
+  const value = name.trim()
+  if (!value || value.length > 160 || /[\\/:*?"<>|\x00-\x1f]/.test(value) || /[. ]$/.test(value)
+    || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value))
+    throw new Error('程序名不能包含路径符号、系统保留名称或末尾空格/点，且不能超过160个字符。')
+  return value
+}
+function mainId(xml: string) {
+  const document = new DOMParser().parseFromString(xml, 'application/xml')
+  return document.querySelector('parsererror') || document.documentElement.tagName !== 'WcsProject' ? null : document.documentElement.getAttribute('main')
+}
+async function existingFile(directory: FileSystemDirectoryHandle, name: string): Promise<File | null> {
+  try { return await (await directory.getFileHandle(name)).getFile() }
+  catch (error) { if (error instanceof DOMException && error.name === 'NotFoundError') return null; throw error }
+}
+export async function writeLocalProject(parent: LocalDirectory, name: string, programId: string, files: Record<string, string>) {
+  const folder = localProjectName(name)
+  if (!fileNames.every(file => typeof files[file] === 'string' && files[file].length > 0) || mainId(files['steps.xml']!) !== programId)
+    throw new Error('生成的 JS/XML 工程不完整或不匹配，本机文件未更新。')
+  const directory = await parent.getDirectoryHandle(folder, { create: true })
+  const previous = new Map<string, Uint8Array | null>()
+  for (const file of fileNames) {
+    const old = await existingFile(directory, file)
+    previous.set(file, old ? new Uint8Array(await old.arrayBuffer()) : null)
+  }
+  const oldXml = previous.get('steps.xml'), oldJs = previous.get('program.js')
+  if (oldXml ? mainId(new TextDecoder().decode(oldXml)) !== programId : oldJs !== null)
+    throw new Error('所选目录下已有同名的其他工程或文件，请更换保存目录或程序名。')
+  const streams: FileSystemWritableFileStream[] = [], touched: string[] = []
+  try {
+    for (const file of fileNames) {
+      const handle = await directory.getFileHandle(file, { create: true }); touched.push(file)
+      const stream = await handle.createWritable(); streams.push(stream)
+      await stream.write(files[file]!)
+    }
+    for (const stream of streams) await stream.close()
+  } catch (error) {
+    for (const stream of streams) try { await stream.abort() } catch { /* Already committed/aborted. */ }
+    let restored = true
+    for (const file of touched) try {
+      const old = previous.get(file)
+      if (old === null) await directory.removeEntry(file)
+      else { const stream = await (await directory.getFileHandle(file)).createWritable(); await stream.write(old!); await stream.close() }
+    } catch { restored = false }
+    if (!restored) throw new Error('本机文件写入失败，旧文件未能完整恢复，请检查文件夹权限和磁盘空间后重新保存。')
+    throw error
+  }
+  return `${parent.name}/${folder}/`
+}

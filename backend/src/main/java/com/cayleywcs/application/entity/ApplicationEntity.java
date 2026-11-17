@@ -18,6 +18,10 @@ import java.util.Map;
  */
 @TableName(value = "\"wcs_application\"", autoResultMap = true)
 public class ApplicationEntity extends BaseEntity {
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private Long merged_into_app_id;
+    public Long getMerged_into_app_id(){return merged_into_app_id;}
+    public void setMerged_into_app_id(Long value){merged_into_app_id=value;}
     private String app_code;
     private String app_name;
     private String app_key;

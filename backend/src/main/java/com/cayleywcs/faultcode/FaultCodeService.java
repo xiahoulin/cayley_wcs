@@ -6,6 +6,7 @@ import java.util.List;
 public interface FaultCodeService {
 
     List<FaultCodeEntity> listByProtocol(Long protocolId);
+    List<FaultCodeEntity> listByApplication(Long appId);
 
     FaultCodeEntity create(FaultCodeEntity entity);
 

@@ -22,6 +22,7 @@ import org.springframework.stereotype.Component;
 /** Independent observation loop: no task-engine entry, device locks, or database writes. */
 @Component
 public class SensorPollingService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private org.springframework.jdbc.core.JdbcTemplate collectionJdbc;
     private static final int MAX_GATEWAYS=32;
     private static final long PERIOD_MS=2000, DRAIN_MS=2000;
     private static final class RuntimeState {
@@ -35,7 +36,9 @@ public class SensorPollingService {
         final Map<Integer,Long> lastReply=new HashMap<>();
         volatile Map<String,Object> view=Map.of();
         volatile boolean closed;
+        volatile boolean shared;
         volatile Set<Integer> activeUnits=Set.of(80,1,2);
+        volatile long periodMs=PERIOD_MS;
         volatile long due=System.currentTimeMillis()+DRAIN_MS;
         long planned, sent, valid, skipped, timeouts, protocolErrors, abortedBlocks;
         int failures;
@@ -84,11 +87,30 @@ public class SensorPollingService {
                     state=new RuntimeState(config,endpoint);state.activeUnits=units;running.put(config.getId(),state);
                 } catch(RuntimeException ignored) { /* Configuration remains visible but no socket is opened. */ }
             }
-            if(state!=null)state.activeUnits=units;
+            if(state!=null) {
+                state.activeUnits=units;state.shared=sensorApplications.sharedApplication(config.getId())!=null;
+                if(collectionJdbc!=null) {
+                    Long period=collectionJdbc.queryForObject("select min(b.interval_ms) from wcs_collection_binding b join wcs_sensor_application s on s.app_id=b.app_id join wcs_application a on a.id=s.app_id where s.gateway_id=? and b.enabled=true and a.is_valid=true and a.enabled=true and a.desired_state='open'",Long.class,config.getId());
+                    state.periodMs=period==null?PERIOD_MS:Math.max(2000,period);
+                }
+            }
         }
         running.forEach((id,state)->{if(!active.contains(id)){state.close(); running.remove(id,state);}});
     }
     public synchronized void stop(Long id) { RuntimeState state=running.remove(id); if(state!=null)state.close(); }
+    public Map<String,Object> collectShared(Long id) {
+        reconcile();var state=running.get(id);
+        if(state==null)throw new com.cayleywcs.adapter.ProtocolException(4222,"共享网关未启动或端点未配置");
+        synchronized(state) {
+            if(state.closed)throw new com.cayleywcs.adapter.ProtocolException(4222,"共享网关正在关闭");
+            if(state.view.isEmpty() || System.currentTimeMillis()>=state.due)poll(state);
+            return state.view;
+        }
+    }
+    public long staleAfterMs(Long id) {
+        var state=running.get(id);
+        return state==null?SensorProfile.STALE_MS:Math.max(SensorProfile.STALE_MS,state.periodMs*3);
+    }
     public Map<String,Object> live(Long id) {
         RuntimeState state=running.get(id);
         if(state==null)return Map.of("connectionState","STOPPED");
@@ -99,9 +121,9 @@ public class SensorPollingService {
     public void tick() {
         long now=System.currentTimeMillis();
         for(var state:running.values()) {
-            if(state.closed || now<state.due || !state.busy.compareAndSet(false,true))continue;
-            try { network.execute(()->{try{poll(state);}finally{state.busy.set(false);}}); }
-            catch(RejectedExecutionException ex){ state.busy.set(false); state.due=now+PERIOD_MS; state.skipped++; }
+            if(state.shared || state.closed || now<state.due || !state.busy.compareAndSet(false,true))continue;
+            try { network.execute(()->{try{synchronized(state){poll(state);}}finally{state.busy.set(false);}}); }
+            catch(RejectedExecutionException ex){ state.busy.set(false); state.due=now+state.periodMs; state.skipped++; }
         }
     }
     private void poll(RuntimeState state) {
@@ -111,7 +133,7 @@ public class SensorPollingService {
         Map<String,Object> diagnostics=new LinkedHashMap<>();
         boolean failed=false;
         String error="";
-        var plan=SensorProfile.plan(state.config.getInfrared_offset());
+        var plan=state.shared?SensorProfile.sharedPlan(state.config.getInfrared_offset()):SensorProfile.plan(state.config.getInfrared_offset());
         int first=state.cursor;
         for(int index=0;index<plan.size();index++) {
             int position=(first+index)%plan.size();
@@ -147,19 +169,20 @@ public class SensorPollingService {
         if(state.closed)return;
         long end=System.currentTimeMillis();
         state.failures=failed?state.failures+1:0;
-        boolean anyFresh=state.activeUnits.stream().anyMatch(unit->end-state.lastReply.getOrDefault(unit,0L)<=SensorProfile.STALE_MS);
-        boolean allFresh=state.activeUnits.stream().allMatch(unit->end-state.lastReply.getOrDefault(unit,0L)<=SensorProfile.STALE_MS);
+        long staleMs=Math.max(SensorProfile.STALE_MS,state.periodMs*3);
+        boolean anyFresh=state.activeUnits.stream().anyMatch(unit->end-state.lastReply.getOrDefault(unit,0L)<=staleMs);
+        boolean allFresh=state.activeUnits.stream().allMatch(unit->end-state.lastReply.getOrDefault(unit,0L)<=staleMs);
         boolean activeFailures=plan.stream().anyMatch(b->state.activeUnits.contains(b.unit()) && state.blockFailures.containsKey(b.name()));
         String connection=allFresh && !activeFailures?"ONLINE":!anyFresh && state.failures>=3?"OFFLINE":"DEGRADED";
-        long slots=Math.max(1,(end-start+PERIOD_MS-1)/PERIOD_MS);
+        long slots=Math.max(1,(end-start+state.periodMs-1)/state.periodMs);
         state.skipped+=slots-1;
         state.due=failed?end+DRAIN_MS+ThreadLocalRandom.current().nextInt(251)
-                :start+slots*PERIOD_MS;
+                :start+slots*state.periodMs;
         Map<String,Object> health=new LinkedHashMap<>();
         for(int unit:List.of(80,1,2)) {
             int failures=plan.stream().filter(block->block.unit()==unit).mapToInt(block->state.blockFailures.getOrDefault(block.name(),0)).max().orElse(0);
             long last=state.lastReply.getOrDefault(unit,0L);
-            String status=last>0 && end-last<=SensorProfile.STALE_MS?(failures==0?"ONLINE":"DEGRADED"):failures>=3?"OFFLINE":"UNKNOWN";
+            String status=last>0 && end-last<=staleMs?(failures==0?"ONLINE":"DEGRADED"):failures>=3?"OFFLINE":"UNKNOWN";
             if(!state.activeUnits.contains(unit))status="STOPPED";
             health.put(Integer.toString(unit),Map.of("state",status,"consecutiveFailures",failures,"lastReplyAt",last));
         }
@@ -171,12 +194,13 @@ public class SensorPollingService {
         @SuppressWarnings("unchecked") Map<String,Object> samples=json.convertValue(measurements,Map.class);
         for(var entry:measurements.entrySet()) if("GOOD".equals(entry.getValue().quality())) state.lastGood.put(entry.getKey(),samples.get(entry.getKey()));
         Map<String,Object> view=new LinkedHashMap<>();
+        String cycleId=UUID.randomUUID().toString();view.put("cycleId",cycleId);view.put("startedAt",start);
         view.put("connectionState",connection); view.put("finishedAt",end); view.put("configVersion",state.config.getConfig_version());
         view.put("measurements",samples); view.put("lastGood",Map.copyOf(state.lastGood)); view.put("diagnostics",Map.copyOf(diagnostics));
         view.put("sensorHealth",health); diagnostics.put("sensorHealth",health);
         state.view=Map.copyOf(view);
         TelemetryCycleEntity cycle=new TelemetryCycleEntity(); Audits.fillCreate(cycle,null); cycle.setTenant_id(state.config.getTenant_id());
-        cycle.setGateway_id(state.config.getId()); cycle.setCycle_id(UUID.randomUUID().toString()); cycle.setConfig_version(state.config.getConfig_version());
+        cycle.setGateway_id(state.config.getId()); cycle.setCycle_id(cycleId); cycle.setConfig_version(state.config.getConfig_version());
         cycle.setStarted_at(start); cycle.setFinished_at(end); cycle.setDuration_ms(end-start); cycle.setConnection_state(connection);
         cycle.setMeasurements(samples); cycle.setDiagnostics(diagnostics);
         synchronized(state){ if(!state.closed) buffer.offer(cycle); }

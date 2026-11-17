@@ -1,0 +1,126 @@
+{
+  "taskId": "TASK-20261116-869FD225",
+  "backendImage": "cayley_wcs-backend:shared-gateway-20261117",
+  "frontendImage": "cayley_wcs-frontend:shared-gateway-20261117",
+  "backendContainer": "f0cbb41655d6fcb7aa3b3c438de53e17ccd5cd60f378b4f06099b037d1b25c85",
+  "frontendContainer": "e0d2c5f96522ab649547a33718c8a9a29227cd3f063213ea4e9677f4cddbfb90",
+  "backendStartedAt": "2026-11-16T15:07:29.878704612Z",
+  "frontendStartedAt": "2026-11-16T15:07:30.21866998Z",
+  "backendHealthy": true,
+  "frontendProxyStatus": 200,
+  "postgresRedisContainersPreserved": true,
+  "configurationPreserved": true,
+  "configurationDifferences": [],
+  "configurationRows": {
+    "wcs_application": {
+      "after": 7,
+      "before": 6,
+      "existingRowsPreserved": true
+    },
+    "wcs_protocol": {
+      "after": 13,
+      "before": 12,
+      "existingRowsPreserved": true
+    },
+    "wcs_protocol_point": {
+      "after": 226,
+      "before": 223,
+      "existingRowsPreserved": true
+    },
+    "wcs_protocol_revision": {
+      "after": 13,
+      "before": 12,
+      "existingRowsPreserved": true
+    },
+    "wcs_seer_function_binding": {
+      "after": 5,
+      "before": 5,
+      "existingRowsPreserved": true
+    },
+    "wcs_program": {
+      "after": 8,
+      "before": 8,
+      "existingRowsPreserved": true
+    },
+    "wcs_program_parameter": {
+      "after": 1,
+      "before": 1,
+      "existingRowsPreserved": true
+    },
+    "wcs_program_run": {
+      "after": 34,
+      "before": 34,
+      "existingRowsPreserved": true
+    },
+    "wcs_program_event": {
+      "after": 1527,
+      "before": 1527,
+      "existingRowsPreserved": true
+    },
+    "wcs_task": {
+      "after": 3,
+      "before": 3,
+      "existingRowsPreserved": true
+    },
+    "wcs_task_chain": {
+      "after": 0,
+      "before": 0,
+      "existingRowsPreserved": true
+    },
+    "wcs_fault_code": {
+      "after": 347,
+      "before": 347,
+      "existingRowsPreserved": true
+    },
+    "wcs_app_binding": {
+      "after": 1,
+      "before": 1,
+      "existingRowsPreserved": true
+    },
+    "wcs_sensor_gateway": {
+      "after": 1,
+      "before": 1,
+      "existingRowsPreserved": true
+    },
+    "wcs_sensor_application": {
+      "after": 4,
+      "before": 3,
+      "existingRowsPreserved": true
+    },
+    "wcs_collection_binding": {
+      "after": 9,
+      "before": 8,
+      "existingRowsPreserved": true
+    },
+    "wcs_collection_binding_point": {
+      "after": 74,
+      "before": 71,
+      "existingRowsPreserved": true
+    },
+    "wcs_telemetry_cycle": {
+      "after": 0,
+      "before": 0,
+      "existingRowsPreserved": true
+    },
+    "wcs_telemetry_latest": {
+      "after": 0,
+      "before": 0,
+      "existingRowsPreserved": true
+    },
+    "wcs_dashboard_point_selection": {
+      "after": 1,
+      "before": 1,
+      "existingRowsPreserved": true
+    }
+  },
+  "runtimeSettingsPreserved": true,
+  "flywayVersion": "35",
+  "mergedLegacyApplications": 3,
+  "visibleApplications": 4,
+  "collectionBindings": 9,
+  "collectionPointReferences": 74,
+  "navigationCommandsBefore": 327,
+  "navigationCommandsAfter": 327,
+  "activePrograms": 0,
+  "databaseBackup": false
+}
