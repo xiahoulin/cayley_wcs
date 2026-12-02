@@ -14,7 +14,7 @@ import java.util.Set;
 
 /** No command API. Navigation monitoring additionally admits the documented alarm query. */
 public final class SeerQuerySession implements AutoCloseable {
-    public static final Set<Integer> APIS = Set.of(1004, 1005, 1020, 1050);
+    public static final Set<Integer> APIS = Set.of(1004, 1005, 1020, 1027, 1050);
     public static final class RemoteError extends IOException {
         public final int code;
         public RemoteError(int code,String message){super(message);this.code=code;}

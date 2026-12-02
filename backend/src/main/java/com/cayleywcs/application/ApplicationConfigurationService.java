@@ -1,5 +1,6 @@
 package com.cayleywcs.application;
 
+import com.cayleywcs.adapter.ApplicationAdapterCatalog;
 import com.cayleywcs.application.entity.ApplicationEntity;
 import com.cayleywcs.binding.mapper.AppBindingMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -47,7 +48,7 @@ public class ApplicationConfigurationService {
         jdbc.update("update wcs_application set desired_state='open' where id=?",appId);
         com.cayleywcs.common.support.ResourceLifecycleGuard.afterCommit(()->{
             try {connections.open(appId);}
-            catch(RuntimeException ex) {org.slf4j.LoggerFactory.getLogger(getClass()).warn("AGV 配置已保存，重连尚未成功 appId={}: {}",appId,ex.getMessage());}
+            catch(RuntimeException ex) {org.slf4j.LoggerFactory.getLogger(getClass()).warn("应用配置已保存，重连尚未成功 appId={}: {}",appId,ex.getMessage());}
         });
     }
 
@@ -102,13 +103,18 @@ public class ApplicationConfigurationService {
     public void useCurrentProtocol(com.cayleywcs.protocol.entity.ProtocolEntity protocol) {
         var old=apps.selectById(protocol.getApp_id());
         boolean main=Objects.equals(old.getProtocol_id(),protocol.getId())
-                || old.getProtocol_id()==null && !"seer_agv".equals(old.getAdapter_type());
+                || old.getProtocol_id()==null && !java.util.Set.of("seer_agv","robot_manager").contains(old.getAdapter_type());
         boolean function=jdbc.queryForObject("select count(*) from wcs_seer_function_binding where app_id=? and protocol_id=? and tenant_id=?",Long.class,old.getId(),protocol.getId(),old.getTenant_id())>0;
+        function=function || "robot_manager".equals(old.getAdapter_type()) && old.getProtocol_id()!=null;
         boolean collection=jdbc.queryForObject("select count(*) from wcs_collection_binding where app_id=? and protocol_id=? and tenant_id=?",Long.class,old.getId(),protocol.getId(),old.getTenant_id())>0;
         if(!main && !function && !collection) return;
         assertIdle(old);
         var next=apps.selectById(old.getId());
         if(main) {next.setProtocol_id(protocol.getId());next.setProtocol_revision_id(protocol.getPublished_revision_id());}
+        if (main && ApplicationAdapterCatalog.usesH5u(next)) {
+            var revision = contracts.resolveRevision(protocol.getPublished_revision_id(), "stacker");
+            ApplicationAdapterCatalog.validateContract(next, revision.protocolType(), revision.points());
+        }
         collections.validateBindings(next);
         if(Boolean.TRUE.equals(old.getEnabled()) && "enabled".equals(protocol.getStatus()))refreshBindings(old,next);
         if(function)jdbc.update("update wcs_seer_function_binding set revision_id=? where app_id=? and protocol_id=? and tenant_id=?",protocol.getPublished_revision_id(),old.getId(),protocol.getId(),old.getTenant_id());

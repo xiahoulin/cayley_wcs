@@ -57,6 +57,9 @@ public final class DevicePointTemplates {
 
     /** Publication must satisfy the implemented numeric state machines, even when two applications agree. */
     public static void validateHandlerContract(String code, List<ProtocolPointEntity> points) {
+        if("agv".equals(code) && points.stream().anyMatch(p->Long.valueOf(5).equals(p.getTemplate_version()))) {
+            com.cayleywcs.adapter.rm.RmProtocolCatalog.validate(points);return;
+        }
         if("agv".equals(code) && points.stream().anyMatch(p->Long.valueOf(4).equals(p.getTemplate_version()))) {
             com.cayleywcs.adapter.seer.SeerFunctionCatalog.validate(points);return;
         }

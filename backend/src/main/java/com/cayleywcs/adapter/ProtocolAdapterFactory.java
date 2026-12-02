@@ -30,7 +30,7 @@ public class ProtocolAdapterFactory {
 
     public ProtocolAdapter create(AdapterContext ctx) {
         String type = ctx.protocolType() == null ? "" : ctx.protocolType().toLowerCase();
-        ApplicationAdapterCatalog.validate(ctx.application(), type);
+        ApplicationAdapterCatalog.validateContract(ctx.application(), type, ctx.points());
         String applicationType = ApplicationAdapterCatalog.type(ctx.application());
         if (!"standard".equals(applicationType)) {
             var applicationAdapter = applicationAdapters.get(applicationType);

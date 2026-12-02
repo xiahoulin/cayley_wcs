@@ -46,6 +46,9 @@
 | `/open/snapshot` | 读取当前连接及响应点位 |
 | `/open/chain/dispatch` | 顺序下发任务链，每段同样使用请求点位对象 payload |
 | `/open/chain/query` | 查询调用应用的任务链 |
+| `/open/sensor/stream` | 订阅共享采集网关的 SSE 推送（`text/event-stream`），每 2 秒一轮一条全量快照 |
+
+共享采集网关不再提供拉取接口，读取口径见 [传感器 SSE 推送](../README.md#传感器-sse-推送与现场档案2026-11-30) 与 [共享网关说明](shared-sensor-gateway.md)：DR164 只由 WCS 持有连接，上位应用用应用令牌 POST 订阅 `ready`/`cycle` 事件，`cycle` 含 `gatewayId/cycleId/finishedAt/connectionState/quality/measurements`（逐指标 `value/unit/quality/raw/receivedAt`）与红外环境温度 `ambient`。丢帧由下一帧覆盖，不做补发；只读遥测按应用级绑定授权，不要求点位合同钉扎。
 
 统一返回字段为接口结果码 errcode、接口结果说明 errmsg、调用追踪号 request_id、响应生成时间 timestamp 和业务返回对象 data；接口结果码 errcode 为0表示成功。已处理时间水位 sinceMillis 是自1970年起的毫秒数，查询按最后更新时间 last_update_time 和记录编号排序，并包含与水位相等的记录。完成本批处理后去重，再以最后一条已处理记录的业务更新时间推进水位。若同刻记录已达本次最大条数 limit，应提高该上限重新读取，不得跳过同刻记录，也不能直接用服务端查询时间 serverTimeMillis 推进水位。
 

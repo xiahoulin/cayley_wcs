@@ -1,6 +1,7 @@
 package com.cayleywcs.connection;
 
 import com.cayleywcs.adapter.AdapterContext;
+import com.cayleywcs.adapter.ApplicationAdapterCatalog;
 import com.cayleywcs.adapter.DataCodec;
 import com.cayleywcs.adapter.ProtocolAdapter;
 import com.cayleywcs.adapter.ProtocolAdapterFactory;
@@ -266,6 +267,11 @@ public class ConnectionManager {
         return mc == null ? null : mc.snapshot();
     }
 
+    public Map<String,Object> cachedDeviceConnection(Long appId) {
+        ManagedConnection mc=connections.get(appId);
+        return mc==null?Map.of():mc.adapter().deviceConnection();
+    }
+
     public SlotUsage slotUsage() {
         return new SlotUsage(maxConnections, maxConnections - slots.availablePermits());
     }
@@ -296,12 +302,33 @@ public class ConnectionManager {
         ProtocolPointEntity point = findPoint(mc, field);
         Object raw = mc.adapter().read(point);
         Object value;
-        try { value = DataCodec.decode(mc.protocol().getProtocol_type(),point.getData_type(),raw); }
+        try { value = decodePoint(mc, point, raw); }
         catch (IllegalArgumentException ex) { throw new WcsException(4225,"点位反馈类型无效："+field+"，"+ex.getMessage()); }
         if (auditService != null) {
             auditService.writeMessageLog(appId, "read", field, point.getAddress(), String.valueOf(value), "{}");
         }
         return value;
+    }
+
+    private Object decodePoint(ManagedConnection connection, ProtocolPointEntity point, Object value) {
+        String protocol = connection.protocol().getProtocol_type();
+        String type = com.cayleywcs.adapter.plc4x.H5uStackerContract.usesTaskWord(protocol, point)
+                ? point.getLogical_type() : point.getData_type();
+        return DataCodec.decode(protocol, type, value);
+    }
+
+    public com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter.Status h5uStackerStatus(Long appId) {
+        var connection = connections.get(appId);
+        if (connection == null || !(connection.adapter() instanceof com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter h5u)) return null;
+        ensureCurrent(connection);
+        return h5u.status();
+    }
+
+    public int h5uStackerTaskNumberLimit(Long appId) {
+        var connection = require(appId);
+        ensureCurrent(connection);
+        if (connection.adapter() instanceof com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter h5u) return h5u.taskNumberLimit();
+        throw new WcsException(4223, "汇川任务号分配要求 H5U OPC UA 连接");
     }
 
     /** 手动写入单点（写 + 报文留存）。任务握手(M4)也复用此写路径。 */
@@ -316,6 +343,7 @@ public class ConnectionManager {
         ensureCurrent(mc);
         ProtocolPointEntity point = findPoint(mc, field);
         if (execution != null && coordinator.currentTask()!=null) execution.assertWriteAllowed(coordinator.currentTask());
+        if (coordinator!=null) coordinator.beforeWrite();
         mc.adapter().write(point, value);
         if (auditService != null) {
             auditService.writeMessageLog(appId, "write", field, point.getAddress(), String.valueOf(value), "{}");
@@ -350,14 +378,51 @@ public class ConnectionManager {
         if (!isCurrentConfiguration(mc)) throw new WcsException(ErrorCode.CONFLICT,"旧连接配置已失效");
     }
 
+    public <T> T withRobotManager(Long appId,java.util.function.Function<com.cayleywcs.adapter.rm.RobotManagerAdapter,T> operation) {
+        var mc=require(appId);ensureCurrent(mc);
+        if(mc.state()!=ConnectionState.RUNNING || !(mc.adapter() instanceof com.cayleywcs.adapter.rm.RobotManagerAdapter rm))
+            throw new WcsException(409,"RM机器人连接未就绪");
+        return operation.apply(rm);
+    }
+
+    /** Bind the stop to the connection generation validated by the execution owner. */
+    public java.util.function.Supplier<com.cayleywcs.adapter.ExecutionStop.Result> programStop(Long appId,com.cayleywcs.adapter.ExecutionStop.Request request) {
+        var connection=require(appId);
+        ensureCurrent(connection);
+        return ()->coordinator.exclusive(appId,()->{
+            if (connections.get(appId)!=connection)
+                return com.cayleywcs.adapter.ExecutionStop.Result.failed("APPLICATION_STOP_UNCONFIRMED","protocol","设备连接已更换，当前步骤停止结果待核对",Map.of());
+            return connection.adapter().stopExecution(request);
+        });
+    }
+
+    /** Confirm two advancing device samples, including subscription source timestamps. Never writes a device. */
+    public com.cayleywcs.adapter.ExecutionIdleFeedback confirmExecutionIdle(Long appId) {
+        return coordinator.exclusive(appId,()->{
+            var mc=require(appId);ensureCurrent(mc);
+            if(mc.state()!=ConnectionState.RUNNING)throw new WcsException(409,"设备连接未就绪，不能核对历史占用");
+            var first=mc.adapter().executionIdle();
+            if(!first.fresh(System.currentTimeMillis()) || !first.idle())throw new WcsException(409,"设备未确认物理空闲、故障未解除或反馈不可用");
+            long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(6);
+            while(System.nanoTime()<deadline) {
+                try {Thread.sleep(200);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new WcsException(409,"历史占用核对已中断");}
+                ensureCurrent(mc);var second=mc.adapter().executionIdle();
+                if(!second.fresh(System.currentTimeMillis()) || !second.idle() || !first.state().equals(second.state()))throw new WcsException(409,"设备状态仍在变化、执行中或故障反馈不可用");
+                if(second.observedAt()>first.observedAt() && System.nanoTime()<=deadline)return second;
+            }
+            throw new WcsException(409,"尚未收到第二次新鲜空闲反馈，保留历史占用");
+        });
+    }
+
     public Map<String,Object> responsePayload(Long appId) {
         ManagedConnection mc=require(appId);
-        if("sensor_gateway".equals(mc.application().getDevice_type()))return coordinator.exclusive(appId,()->{
+        if ("sensor_gateway".equals(mc.application().getDevice_type())
+                || mc.adapter() instanceof com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter) return coordinator.exclusive(appId,()->{
             ensureCurrent(mc);
             var points=mc.points().stream().filter(p->"response".equals(p.getDirection()) && "business".equals(p.getPoint_scope())).toList();
             var raw=mc.adapter().readAll(points);var values=new LinkedHashMap<String,Object>();
             for(var p:points) {
-                Object value=DataCodec.decode(mc.protocol().getProtocol_type(),p.getData_type(),raw.get(p.getField_name()));values.put(p.getField_name(),value);
+                Object value=decodePoint(mc,p,raw.get(p.getField_name()));values.put(p.getField_name(),value);
                 if(auditService!=null)auditService.writeMessageLog(appId,"read",p.getField_name(),p.getAddress(),String.valueOf(value),"{}");
             }
             return values;
@@ -437,22 +502,41 @@ public class ConnectionManager {
     }
 
     /**
-     * 故障复位：写 cmd_ResetFault=1 → 保持一个 PLC 扫描周期 → 写 0（电平脉冲），随后清本地故障码跟踪。
-     * 保持时长 reset-pulse-hold-ms(默认 500ms) 确保真实 PLC 能扫到上升沿——背靠背 1→0 会因脉冲过窄被慢扫描 PLC 漏掉。
-     * 无 cmd_ResetFault 点位的协议跳过设备写（不抛异常，WCS 侧报警清除由调用方保证）。
+     * 写 1 并保持一个 PLC 扫描周期，再写 0。汇川设备报警由有效的状态区采样同步。
      */
     public void resetFault(Long appId) {
-        if (coordinator!=null) { coordinator.exclusive(appId,()->{resetFaultLocked(appId);return null;}); return; }
-        resetFaultLocked(appId);
+        resetFault(appId, () -> {});
     }
 
-    private void resetFaultLocked(Long appId) {
-        ApplicationEntity app=applicationService.getById(appId);
+    public void resetFault(Long appId, Runnable dismissLegacyAlarms) {
+        if (coordinator != null) {
+            coordinator.exclusive(appId, () -> {
+                resetFaultLocked(appId, dismissLegacyAlarms);
+                return null;
+            });
+        } else {
+            resetFaultLocked(appId, dismissLegacyAlarms);
+        }
+    }
+
+    private void resetFaultLocked(Long appId, Runnable dismissLegacyAlarms) {
+        ApplicationEntity app = applicationService.getById(appId);
+        boolean waitForFeedback = ApplicationAdapterCatalog.usesH5u(app);
+        try {
+            sendFaultReset(app, waitForFeedback);
+        } finally {
+            if (!waitForFeedback) dismissLegacyAlarms.run();
+        }
+    }
+
+    private void sendFaultReset(ApplicationEntity app, boolean waitForFeedback) {
+        Long appId = app.getId();
         ManagedConnection mc = require(appId);
         ensureCurrent(mc);
         if (execution!=null) execution.assertFaultResetAllowed(app);
         ProtocolPointEntity point = findPointOrNull(mc, "cmd_ResetFault");
         if (point == null) {
+            if (waitForFeedback) throw new WcsException(4223, "汇川协议缺少解除报警点位 cmd_ResetFault");
             log.warn("故障复位跳过：协议未配置 cmd_ResetFault 点位，appId={} app={}",
                     appId, mc.application().getApp_code());
             mc.setLastErrorCodes(Collections.emptySet());
@@ -468,8 +552,7 @@ public class ConnectionManager {
         if (auditService != null) {
             auditService.writeMessageLog(appId, "write", "cmd_ResetFault", point.getAddress(), "0", "{}");
         }
-        // 清除本地故障码跟踪（PLC 侧复位后下轮轮询确认）
-        mc.setLastErrorCodes(Collections.emptySet());
+        if (!waitForFeedback) mc.setLastErrorCodes(Collections.emptySet());
         if (execution!=null) execution.confirmFaultReset(app);
     }
 
@@ -678,7 +761,9 @@ public class ConnectionManager {
         if(collections!=null) {
             if(mc.collection()==null || mc.collection().epoch()!=collections.epoch(mc.application().getId()))installCollection(mc,collections.plan(mc.application(),mc.adapter()));
             long now=System.currentTimeMillis();
-            if(now>=mc.nextHeartbeatAt()) {
+            if (mc.adapter() instanceof com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter) {
+                mc.adapter().heartbeat();
+            } else if(now>=mc.nextHeartbeatAt()) {
                 mc.adapter().heartbeat();mc.nextHeartbeatAt(now+Math.max(500,mc.application().getHeartbeat_interval_ms()==null?5000:mc.application().getHeartbeat_interval_ms()));
             }
             mc.collection().poll(mc.adapter());
@@ -705,7 +790,7 @@ public class ConnectionManager {
             for(var signal:faults.signals())if(("fatal".equals(signal.severity()) || "error".equals(signal.severity())) && signal.code()<=Integer.MAX_VALUE)
                 raw.add((int)signal.code());
             mc.setLastErrorCodes(raw);
-            if(eventPublisher!=null)eventPublisher.publishEvent(new com.cayleywcs.connection.event.DeviceFaultFeedbackEvent(mc.application().getId(),faults));
+            publishFaultFeedback(mc, faults);
         }
     }
 
@@ -719,7 +804,15 @@ public class ConnectionManager {
         if(faults.valid()) {
             var raw=new java.util.LinkedHashSet<Integer>();for(var signal:faults.signals())if(("fatal".equals(signal.severity()) || "error".equals(signal.severity())) && signal.code()<=Integer.MAX_VALUE)raw.add((int)signal.code());
             mc.setLastErrorCodes(raw);
-            if(eventPublisher!=null)eventPublisher.publishEvent(new com.cayleywcs.connection.event.DeviceFaultFeedbackEvent(mc.application().getId(),faults));
+            publishFaultFeedback(mc, faults);
+        }
+    }
+
+    private void publishFaultFeedback(ManagedConnection mc, com.cayleywcs.adapter.FaultFeedback faults) {
+        if (eventPublisher != null) {
+            boolean reportUnknown = mc.adapter() instanceof com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter;
+            eventPublisher.publishEvent(new com.cayleywcs.connection.event.DeviceFaultFeedbackEvent(
+                    mc.application().getId(), faults, reportUnknown));
         }
     }
 

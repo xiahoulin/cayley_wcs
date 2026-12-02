@@ -1,5 +1,6 @@
 package com.cayleywcs.simulator;
 
+import com.cayleywcs.adapter.plc4x.H5uStackerContract;
 import com.cayleywcs.simulator.opcua.StackerNamespace;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -41,6 +42,7 @@ public class OpcUaStackerSimulator {
 
     /** 仿真设备在注册表中的固定 appId，便于 /simulator/inject-fault 注入故障。 */
     public static final long REGISTRY_APP_ID = 999001L;
+    public static final long LEGACY_REGISTRY_APP_ID = 999002L;
 
     private final StackerSimulatorRegistry registry;
     private final int port;
@@ -62,7 +64,8 @@ public class OpcUaStackerSimulator {
 
     @PostConstruct
     public void start() throws Exception {
-        StackerDeviceState device = registry.getOrCreate(REGISTRY_APP_ID);
+        StackerDeviceState legacy = registry.getOrCreate(LEGACY_REGISTRY_APP_ID);
+        H5uStackerState device = (H5uStackerState) registry.store().getOrCreate(REGISTRY_APP_ID, H5uStackerState::new);
 
         var tmp = Files.createTempDirectory("wcs-milo-pki").toFile();
         var certificateManager = new DefaultCertificateManager();
@@ -94,8 +97,15 @@ public class OpcUaStackerSimulator {
                 .build();
 
         server = new OpcUaServer(config);
-        StackerNamespace namespace = new StackerNamespace(server, device);
-        namespace.startup();
+        new StackerNamespace(server, legacy).startup();
+        var h5uFields = H5uStackerContract.POINTS.stream()
+                .map(point -> new Field(point.request() ? "From_WCS" : "To_WCS", point.field(),
+                        point.nativeType(), point.request() ? "request" : "response")).toList();
+        var h5u = new StackerNamespace(server, device, H5uStackerContract.SIM_NAMESPACE, h5uFields, true);
+        h5u.startup();
+        if (h5u.getNamespaceIndex().intValue() != H5uStackerContract.SIM_NAMESPACE_INDEX) {
+            throw new IllegalStateException("汇川仿真命名空间索引与发布点位不一致");
+        }
         server.startup().get();
 
         ticker = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -103,10 +113,13 @@ public class OpcUaStackerSimulator {
             t.setDaemon(true);
             return t;
         });
-        ticker.scheduleWithFixedDelay(device::tick, 1, 1, TimeUnit.SECONDS);
+        ticker.scheduleWithFixedDelay(() -> {
+            device.tick();
+            legacy.tick();
+        }, 1, 1, TimeUnit.SECONDS);
 
         log.info("OPC UA 仿真器已启动：opc.tcp://{}:{}{}  (ns={}, registryAppId={})",
-                bindHost, port, path, namespace.getNamespaceIndex(), REGISTRY_APP_ID);
+                bindHost, port, path, h5u.getNamespaceIndex(), REGISTRY_APP_ID);
     }
 
     @PreDestroy

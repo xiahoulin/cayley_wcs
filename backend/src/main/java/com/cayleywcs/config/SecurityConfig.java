@@ -48,6 +48,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(
                                 "/health",
+                                "/error",
                                 "/login",
                                 "/refresh-token",
                                 "/system/token",

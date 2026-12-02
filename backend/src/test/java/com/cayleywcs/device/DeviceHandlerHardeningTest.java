@@ -237,6 +237,7 @@ class DeviceHandlerHardeningTest {
             protocol.setProtocol_type("sim");
 
             when(appService.validateForConnect(APP_ID)).thenReturn(app);
+            lenient().when(appService.getById(APP_ID)).thenReturn(app);
             lenient().when(protoService.getById(PROTOCOL_ID)).thenReturn(protocol);
             lenient().when(protoService.listPoints(PROTOCOL_ID)).thenReturn(points(fields));
 

@@ -308,6 +308,38 @@ public class BindingServiceImpl implements BindingService {
         row.setContract_fingerprint(match.fingerprint());
     }
 
+    /**
+     * 只读遥测的应用级授权：存在启用中的绑定即放行，不校验点位合同钉扎。
+     * 遥测没有下发点位，合同匹配对它没有意义；tenantId 仍按调用方租户隔离，避免跨租户泄读。
+     */
+    @Override public boolean isGranted(Long upstreamAppId, Long downstreamAppId, Long tenantId) {
+        if (upstreamAppId == null || downstreamAppId == null) {
+            return false;
+        }
+        Long count = bindingMapper.selectCount(grantedQuery(upstreamAppId, tenantId)
+                .eq("\"downstream_app_id\"", downstreamAppId));
+        return count != null && count > 0;
+    }
+
+    @Override public List<Long> grantedIds(Long upstreamAppId, Long tenantId) {
+        if (upstreamAppId == null) {
+            return List.of();
+        }
+        return bindingMapper.selectList(grantedQuery(upstreamAppId, tenantId)).stream()
+                .map(AppBindingEntity::getDownstream_app_id).distinct().toList();
+    }
+
+    private QueryWrapper<AppBindingEntity> grantedQuery(Long upstreamAppId, Long tenantId) {
+        QueryWrapper<AppBindingEntity> wrapper = new QueryWrapper<AppBindingEntity>()
+                .eq("\"is_valid\"", true)
+                .eq("\"enabled\"", true)
+                .eq("\"upstream_app_id\"", upstreamAppId);
+        if (tenantId != null) {
+            wrapper.eq("\"tenant_id\"", tenantId);
+        }
+        return wrapper;
+    }
+
     private void rejectDuplicate(Long upstreamId, Long downstreamId, Long tenantId, Long excludeId) {
         // 与唯一索引 uk_wcs_app_binding_pair=(上位,下位,租户) 口径对齐：含软删行一并视为占位（不过滤 is_valid），
         // 否则 update() 改成与某软删行相同的 (上位,下位) 会绕过本校验、直撞 DB 唯一约束抛裸异常。

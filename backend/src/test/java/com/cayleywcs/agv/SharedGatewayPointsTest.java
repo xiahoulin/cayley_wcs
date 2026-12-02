@@ -12,8 +12,8 @@ class SharedGatewayPointsTest {
         var samples=new LinkedHashMap<String,Object>();long now=System.currentTimeMillis();
         var json=new com.fasterxml.jackson.databind.ObjectMapper();
         for(var block:SensorProfile.sharedPlan(0)) {
-            var raw=new int[block.count()];Arrays.fill(raw,block.unit()==1?713:200);
-            var decoded=noiseFails && block.unit()==1?SensorProfile.failure(block,"TIMEOUT",now,1,Map.of()):SensorProfile.decode(block,raw,now,now-SensorProfile.WARMUP_MS,0,1000,1,Map.of());
+            var raw=new int[block.count()];Arrays.fill(raw,block.unit()==2?713:200);
+            var decoded=noiseFails && block.unit()==2?SensorProfile.failure(block,"TIMEOUT",now,1,Map.of()):SensorProfile.decode(block,raw,now,now-SensorProfile.WARMUP_MS,0,1000,1,Map.of());
             samples.putAll(json.convertValue(decoded,Map.class));
         }
         return Map.of("cycleId","same-cycle","startedAt",now-1000,"finishedAt",now,"measurements",samples,"lastGood",Map.of("noise",Map.of("value",100)));

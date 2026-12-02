@@ -44,6 +44,7 @@ async function savePoint(){const point=pointEditing.value;pointError.value='';tr
       <div class="grid3"><div class="field"><label>默认值（JSON；不设置请留空）</label><input aria-label="默认值（JSON；不设置请留空）" v-model="defaultText" placeholder='例如 0、false、"文字" 或 [1,2]' /></div><div class="field"><label>范围说明</label><input aria-label="范围说明" v-model="pointEditing.value_range" /></div><div class="field"><label>缩放系数（当前支持1）</label><input aria-label="缩放系数（当前支持1）" v-model="pointEditing.scale" placeholder="1" /></div></div>
       <div class="field"><label>点位约束</label><PointConstraintsEditor v-model="constraintText" @validity="constraintsValid = $event" /></div>
       <p class="hint">约束键支持 min、max、enum、max_length、length、dimensions、element_type、encoding、unit 和 wire_encoding。64 位整数的无损传输格式为 decimal_string；保存时后台校验完整约束。</p>
+      <p v-if="pointEditing.field_name==='cmd_Stop'" class="hint">停止点位使用内部请求。按设备协议填写 stop_value，设备需要复位时可配置 stop_reset_value。</p>
       <div class="field"><label>点位说明</label><input aria-label="点位说明" v-model="pointEditing.description" /></div>
       </fieldset>
       <div class="toolbar footer"><span class="spacer"></span><button @click="emit('close')">{{ !readonly ? '取消' : '关闭' }}</button><button v-if="!readonly" class="accent" :disabled="busy || !constraintsValid" @click="savePoint">保存点位</button></div>

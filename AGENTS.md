@@ -5,8 +5,10 @@
 ## 架构基线（对齐 CayleyWMS）
 
 - 后端：Java 25 · Spring Boot 4.0.6 · MyBatis-Plus · PostgreSQL 17 · Redis 7.4 · Flyway · springdoc。
-- 前端（M6）：Vue 3 · Vite · Vuetify 3 · VXE Table。
+- 前端：Vue 3 · TypeScript · Vite · Vue Router · Axios，使用项目主题和组件。
 - 根包 `com.cayleywcs`；分层见 `README.md`。
+
+编码时先加载 [`wcs_coding`](../../skills/wcs_coding/SKILL.md)，按改动选择当前源码模板。涉及测试环境和协议模拟器时参考 `wcs_test`。
 
 ## 编码铁律（同 WMS）
 

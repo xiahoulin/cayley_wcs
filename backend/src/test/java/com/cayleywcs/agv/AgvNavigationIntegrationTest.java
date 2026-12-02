@@ -42,6 +42,8 @@ class AgvNavigationIntegrationTest {
     @BeforeEach void reset() {
         SIM.mode="ok";SIM.moving=false;SIM.currentStation="AP0";SIM.targetStation="AP0";SIM.commands.clear();SIM.stateApis.clear();
         SIM.taskStatus=null;SIM.stopped=null;SIM.errorCode=0;SIM.queryError=0;SIM.errorDetails=null;SIM.silentAfterCommand=0;
+        SIM.cancellations.clear();SIM.cancelError=0;SIM.keepMovingAfterCancel=false;
+        SIM.pauses.clear();SIM.resumes.clear();
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new JwtUser(1L,"admin","admin","admin",1L,1L),null,List.of()));
     }
     @AfterEach void cleanup() {for(var id:opened)if(connections.isOpen(id))connections.close(id);SecurityContextHolder.clearContext();}
@@ -57,9 +59,12 @@ class AgvNavigationIntegrationTest {
         var reply=call(1,"admin",path,body);assertThat(reply.path("isSuccess").asBoolean()).as(reply.toString()).isTrue();return reply.path("data");
     }
     long create()throws Exception {
+        return create(250);
+    }
+    long create(int timeout)throws Exception {
         long id=ok("/agv/create",Map.of("appCode","NAV_TEST_"+System.nanoTime(),"appName","导航测试车","endpointRef","nav-test")).path("appId").asLong();
         var app=(ObjectNode)ok("/application/detail",Map.of("id",id));
-        ((ObjectNode)app.path("conn_params")).put("ip","127.0.0.1").put("navigationPort",SIM.navigation.getLocalPort()).put("timeoutMs",250);
+        ((ObjectNode)app.path("conn_params")).put("ip","127.0.0.1").put("navigationPort",SIM.navigation.getLocalPort()).put("timeoutMs",timeout);
         ok("/application/update",app);ok("/connection/open",Map.of("id",id));opened.add(id);return id;
     }
     Map<String,Object> command(long id,String requestId)throws Exception {
@@ -173,6 +178,7 @@ class AgvNavigationIntegrationTest {
             for(int i=0;i<60;i++){queued=ok("/program/detail",Map.of("runId",other));if(queued.path("state").asText().equals("waiting_application"))break;Thread.sleep(30);}
             assertThat(queued.path("state").asText()).isEqualTo("waiting_application");assertThat(SIM.commands).hasSize(1);
             ok("/program/control",Map.of("runId",other,"action","stop"));awaitProgram(other);
+            assertThat(SIM.cancellations).isEmpty();
             SIM.mode="journey";SIM.moving=false;
             var done=awaitProgram(run);assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
             assertThat(done.path("parameters").path("station").asText()).isEqualTo("AP12");
@@ -184,6 +190,125 @@ class AgvNavigationIntegrationTest {
                 ok("/program/control",Map.of("runId",id,"action","stop"));awaitProgram(id);
             }
         }
+    }
+    @Test void stopSendsCancelWhileNavigationAcknowledgementIsStillPending() throws Exception {
+        long app=create(3000);
+        var program=navigationProgram(app,15000);
+        SIM.mode="hold-noack";
+        String id=start(program);
+        for (int i=0;i<100 && !SIM.moving;i++) Thread.sleep(20);
+        assertThat(SIM.moving).isTrue();
+        var stop=Map.of("runId",id,"action","stop");
+        assertThat(ok("/program/control",stop).path("state").asText()).isEqualTo("stopping");
+        ok("/program/control",stop);
+        for (int i=0;i<60 && SIM.moving;i++) Thread.sleep(20);
+        assertThat(SIM.cancellations).containsExactly(0);
+        assertThat(SIM.moving).isFalse();
+        assertThat(SIM.currentStation).isEqualTo("AP0");
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("status").asText()).isEqualTo("sending");
+        var done=awaitProgram(id);
+        assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("cancelled");
+        assertThat(done.path("current_node").asText()).isEqualTo("navigate");
+        assertThat(done.path("parameters").has("next")).isFalse();
+        assertThat(done.path("events").findValuesAsText("type")).contains("protocolStopped");
+        assertThat(done.path("leases")).isEmpty();
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("needsAcknowledgement").asBoolean()).isFalse();
+        assertThat(SIM.commands).containsExactly(Map.of("id","AP17"));
+    }
+
+    @Test void pausesOnDeviceAndContinuesSameNavigationAfterItsOriginalDeadline() throws Exception {
+        long app=create();
+        var program=navigationProgram(app,2400);
+        SIM.mode="hold";
+        String id=start(program);
+        waiting(id);
+        ok("/program/control",Map.of("runId",id,"action","pause"));
+        var paused=awaitState(id,"paused");
+        assertThat(paused.path("current_node").asText()).isEqualTo("navigate");
+        assertThat(paused.path("leases")).hasSize(1);
+        assertThat(SIM.pauses).containsExactly(0);
+        assertThat(SIM.moving).isFalse();
+        assertThat(SIM.currentStation).isEqualTo("AP0");
+        Thread.sleep(2500);
+        assertThat(ok("/program/detail",Map.of("runId",id)).path("parameters").has("next")).isFalse();
+        awaitState(id,"paused");
+        ok("/program/control",Map.of("runId",id,"action","resume"));
+        awaitState(id,"waiting_navigation");
+        assertThat(SIM.resumes).containsExactly(0);
+        assertThat(SIM.moving).isTrue();
+        SIM.currentStation="AP17";
+        SIM.moving=false;
+        SIM.taskStatus=4;
+        var done=awaitProgram(id);
+        assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
+        assertThat(done.path("parameters").path("next").asBoolean()).isTrue();
+        assertThat(SIM.commands).containsExactly(Map.of("id","AP17"));
+    }
+
+    @Test void stopCancelsPausedNavigationWithoutContinuingIt() throws Exception {
+        long app=create();
+        var program=navigationProgram(app,10000);
+        SIM.mode="hold";
+        String id=start(program);
+        waiting(id);
+        ok("/program/control",Map.of("runId",id,"action","pause"));
+        awaitState(id,"paused");
+        ok("/program/control",Map.of("runId",id,"action","stop"));
+        var done=awaitProgram(id);
+        assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("cancelled");
+        assertThat(done.path("leases")).isEmpty();
+        assertThat(done.path("parameters").has("next")).isFalse();
+        assertThat(SIM.cancellations).containsExactly(0);
+        assertThat(SIM.resumes).isEmpty();
+        assertThat(SIM.commands).hasSize(1);
+    }
+
+    private JsonNode awaitState(String id,String state) throws Exception {
+        JsonNode last=null;
+        long deadline=System.nanoTime()+Duration.ofSeconds(5).toNanos();
+        while (System.nanoTime()<deadline) {
+            last=ok("/program/detail",Map.of("runId",id));
+            if (state.equals(last.path("state").asText())) return last;
+            if (!last.path("finished_at").isNull()) break;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("Expected "+state+": "+last);
+    }
+
+    @Test void stopRejectionPreservesNativeCodeAndCurrentOccupation() throws Exception {
+        long app=create();
+        var program=navigationProgram(app,15000);
+        SIM.mode="hold";
+        SIM.cancelError=40020;
+        String id=start(program);
+        waiting(id);
+        ok("/program/control",Map.of("runId",id,"action","stop"));
+        var done=awaitProgram(id);
+        assertThat(SIM.cancellations).containsExactly(0);
+        assertThat(SIM.moving).isTrue();
+        assertThat(done.path("state").asText()).isEqualTo("failed");
+        assertThat(done.path("error_code").asText()).isEqualTo("40020");
+        assertThat(done.path("error_source").asText()).isEqualTo("application");
+        assertThat(done.path("leases").get(0).path("uncertain").asBoolean()).isTrue();
+        assertThat(ok("/agv/navigation/state",Map.of("appId",app)).path("lastCommand").path("needsAcknowledgement").asBoolean()).isTrue();
+        assertThat(done.path("parameters").has("next")).isFalse();
+    }
+
+    @Test void stopReceiptWithoutPhysicalStopDoesNotReleaseOccupation() throws Exception {
+        long app=create();
+        var program=navigationProgram(app,15000);
+        SIM.mode="hold";
+        SIM.keepMovingAfterCancel=true;
+        String id=start(program);
+        waiting(id);
+        ok("/program/control",Map.of("runId",id,"action","stop"));
+        var done=awaitProgram(id);
+        assertThat(SIM.cancellations).containsExactly(0);
+        assertThat(SIM.moving).isTrue();
+        assertThat(done.path("state").asText()).isEqualTo("failed");
+        assertThat(done.path("error_code").asText()).isEqualTo("APPLICATION_STOP_UNCONFIRMED");
+        assertThat(done.path("leases").get(0).path("uncertain").asBoolean()).isTrue();
+        assertThat(done.path("parameters").has("next")).isFalse();
     }
     @Test void oldNavigationLockRejectsBeforeSendWithoutRetainingNewProgramLease()throws Exception {
         long app=create();var program=navigationProgram(app,5000);
@@ -232,6 +357,23 @@ class AgvNavigationIntegrationTest {
         for(int i=0;i<40 && SIM.moving;i++)Thread.sleep(30);
         ok("/agv/navigation/acknowledge",Map.of("appId",app,"requestId","manual-after-orphan"));
     }
+    @Test void aDifferentProtocolsCompletedDestinationRetiresOldCp18BeforeTheNextProgram()throws Exception {
+        long app=create();var program=navigationProgram(app,10000);String old=orphanNavigation(app);
+        SIM.currentStation="AP0";SIM.targetStation="AP0";SIM.taskStatus=4;SIM.mode="journey";
+        // The external/RM operation has completed at AP0, rather than at the old CP18 target.
+        SIM.taskStatus=null;
+        var done=awaitProgram(start(program));assertThat(done.path("state").asText()).as(done.toString()).isEqualTo("completed");
+        assertThat(SIM.commands).containsExactly(Map.of("id","CP18"),Map.of("id","AP17"));
+        assertThat(jdbc.queryForObject("select acknowledged_at from wcs_agv_navigation_command where app_id=? and request_id=?",Long.class,app,old)).isNotNull();
+        assertThat(done.path("events").toString()).contains("CP18","AP0","automaticResend");
+    }
+    @Test void explicitReadOnlyReconcileAcceptsAnotherProtocolsFinalStationWithoutSendingAnyAction()throws Exception {
+        long app=create();String old=orphanNavigation(app);SIM.currentStation="AP12";SIM.targetStation="AP12";
+        var state=ok("/agv/navigation/reconcile",Map.of("appId",app));
+        assertThat(state.path("reconciliation").path("requestId").asText()).isEqualTo(old);
+        assertThat(state.path("reconciliation").path("feedback").path("location").path("current_station").asText()).isEqualTo("AP12");
+        assertThat(SIM.commands).containsExactly(Map.of("id","CP18"));
+    }
     @Test void reconciliationEndpointRetiresOnlyTheOldRecordWithoutSendingNavigation()throws Exception {
         long app=create();String old=orphanNavigation(app);
         assertThat(call(1,"viewer","/agv/navigation/reconcile",Map.of("appId",app)).path("code").asInt()).isEqualTo(403);
@@ -256,7 +398,7 @@ class AgvNavigationIntegrationTest {
             long app=create();var program=navigationProgram(app,5000);String old=orphanNavigation(app);
             switch(reason) {
                 case "moving" -> SIM.moving=true;
-                case "target" -> {SIM.currentStation="AP12";SIM.targetStation="AP12";}
+                case "target" -> {SIM.currentStation="AP0";SIM.targetStation="AP12";}
                 case "epoch" -> jdbc.update("update wcs_agv_navigation_command set configuration_epoch=configuration_epoch+1 where app_id=? and request_id=?",app,old);
                 case "multiple" -> jdbc.update("insert into wcs_agv_navigation_command(app_id,protocol_revision_id,configuration_epoch,request_id,station_name,status,message,created_at,creator,tenant_id) select app_id,protocol_revision_id,configuration_epoch,?,station_name,status,message,created_at-1,creator,tenant_id from wcs_agv_navigation_command where app_id=? and request_id=?","second-"+old,app,old);
             }
@@ -309,7 +451,7 @@ class AgvNavigationIntegrationTest {
         var disconnected=awaitProgram(start(program));
         assertThat(disconnected.path("error_code").asText()).isEqualTo("APPLICATION_RECONCILIATION_REQUIRED");
         assertThat(SIM.commands).hasSize(1);
-        SIM.silentAfterCommand=0;SIM.moving=false;SIM.taskStatus=0;SIM.targetStation="";
+        SIM.silentAfterCommand=0;SIM.moving=false;SIM.taskStatus=0;SIM.targetStation="";Thread.sleep(2100);
         ok("/connection/reconnect",Map.of("id",app));assertThat(SIM.commands).hasSize(1);
         String retry=start(program);
         for(int i=0;i<150 && SIM.commands.size()<2;i++)Thread.sleep(20);
@@ -328,7 +470,7 @@ class AgvNavigationIntegrationTest {
     @Test void manualRerunKeepsOldLeaseWhileNavigationRemainsActiveEvenWhenStopped()throws Exception {
         long app=create();var program=navigationProgram(app,10000);SIM.mode="hold";SIM.silentAfterCommand=1;
         var failed=awaitProgram(start(program));SIM.silentAfterCommand=0;
-        SIM.taskStatus=2;SIM.moving=false;SIM.stopped=true;
+        SIM.taskStatus=2;SIM.moving=false;SIM.stopped=true;Thread.sleep(2100);
         ok("/connection/reconnect",Map.of("id",app));
         var blocked=awaitProgram(start(program));
         assertThat(blocked.path("error_code").asText()).isEqualTo("APPLICATION_RECONCILIATION_REQUIRED");
@@ -339,7 +481,7 @@ class AgvNavigationIntegrationTest {
     }
     @Test void manualRerunCannotReconcileNavigationFromAnotherConfiguration()throws Exception {
         long app=create();var program=navigationProgram(app,10000);SIM.mode="hold";SIM.silentAfterCommand=1;
-        var failed=awaitProgram(start(program));SIM.silentAfterCommand=0;SIM.moving=false;SIM.taskStatus=0;SIM.targetStation="";
+        var failed=awaitProgram(start(program));SIM.silentAfterCommand=0;SIM.moving=false;SIM.taskStatus=0;SIM.targetStation="";Thread.sleep(2100);
         ok("/connection/reconnect",Map.of("id",app));
         jdbc.update("update wcs_agv_navigation_command set configuration_epoch=configuration_epoch+1 where app_id=?",app);
         var blocked=awaitProgram(start(program));
@@ -441,6 +583,11 @@ class AgvNavigationIntegrationTest {
     }
     @Test void secondNavigationWithSilentStatusReportsApiTimeoutWithoutResending()throws Exception {
         long app=create();long revision=ok("/agv/navigation/enable",Map.of("appId",app)).path("revisionId").asLong();
+        // Give the navigation node exclusive access to the simulated silent status response.
+        var collection=(ObjectNode)ok("/collection/configuration",Map.of("appId",app));
+        collection.putArray("bindings");
+        collection.putArray("displayPointIds");
+        ok("/collection/save",collection);
         var nodes=new ArrayList<Map<String,Object>>();
         for(String station:List.of("AP12","AP0"))nodes.add(Map.of("id",station,"type","PROTOCOL","appId",app,"revisionId",revision,
                 "operation","execute","timeoutMs",5000,"inputs",Map.of("nav_station",station)));
@@ -448,7 +595,7 @@ class AgvNavigationIntegrationTest {
         SIM.mode="journey";SIM.silentAfterCommand=2;
         try {
             var done=awaitProgram(start(program));
-            assertThat(done.path("error_code").asText()).isEqualTo("4222");
+            assertThat(done.path("error_code").asText()).as(done.toString()).isEqualTo("4222");
             assertThat(done.path("error_source").asText()).isEqualTo("protocol");
             assertThat(done.path("message").asText()).contains("API 1020","状态响应超时");
             assertThat(done.path("current_node").asText()).isEqualTo("AP0");

@@ -15,6 +15,7 @@ public final class ReadOnlyProtocolSimulator implements AutoCloseable {
     public final List<Integer> seerApis=new CopyOnWriteArrayList<>();
     public final List<Request> reads=new CopyOnWriteArrayList<>();
     public final AtomicBoolean silence=new AtomicBoolean(), badTid=new AtomicBoolean();
+    public final AtomicBoolean noFullVibration=new AtomicBoolean();
     public final java.util.concurrent.atomic.AtomicInteger silentUnit=new java.util.concurrent.atomic.AtomicInteger();
     private final ExecutorService workers=Executors.newVirtualThreadPerTaskExecutor();
     private final Set<Socket> sockets=ConcurrentHashMap.newKeySet();
@@ -58,8 +59,14 @@ public final class ReadOnlyProtocolSimulator implements AutoCloseable {
                     int unit=Byte.toUnsignedInt(bytes.get()),fc=Byte.toUnsignedInt(bytes.get()),offset=Short.toUnsignedInt(bytes.getShort()),count=Short.toUnsignedInt(bytes.getShort());
                     if(protocol!=0 || len!=6 || fc!=3)throw new IOException("unexpected Modbus command");
                     reads.add(new Request(unit,offset,count,System.nanoTime(),connection));
-                    if(silence.get() || silentUnit.get()==unit)continue;
-                    int[] values=unit==80 && offset==0x3a?new int[]{60000,123,456}:unit==80 && offset==0x40?(count==1?new int[]{2500}:new int[]{2500,10,20,30,500,600,700}):unit==80 && offset==0x41?new int[]{10,20,30}:unit==80 && offset==0x44?new int[]{500,600,700}:unit==1?new int[]{713}:new int[]{200};
+                    if(silence.get() || silentUnit.get()==unit || (noFullVibration.get() && unit==1 && count==13))continue;
+                    int[] values=unit==1 && offset==0x3a && count==13?new int[]{60000,123,456,0,0,0,2500,10,20,30,500,600,700}
+                            :unit==1 && offset==0x3a?new int[]{60000,123,456}
+                            :unit==1 && offset==0x40?new int[]{2500}
+                            :unit==1 && offset==0x41?new int[]{10,20,30}
+                            :unit==1 && offset==0x44?new int[]{500,600,700}
+                            :unit==2 && offset==0x0000?new int[]{713}
+                            :unit==3 && offset==0x0000?new int[]{200,200}:new int[]{200};
                     if(values.length!=count)throw new IOException("unexpected read block");
                     ByteBuffer reply=ByteBuffer.allocate(9+count*2).putShort((short)(badTid.getAndSet(false)?tid+1:tid))
                             .putShort((short)0).putShort((short)(3+count*2)).put((byte)unit).put((byte)3).put((byte)(count*2));

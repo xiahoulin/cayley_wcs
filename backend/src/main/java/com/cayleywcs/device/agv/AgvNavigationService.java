@@ -1,5 +1,6 @@
 package com.cayleywcs.device.agv;
 
+import com.cayleywcs.adapter.ExecutionStop;
 import java.util.Map;
 
 public interface AgvNavigationService {
@@ -12,5 +13,8 @@ public interface AgvNavigationService {
     Map<String,Object> send(Command request);
     /** Called before durable admission can occur, never for a preflight rejection. */
     Map<String,Object> send(Command request,Runnable onDispatchAttempt);
+    Map<String,Object> send(Command request,Runnable onDispatchAttempt,ExecutionStop.Scope stop);
     Map<String,Object> acknowledge(Acknowledge request);
+    /** Internal handoff after the current program has confirmed cancellation on the device. */
+    void acknowledgeStopped(Acknowledge request);
 }

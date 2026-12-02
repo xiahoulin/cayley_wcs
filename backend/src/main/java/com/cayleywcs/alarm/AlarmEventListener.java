@@ -35,9 +35,14 @@ public class AlarmEventListener {
 
     @EventListener public void onDeviceFaultFeedback(com.cayleywcs.connection.event.DeviceFaultFeedbackEvent event) {
         if(!event.feedback().valid())return;
-        var configured=event.feedback().signals().stream().map(com.cayleywcs.adapter.FaultFeedback.Signal::code).distinct()
-                .map(code->faultCodeResolver.resolveApplication(event.appId(),code)).filter(FaultInfo::known).toList();
-        alarmService.synchronizeDeviceFaults(event.appId(),configured);
+        var alarms = event.feedback().signals().stream().map(com.cayleywcs.adapter.FaultFeedback.Signal::code)
+                .filter(code -> code > 0).distinct()
+                .map(code -> faultCodeResolver.resolveApplication(event.appId(), code))
+                .filter(info -> info.known() || event.alarmOnUnknownCode())
+                .map(info -> info.known() ? info : new FaultInfo(info.code(), "error", info.name(),
+                        info.message(), info.suggestion(), false))
+                .toList();
+        alarmService.synchronizeDeviceFaults(event.appId(), alarms);
     }
 
     /** 单码恢复：精确解除该故障码的报警（多故障逐个恢复时不残留幽灵报警）。 */

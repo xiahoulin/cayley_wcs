@@ -8,6 +8,7 @@ export interface MonitoredApplication {
   desiredState: string; state: string; connected: boolean; lastHeartbeatAt: number | null; retryCount: number
   gatewayId?: number; sensorKind?: string; agvAppId?: number
   adapterType?: string
+  deviceConnection?: {robotId?: number; state?: string; code?: string; message?: string; observedAt?: number}
 }
 export interface StatePoint {
   key?: string; pointId?: number; protocolId?: number; protocolName?: string; collected?: boolean; staleAfterMs?: number; collectionMessage?: string

@@ -12,6 +12,19 @@ class SeerNavigationTrackerTest {
         return new SeerNavigationTracker.Feedback(connection,nav,Map.of("current_station",station,"confidence",0.95),Map.of("is_stop",stop,"vx",vx,"vy",0,"w",0),Map.of("warnings",List.of(Map.of("54231",1))),nav,100);
     }
     SeerNavigationTracker tracker(){return new SeerNavigationTracker("AP17",feedback("AP0",4,"AP0",true,0));}
+    @Test void retiringHistoryUsesCurrentIdleStateRatherThanItsOldDestination(){
+        assertThat(SeerNavigationTracker.canReconcile(feedback("AP0",4,"AP0",true,0))).isTrue();
+        for(int status:List.of(0,5,6))assertThat(SeerNavigationTracker.canReconcile(feedback("AP12",status,"AP0",true,0))).isTrue();
+        for(int status:List.of(1,2,3))assertThat(SeerNavigationTracker.canReconcile(feedback("AP0",status,"AP0",true,0))).isFalse();
+        assertThat(SeerNavigationTracker.canReconcile(feedback("AP12",4,"AP0",true,0))).isFalse();
+        assertThat(SeerNavigationTracker.canReconcile(feedback("AP0",4,"AP0",true,.2))).isFalse();
+    }
+    @Test void unknownFaultArraysAndConflictingNativeCodesCannotConfirmIdle(){
+        assertThat(SeerNavigationTracker.faultsKnown(Map.of("fatals",List.of(),"errors",List.of(),"warnings",List.of()))).isTrue();
+        assertThat(SeerNavigationTracker.faultsKnown(Map.of("errors",List.of(),"warnings",List.of()))).isFalse();
+        assertThat(SeerNavigationTracker.faultsKnown(Map.of("fatals",List.of(),"errors",List.of(Map.of("code",52200,"52202",1)),"warnings",List.of()))).isFalse();
+        assertThat(SeerNavigationTracker.faults(Map.of("errors",List.of(Map.of("code",52200))))).containsExactly("52200");
+    }
     @Test void latePacketAndUnchangedOldSuccessAreNotThisRun(){
         var f=feedback("AP17",4,"AP17",true,0);var t=new SeerNavigationTracker("AP17",f);
         assertThat(t.observe(f,0).arrived()).isFalse();assertThat(t.observe(f,1_000_000_000).arrived()).isFalse();assertThat(t.observed()).isFalse();

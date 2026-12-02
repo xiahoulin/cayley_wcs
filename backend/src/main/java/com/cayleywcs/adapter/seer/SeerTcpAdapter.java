@@ -3,12 +3,16 @@ package com.cayleywcs.adapter.seer;
 import com.cayleywcs.adapter.AbstractProtocolAdapter;
 import com.cayleywcs.adapter.AdapterContext;
 import com.cayleywcs.adapter.CollectionContract;
+import com.cayleywcs.adapter.ExecutionIdleFeedback;
+import com.cayleywcs.adapter.ExecutionPause;
+import com.cayleywcs.adapter.ExecutionStop;
 import com.cayleywcs.adapter.FaultFeedback;
 import com.cayleywcs.adapter.ProtocolException;
 import com.cayleywcs.adapter.readonly.DeviceEndpoints;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 
 public final class SeerTcpAdapter extends AbstractProtocolAdapter {
     public static final Map<String,Integer> FIELDS = Map.of("seer_location",1004,"seer_speed",1005,"seer_navigation",1020,"seer_faults",1050);
@@ -101,6 +105,7 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
             var location=(Map<?,?>)session.query(1004).get("payload");
             var speed=(Map<?,?>)session.query(1005).get("payload");
             var nav=(Map<?,?>)session.query(1020).get("payload");
+            if(!mechanismIdle((Map<?,?>)session.query(1027).get("payload")))throw new com.cayleywcs.common.exception.WcsException(409,"顶升机构仍在动作、故障或状态未知，禁止覆盖动作");
             if(!(location.get("confidence") instanceof Number confidence) || confidence.doubleValue()<=0 || confidence.doubleValue()>1)
                 throw new com.cayleywcs.common.exception.WcsException(409,"车辆定位置信度未知或无效，禁止下发导航");
             int status=((Number)nav.get("task_status")).intValue();
@@ -110,6 +115,21 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
                     || Math.abs(((Number)speed.get("w")).doubleValue())>0.001)
                 throw new com.cayleywcs.common.exception.WcsException(409,"车辆正在执行任务或尚未停稳，禁止覆盖导航");
         } catch(java.io.IOException ex) { doDisconnect();throw failure("导航前状态确认",ex); }
+    }
+    @Override public com.cayleywcs.adapter.ExecutionIdleFeedback executionIdle() {
+        var feedback=navigationFeedback();Map<?,?> jack;
+        try{jack=(Map<?,?>)session.query(1027).get("payload");}catch(java.io.IOException ex){doDisconnect();throw failure("机构空闲状态采样",ex);}
+        boolean idle=mechanismIdle(jack) && SeerNavigationTracker.canReconcile(feedback) && SeerNavigationTracker.faultsKnown(feedback.alarms())
+                && SeerNavigationTracker.faults(feedback.alarms()).isEmpty();
+        var state=new LinkedHashMap<String,Object>();state.put("connection",feedback.connection());state.put("navigation",Map.of("status",Objects.toString(feedback.navigation().get("task_status"),"UNKNOWN"),"target",Objects.toString(feedback.navigation().get("target_id"),""),"type",Objects.toString(feedback.navigation().get("task_type"),"UNKNOWN")));
+        state.put("station",Objects.toString(feedback.location().get("current_station"),""));state.put("faults",SeerNavigationTracker.faults(feedback.alarms()));
+        var evidence=new LinkedHashMap<String,Object>(feedback.evidence());evidence.put("mechanism",jack);
+        return new com.cayleywcs.adapter.ExecutionIdleFeedback(true,idle,feedback.sampledAt(),state,evidence);
+    }
+    private static boolean mechanismIdle(Map<?,?> jack) {
+        if(Boolean.FALSE.equals(jack.get("jack_enable")))return true;
+        return jack.get("jack_speed") instanceof Number speed && Double.isFinite(speed.doubleValue()) && Math.abs(speed.doubleValue())<=0.0001
+                && jack.get("jack_error_code") instanceof Number code && code.doubleValue()==0 && Boolean.FALSE.equals(jack.get("jack_emc"));
     }
     /** API 1050 is a live alarm source, independent of the last navigation result. */
     @Override public FaultFeedback readFaults(Map<String,Object> feedback) {
@@ -136,34 +156,140 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
         }
     }
     public SeerNavigationSession.Result navigate(String station) {
+        return navigate(station,ExecutionStop.Write::send);
+    }
+    public SeerNavigationSession.Result navigate(String station,ExecutionStop.Dispatch dispatch) {
         requireConnected();
-        var result=SeerNavigationSession.send(SeerConnectionSettings.endpoint(context.application(),endpoints,true),station);
+        var result=SeerNavigationSession.send(SeerConnectionSettings.endpoint(context.application(),endpoints,true),station,dispatch);
         navigationSent=result.status().equals("unknown")?null:result.sent();
         return result;
+    }
+
+    @Override public boolean supportsPause(String operation) { return "navigate".equals(operation); }
+
+    @Override public ExecutionPause.Result pauseExecution(ExecutionPause.Request request,ExecutionStop.Dispatch dispatch) {
+        return changeNavigationPause(request,dispatch,true);
+    }
+
+    @Override public ExecutionPause.Result resumeExecution(ExecutionPause.Request request,ExecutionStop.Dispatch dispatch) {
+        return changeNavigationPause(request,dispatch,false);
+    }
+
+    private ExecutionPause.Result changeNavigationPause(ExecutionPause.Request request,ExecutionStop.Dispatch dispatch,boolean pause) {
+        if (!supportsPause(request.operation())) return ExecutionPause.Result.rejected("APPLICATION_PAUSE_UNSUPPORTED","protocol","当前动作不支持仙工导航暂停和恢复");
+        requireConnected();
+        var configured=SeerConnectionSettings.endpoint(context.application(),endpoints,false);
+        var stateEndpoint=new DeviceEndpoints.Endpoint(configured.host(),configured.port(),Math.min(configured.timeoutMs(),1000),configured.allowMissingRetCode());
+        String label=pause?"暂停":"恢复";
+        boolean dispatched=false;
+        try (var queries=new SeerQuerySession(stateEndpoint)) {
+            var before=readNavigationFeedback(queries);
+            if (!before.matchesRoute(request.station())) return ExecutionPause.Result.rejected("AGV_NAV_CONTROL_MISMATCH","protocol","当前导航反馈与原目标不一致，无法"+label);
+            if (Set.of(4,5,6).contains(before.status())) return ExecutionPause.Result.finished();
+            var faults=SeerNavigationTracker.faults(before.alarms());
+            if (!faults.isEmpty()) return ExecutionPause.Result.rejected(faults.getFirst(),"application","设备实时故障："+faults.getFirst());
+            if (pauseReached(before,pause)) return ExecutionPause.Result.confirmed("车辆已"+label+"当前导航");
+            boolean canChange=pause?Set.of(1,2,3).contains(before.status()):
+                    SeerNavigationTracker.faultsKnown(before.alarms()) && before.status()==3 && before.chassisStopped();
+            if (!canChange) {
+                return ExecutionPause.Result.rejected("AGV_NAV_CONTROL_STATE","protocol","当前车辆反馈未满足导航"+label+"条件");
+            }
+            // A suspended vehicle that is still decelerating needs confirmation, not another pause frame.
+            if (!pause || before.status()!=3) {
+                var receipt=SeerNavigationSession.setPaused(SeerConnectionSettings.endpoint(context.application(),endpoints,true),pause,dispatch);
+                if ("rejected".equals(receipt.status())) return ExecutionPause.Result.rejected(String.valueOf(receipt.retCode()),"application",receipt.message());
+                if ("failed".equals(receipt.status())) return ExecutionPause.Result.rejected("AGV_NAV_CONTROL_CONNECTION","protocol",receipt.message());
+            }
+            dispatched=true;
+            long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+            while (System.nanoTime()<until) {
+                var sample=readNavigationFeedback(queries);
+                if (sample.matchesRoute(request.station())) {
+                    if (Set.of(4,5,6).contains(sample.status())) return ExecutionPause.Result.finished();
+                    if (pauseReached(sample,pause)) return ExecutionPause.Result.confirmed("车辆已"+label+"当前导航");
+                }
+                Thread.sleep(100);
+            }
+        } catch (SeerQuerySession.RemoteError e) {
+            return new ExecutionPause.Result(dispatched?ExecutionPause.State.UNCONFIRMED:ExecutionPause.State.REJECTED,
+                    String.valueOf(e.code),"application",e.getMessage());
+        } catch (java.io.IOException e) {
+            if (!dispatched) return ExecutionPause.Result.rejected("AGV_NAV_CONTROL_FEEDBACK","protocol","未取得确认当前导航所需的设备反馈");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return ExecutionPause.Result.unconfirmed("AGV_NAV_CONTROL_UNCONFIRMED","protocol","未确认车辆"+label+"，请查看车辆状态");
+    }
+
+    private static boolean pauseReached(SeerNavigationTracker.Feedback feedback,boolean pause) {
+        return pause?feedback.status()==3 && feedback.chassisStopped():
+                Set.of(1,2).contains(feedback.status()) && SeerNavigationTracker.faultsKnown(feedback.alarms())
+                        && SeerNavigationTracker.faults(feedback.alarms()).isEmpty();
+    }
+
+    @Override public ExecutionStop.Result stopExecution(ExecutionStop.Request request) {
+        if (!"navigate".equals(request.operation())) return ExecutionStop.Result.unsupported("仙工直连仅支持取消站点导航");
+        var receipt=SeerNavigationSession.cancel(SeerConnectionSettings.endpoint(context.application(),endpoints,true));
+        var evidence=Map.<String,Object>of("requestId",request.requestId(),"api",3003,"response",receipt.response());
+        if (!"accepted".equals(receipt.status())) {
+            return ExecutionStop.Result.failed(Objects.toString(receipt.retCode(),"AGV_STOP_UNCONFIRMED"),
+                    receipt.retCode()==null?"protocol":"application",receipt.message(),evidence);
+        }
+        var configured=SeerConnectionSettings.endpoint(context.application(),endpoints,false);
+        var endpoint=new DeviceEndpoints.Endpoint(configured.host(),configured.port(),Math.min(configured.timeoutMs(),1000),configured.allowMissingRetCode());
+        try (var queries=new SeerQuerySession(endpoint)) {
+            return ExecutionStop.confirm(()->stoppedFeedback(queries),receipt.receivedAt(),evidence);
+        }
+    }
+
+    private ExecutionIdleFeedback stoppedFeedback(SeerQuerySession queries) {
+        try {
+            var before=(Map<?,?>)queries.query(1020).get("payload");
+            var speed=(Map<?,?>)queries.query(1005).get("payload");
+            var jack=(Map<?,?>)queries.query(1027).get("payload");
+            var after=(Map<?,?>)queries.query(1020).get("payload");
+            int status=((Number)after.get("task_status")).intValue();
+            Object target=after.get("target_id");
+            boolean stopped=Set.of(0,4,5,6).contains(status) && Objects.equals(before.get("task_status"),after.get("task_status"))
+                    && Objects.equals(before.get("target_id"),target) && Boolean.TRUE.equals(speed.get("is_stop"))
+                    && stoppedSpeed(speed.get("vx")) && stoppedSpeed(speed.get("vy")) && stoppedSpeed(speed.get("w")) && mechanismIdle(jack);
+            return new ExecutionIdleFeedback(true,stopped,System.currentTimeMillis(),Map.of("status",status,"target",Objects.toString(target,"")),
+                    Map.of("navigation",after,"speed",speed,"mechanism",jack));
+        } catch (java.io.IOException e) {
+            throw failure("取消导航后停稳采样",e);
+        }
+    }
+
+    private static boolean stoppedSpeed(Object value) {
+        return value instanceof Number speed && Double.isFinite(speed.doubleValue()) && Math.abs(speed.doubleValue())<=0.001;
     }
     @SuppressWarnings("unchecked")
     public SeerNavigationTracker.Feedback navigationFeedback() {
         try {
-            requireConnected();var active=session;
-            var before=(Map<String,Object>)active.query(1020).get("payload");
-            var location=(Map<String,Object>)active.query(1004).get("payload");
-            var speed=(Map<String,Object>)active.query(1005).get("payload");
-            var alarms=(Map<String,Object>)active.query(1050).get("payload");
-            for(String level:List.of("fatals","errors","warnings"))if(alarms.containsKey(level) && !(alarms.get(level) instanceof List<?>))
-                throw new java.io.IOException("SEER alarm array invalid: "+level);
-            for(String level:List.of("fatals","errors"))if(alarms.get(level) instanceof List<?> list)for(Object item:list) {
-                if(!(item instanceof Map<?,?> map))
-                    throw new java.io.IOException("SEER alarm code format unconfirmed: "+level);
-                // SRC includes code/desc/time metadata beside the numeric native-code key.
-                var codes=map.keySet().stream().filter(key->key instanceof String text && text.matches("[1-9][0-9]{0,8}")).toList();
-                if(codes.isEmpty() || map.containsKey("code") && (!(map.get("code") instanceof Number code)
-                        || codes.size()!=1 || !codes.contains(code.toString())))
-                    throw new java.io.IOException("SEER alarm code format unconfirmed: "+level);
-            }
-            var navigation=(Map<String,Object>)active.query(1020).get("payload");
-            return new SeerNavigationTracker.Feedback(active,before,location,speed,alarms,navigation,System.currentTimeMillis());
+            requireConnected();
+            return readNavigationFeedback(session);
         } catch(SeerQuerySession.RemoteError ex) {throw new ProtocolException(ex.code,ex.getMessage(),ex);}
         catch(java.io.IOException ex) {doDisconnect();throw failure("导航到站状态采样",ex);}
+    }
+    @SuppressWarnings("unchecked")
+    private static SeerNavigationTracker.Feedback readNavigationFeedback(SeerQuerySession active) throws java.io.IOException {
+        var before=(Map<String,Object>)active.query(1020).get("payload");
+        var location=(Map<String,Object>)active.query(1004).get("payload");
+        var speed=(Map<String,Object>)active.query(1005).get("payload");
+        var alarms=(Map<String,Object>)active.query(1050).get("payload");
+        for(String level:List.of("fatals","errors","warnings"))if(alarms.containsKey(level) && !(alarms.get(level) instanceof List<?>))
+            throw new java.io.IOException("SEER alarm array invalid: "+level);
+        for(String level:List.of("fatals","errors"))if(alarms.get(level) instanceof List<?> list)for(Object item:list) {
+            if(!(item instanceof Map<?,?> map))
+                throw new java.io.IOException("SEER alarm code format unconfirmed: "+level);
+            // SRC includes code/desc/time metadata beside the numeric native-code key.
+            var codes=map.keySet().stream().filter(key->key instanceof String text && text.matches("[1-9][0-9]{0,8}")).toList();
+            if(codes.isEmpty() || map.containsKey("code") && (!(map.get("code") instanceof Number code)
+                    || codes.size()!=1 || !codes.contains(code.toString())))
+                throw new java.io.IOException("SEER alarm code format unconfirmed: "+level);
+        }
+        var navigation=(Map<String,Object>)active.query(1020).get("payload");
+        return new SeerNavigationTracker.Feedback(active,before,location,speed,alarms,navigation,System.currentTimeMillis());
     }
     private static RuntimeException failure(String operation,Throwable cause) {
         if(cause instanceof SeerQuerySession.QueryFailure query)

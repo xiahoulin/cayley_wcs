@@ -6,6 +6,7 @@ import static org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.Unsigned.
 
 import com.cayleywcs.simulator.OpcUaStackerSimulator;
 import com.cayleywcs.simulator.StackerDeviceState;
+import com.cayleywcs.simulator.DeviceSim;
 import com.cayleywcs.adapter.PointTypeRegistry;
 import java.util.List;
 import org.eclipse.milo.opcua.sdk.server.OpcUaServer;
@@ -33,12 +34,21 @@ public class StackerNamespace extends ManagedNamespaceWithLifecycle {
     public static final String URI = "urn:cayleywcs:stacker";
     private static final Logger log = LoggerFactory.getLogger(StackerNamespace.class);
 
-    private final StackerDeviceState device;
+    private final DeviceSim device;
+    private final List<OpcUaStackerSimulator.Field> fields;
+    private final boolean writeOnlyCommands;
     private final SubscriptionModel subscriptionModel;
 
     public StackerNamespace(OpcUaServer server, StackerDeviceState device) {
-        super(server, URI);
+        this(server, device, URI, OpcUaStackerSimulator.FIELDS, false);
+    }
+
+    public StackerNamespace(OpcUaServer server, DeviceSim device, String uri,
+                            List<OpcUaStackerSimulator.Field> fields, boolean writeOnlyCommands) {
+        super(server, uri);
         this.device = device;
+        this.fields = fields;
+        this.writeOnlyCommands = writeOnlyCommands;
         this.subscriptionModel = new SubscriptionModel(server, this);
         getLifecycleManager().addLifecycle(subscriptionModel);
         getLifecycleManager().addStartupTask(this::createNodes);
@@ -52,7 +62,7 @@ public class StackerNamespace extends ManagedNamespaceWithLifecycle {
         folder.addReference(new Reference(folder.getNodeId(), Identifiers.Organizes,
                 Identifiers.ObjectsFolder.expanded(), false));
 
-        for (OpcUaStackerSimulator.Field f : OpcUaStackerSimulator.FIELDS) {
+        for (OpcUaStackerSimulator.Field f : fields) {
             String sid = "WCS_Task." + f.group() + "." + f.field();
             UaVariableNode node = new UaVariableNode.UaVariableNodeBuilder(getNodeContext())
                     .setNodeId(newNodeId(sid))
@@ -76,7 +86,12 @@ public class StackerNamespace extends ManagedNamespaceWithLifecycle {
                         if (!"WCS_Heart".equals(f.field())) {
                             log.info("[OPC UA写入] node={} dataValue={}", boundNode.getNodeId().toParseableString(), value);
                         }
-                        device.set(f.field(), PointTypeRegistry.encode("opcua", f.nativeType(), value.getValue().getValue()));
+                        var raw = value.getValue().getValue();
+                        if (writeOnlyCommands && !(raw instanceof Short)) {
+                            throw new org.eclipse.milo.opcua.stack.core.UaRuntimeException(
+                                    org.eclipse.milo.opcua.stack.core.StatusCodes.Bad_TypeMismatch);
+                        }
+                        device.set(f.field(), PointTypeRegistry.encode("opcua", f.nativeType(), raw));
                     }));
             getNodeManager().addNode(node);
             folder.addOrganizes(node);
@@ -98,9 +113,9 @@ public class StackerNamespace extends ManagedNamespaceWithLifecycle {
         };
     }
 
-    private static int access(OpcUaStackerSimulator.Field field) {
-        // 请求节点可写入并读回确认，响应节点保持真实服务端只读，拒写由 OPC UA 服务端返回。
-        return "request".equals(field.direction()) ? 3 : 1;
+    private int access(OpcUaStackerSimulator.Field field) {
+        if (!"request".equals(field.direction())) return 1;
+        return writeOnlyCommands ? 2 : 3;
     }
 
     private static NodeId dataType(OpcUaStackerSimulator.Field field) {

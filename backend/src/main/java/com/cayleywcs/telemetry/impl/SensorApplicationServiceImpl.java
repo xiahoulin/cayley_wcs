@@ -53,9 +53,9 @@ public class SensorApplicationServiceImpl implements SensorApplicationService {
         Long shared=sharedApplication(gateway.getId());
         if(shared!=null) {
             Long active=jdbc.queryForObject("select count(*) from wcs_application a join wcs_sensor_application s on s.app_id=a.id and s.tenant_id=a.tenant_id where s.gateway_id=? and s.tenant_id=? and a.enabled=true and a.is_valid=true and a.desired_state='open' and a.configuration_state='active' and (a.merged_into_app_id is not null or exists(select 1 from wcs_collection_binding b join wcs_collection_binding_point p on p.binding_id=b.id where b.app_id=a.id and b.enabled=true))",Long.class,gateway.getId(),gateway.getTenant_id());
-            return active>0?Set.of(80,1,2):Set.of();
+            return active>0?SensorPointCatalog.ALL_UNITS:Set.of();
         }
-        if(!hasApplications(gateway.getId()))return Boolean.TRUE.equals(gateway.getEnabled())?Set.of(80,1,2):Set.of();
+        if(!hasApplications(gateway.getId()))return Boolean.TRUE.equals(gateway.getEnabled())?SensorPointCatalog.ALL_UNITS:Set.of();
         var kinds=jdbc.queryForList("select s.sensor_kind from wcs_sensor_application s join wcs_application a on a.id=s.app_id where s.gateway_id=? and s.tenant_id=? and a.tenant_id=s.tenant_id and a.is_valid=true and a.enabled=true and a.desired_state='open' and a.configuration_state='active' and a.device_type=s.sensor_kind and (a.collection_configured=false or exists(select 1 from wcs_collection_binding b join wcs_collection_binding_point p on p.binding_id=b.id where b.app_id=a.id and b.enabled=true))",String.class,gateway.getId(),gateway.getTenant_id());
         Set<Integer> units=new HashSet<>();for(String kind:kinds)units.add(SensorPointCatalog.UNITS.get(kind));return Set.copyOf(units);
     }

@@ -2,6 +2,7 @@
 import TableFooter from '../components/TableFooter.vue'
 import ApplicationContext from '../components/ApplicationContext.vue'
 import CollectionConfigPanel from '../components/CollectionConfigPanel.vue'
+import H5uConnectionFields from '../components/H5uConnectionFields.vue'
 import {usePagination} from '../utils/pagination'
 import { confirmAction } from '../utils/confirm'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -29,6 +30,15 @@ const secret=ref('')
 const secretAppName=ref('')
 const connText = ref('{}')
 const seerIp = ref('')
+const h5uAdapter = 'h5u_stacker'
+const h5uKeys = ['endpoint', 'requestTimeoutMs', 'opcuaSecurity', 'taskNumberEncoding', 'opcuaKeyStore',
+  'opcuaKeyStorePasswordEnv', 'opcuaKeyAlias', 'opcuaApplicationUri', 'opcuaTrustDirectory']
+const h5uConnection = ref<Record<string, string>>({})
+function loadH5uConnection(parameters?: Record<string, unknown>) {
+  h5uConnection.value = Object.fromEntries(h5uKeys.map(key => [key, String(parameters?.[key] ?? '')]))
+}
+const emptyRmConnection = () => ({rm_ip:'',rm_http_scheme:'http',rm_http_port:20041,rm_tcp_port:20042,client_id:'',client_secret:'',robot_id:''})
+const rmConnection = ref<Record<string,any>>(emptyRmConnection())
 const templateSummary = ref('')
 const saving = ref(false)
 const ownedProtocols = computed(() => protocols.value.filter(p => p.app_id === editing.value?.id && !p.superseded))
@@ -62,12 +72,19 @@ function openNew() {
   }
   connText.value = '{}'
   seerIp.value = ''
+  loadH5uConnection()
+  rmConnection.value = emptyRmConnection()
   loadTemplates()
 }
 function openEdit(a: Application) {
   editing.value = { ...a, adapter_type: a.adapter_type || 'standard' }
   connText.value = JSON.stringify(a.conn_params ?? {}, null, 2)
   seerIp.value = String((a.conn_params as Record<string, unknown> | undefined)?.ip ?? '')
+  const old = a.conn_params as Record<string,any> || {}
+  loadH5uConnection(old)
+  rmConnection.value = {...emptyRmConnection(),...old}
+  if (!old.rm_ip && old.rm_tcp_host) rmConnection.value.rm_ip=String(old.rm_tcp_host)
+  if (!old.rm_http_port && old.rm_http_url) try { const legacy=new URL(old.rm_http_url);rmConnection.value.rm_http_scheme=legacy.protocol.slice(0,-1);rmConnection.value.rm_http_port=Number(legacy.port || (legacy.protocol==='https:'?443:80)) } catch { /* Require an explicit valid IP before saving. */ }
   loadTemplates()
 }
 async function loadTemplates() {
@@ -88,7 +105,21 @@ async function save() {
   if (!editing.value) return
   try {
     editing.value.conn_params = JSON.parse(connText.value || '{}')
+    if (editing.value.adapter_type === 'robot_manager') {
+      const rm=rmConnection.value, ip=String(rm.rm_ip||'').trim()
+      if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip) || ip.split('.').some(n=>Number(n)>255) || Number(ip.split('.')[0])<1 || Number(ip.split('.')[0])>=224) { error.value='请输入RM平台的IPv4地址，不支持容器名称';return }
+      editing.value.conn_params={rm_ip:ip,rm_http_scheme:rm.rm_http_scheme,rm_http_port:rm.rm_http_port,rm_tcp_port:rm.rm_tcp_port,client_id:rm.client_id,client_secret:rm.client_secret,robot_id:rm.robot_id}
+    }
     if (!editing.value.conn_params || typeof editing.value.conn_params !== 'object' || Array.isArray(editing.value.conn_params)) { error.value = '连接参数必须为 JSON 对象'; return }
+    if (editing.value.adapter_type === h5uAdapter) {
+      const params = { ...(editing.value.conn_params as Record<string, unknown>) }
+      for (const key of h5uKeys) {
+        const value = String(h5uConnection.value[key] ?? '').trim()
+        if (value) params[key] = key === 'requestTimeoutMs' ? Number(value) : value
+        else delete params[key]
+      }
+      editing.value.conn_params = params
+    }
     if (editing.value.adapter_type === 'seer_agv') {
       const ip = seerIp.value.trim()
       if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip) || ip.split('.').some(n => Number(n) > 255) || Number(ip.split('.')[0]) < 1 || Number(ip.split('.')[0]) >= 224) {
@@ -152,7 +183,7 @@ onMounted(async () => { await load(); const requested = rows.value.find(a => a.i
         <div class="application-editor-grid"><div>        <div class="grid2">
           <div class="field"><label>应用编码</label><input aria-label="应用编码" v-model="editing.app_code" /></div>
           <div class="field"><label>应用名称</label><input aria-label="应用名称" v-model="editing.app_name" /></div>
-          <div v-if="editing.id && editing.adapter_type !== 'seer_agv'" class="field">
+          <div v-if="editing.id && !['seer_agv','robot_manager'].includes(editing.adapter_type||'')" class="field">
             <label>启用本应用协议</label>
             <select aria-label="启用本应用协议" v-model="editing.protocol_id" @change="changeProtocol">
               <option v-if="!editing.protocol_id" :value="editing.protocol_id">待配置</option>
@@ -196,11 +227,22 @@ onMounted(async () => { await load(); const requested = rows.value.find(a => a.i
           <input id="seer-ip" v-model="seerIp" inputmode="decimal" autocomplete="off" placeholder="请输入车辆 IP 地址" />
           <small style="color:var(--muted)">状态采集与站点导航共用此地址。保存后按原连接状态重新连接。</small>
         </div>
-        <div class="field"><label>{{ editing.adapter_type === 'seer_agv' ? '高级连接参数（IP 以上方输入为准）' : '连接参数 conn_params (JSON)' }}</label>
+        <H5uConnectionFields v-if="editing.adapter_type === h5uAdapter" v-model="h5uConnection" />
+        <div v-else-if="editing.adapter_type==='robot_manager'" class="grid2">
+          <div class="field"><label>RM 平台 IP</label><input aria-label="RM平台IP" v-model="rmConnection.rm_ip" placeholder="填写RM服务所在主机的IPv4地址" /><small>HTTP与TCP共用此IP，通过主机发布端口访问，不依赖容器名称。</small></div>
+          <div class="field"><label>HTTP 协议</label><select aria-label="RM HTTP协议" v-model="rmConnection.rm_http_scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select></div>
+          <div class="field"><label>HTTP 端口</label><input aria-label="RM HTTP端口" v-model.number="rmConnection.rm_http_port" type="number" min="1" max="65535" /></div>
+          <div class="field"><label>TCP 端口</label><input aria-label="RM TCP端口" v-model.number="rmConnection.rm_tcp_port" type="number" min="1" max="65535" /></div>
+          <div class="field"><label>目标机器人 ID</label><input aria-label="RM目标机器人ID" v-model.number="rmConnection.robot_id" type="number" min="1" placeholder="RM内的机器人编号" /><small>在RM机器人管理卡片查看，用于指定采集和控制目标，与AP0等站点编号无关。</small></div>
+          <div class="field"><label>RM client_id</label><input v-model="rmConnection.client_id" autocomplete="off" /></div>
+          <div class="field"><label>RM client_secret</label><input v-model="rmConnection.client_secret" type="password" autocomplete="new-password" /></div>
+          <small style="grid-column:1 / -1;color:var(--muted)">建立连接只校验RM平台认证与心跳。目标机器人离线单独显示，不会断开平台连接。</small>
+        </div>
+        <div v-else class="field"><label>{{ editing.adapter_type === 'seer_agv' ? '高级连接参数（IP 以上方输入为准）' : '连接参数 conn_params (JSON)' }}</label>
           <textarea v-model="connText" rows="5" style="font-family:monospace"></textarea>
         </div>
         <div class="field"><label>备注</label><input aria-label="备注" v-model="editing.remark" /></div>
-        </div><aside class="editor-note"><h4>配置说明</h4><p>基础信息、适配器与连接设置分组维护。设备协议按应用独立配置。</p><hr/><span>配置范围</span><strong>仅当前应用</strong><hr/><span>连接地址</span><p>状态采集和导航共用保存的设备地址。</p></aside></div>
+        </div><aside class="editor-note"><h4>配置说明</h4><p>基础信息、适配器与连接设置分组维护。设备协议按应用独立配置。</p><hr/><span>配置范围</span><strong>仅当前应用</strong><hr/><span>连接地址</span><p>{{ editing.adapter_type === h5uAdapter ? '堆垛机命令和状态共用同一 OPC UA 连接。' : '状态采集和导航共用保存的设备地址。' }}</p></aside></div>
         <div class="toolbar" style="margin-top:8px">
           <span class="spacer"></span>
           <button @click="editing = null">取消</button>

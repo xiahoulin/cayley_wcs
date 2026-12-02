@@ -2,6 +2,8 @@ package com.cayleywcs.program.impl;
 
 import static com.cayleywcs.program.ProgramJson.*;
 import com.cayleywcs.program.*;
+import com.cayleywcs.adapter.ExecutionPause;
+import com.cayleywcs.adapter.ExecutionStop;
 import com.cayleywcs.common.exception.WcsException;
 import com.cayleywcs.system.CurrentUserProvider;
 import com.cayleywcs.auth.JwtUser;
@@ -12,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Function;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -98,9 +101,37 @@ public class ProgramServiceImpl implements ProgramService {
         operator();var row=repository.run(id,tenant());var s=sessions.get(id);if(s==null || row.get("finished_at")!=null)throw new WcsException(409,"任务不在当前运行时中");
         synchronized(s) {
             switch(action) {
-                case "pause" -> {if(s.stop)throw new WcsException(409,"任务正在停止");s.pause=true;repository.state(id,"pausing","等待当前JS块或应用协议完成后暂停");}
-                case "resume" -> {if(s.stop)throw new WcsException(409,"任务正在停止");s.pause=false;s.step="";repository.state(id,"running","任务已恢复");s.notifyAll();}
-                case "stop" -> {s.stop=true;s.pause=false;repository.state(id,"stopping","等待当前协议交接完成后停止");s.notifyAll();}
+                case "pause" -> {
+                    if (s.stop) throw new WcsException(409,"任务正在停止");
+                    if (!s.pause) {
+                        s.pause=true;
+                        repository.state(id,"pausing",pausePendingMessage(s.step));
+                    }
+                }
+                case "resume" -> {
+                    if (s.stop) throw new WcsException(409,"任务正在停止");
+                    if (s.devicePause) {
+                        if (!s.resumeRequested) {
+                            s.resumeRequested=true;
+                            repository.state(id,"resuming","正在恢复当前设备动作");
+                        }
+                    } else if (s.pause) {
+                        s.pause=false;
+                        s.pauseAtBoundary=false;
+                        s.step="";
+                        repository.state(id,"running","任务已恢复");
+                    }
+                    s.notifyAll();
+                }
+                case "stop" -> {
+                    if (!s.stop) {
+                        s.stop=true;
+                        s.pause=false;
+                        if (s.activeStep!=null) s.activeStep.request();
+                        repository.state(id,"stopping",s.activeStep==null?"正在停止程序":"正在停止当前步骤，等待设备确认");
+                        s.notifyAll();
+                    }
+                }
                 default -> throw new WcsException(4223,"未知运行操作");
             }
         }
@@ -109,11 +140,75 @@ public class ProgramServiceImpl implements ProgramService {
     private static final class Stopped extends RuntimeException { }
     private void gate(Session s) {
         synchronized(s) {
-            while(s.pause && !s.stop) {
+            if (s.pause && !s.stop) {
                 repository.state(s.id,"paused","任务已暂停，执行栈与参数保留");
-                try{s.wait(200);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new Stopped();}
+                while (s.pause && !s.stop) waitForControl(s);
             }
             if(s.stop)throw new Stopped();
+        }
+    }
+
+    private static void waitForControl(Session s) {
+        try {
+            s.wait();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Stopped();
+        }
+    }
+
+    private void holdMotion(Session s,ExecutionStop.Scope scope,Function<Boolean,ExecutionPause.Result> command) {
+        synchronized (s) {
+            if (s.stop) throw new Stopped();
+            if (!s.pause || s.pauseAtBoundary) return;
+            s.devicePause=true;
+            repository.state(s.id,"pausing","正在暂停当前导航，等待车辆停稳");
+        }
+        scope.holdClock();
+        try {
+            boolean pause=true;
+            while (true) {
+                scope.checkpoint();
+                var result=deviceControl(command,pause);
+                synchronized (s) {
+                    if (s.stop) throw new Stopped();
+                    if (!pause) s.resumeRequested=false;
+                    String message=result.message();
+                    if (!"0".equals(result.code())) message+="（"+result.source()+": "+result.code()+"）";
+                    if (result.state()==ExecutionPause.State.FINISHED || pause && result.state()==ExecutionPause.State.REJECTED
+                            || !pause && result.state()==ExecutionPause.State.CONFIRMED) {
+                        s.pauseAtBoundary=pause && result.state()==ExecutionPause.State.FINISHED && !s.resumeRequested;
+                        s.pause=s.pauseAtBoundary;
+                        s.devicePause=false;
+                        s.resumeRequested=false;
+                        repository.state(s.id,s.pause?"pausing":"waiting_navigation",
+                                s.pause?"设备动作等待已结束，当前步骤处理完成后暂停":message);
+                        return;
+                    }
+                    if (!s.resumeRequested) {
+                        repository.state(s.id,result.state()==ExecutionPause.State.CONFIRMED?"paused":"pause_unconfirmed",message);
+                    }
+                    while (!s.resumeRequested && !s.stop) waitForControl(s);
+                    if (s.stop) throw new Stopped();
+                    pause=false;
+                }
+            }
+        } finally {
+            scope.releaseClock();
+            synchronized (s) {
+                s.devicePause=false;
+                s.resumeRequested=false;
+            }
+        }
+    }
+
+    private static ExecutionPause.Result deviceControl(Function<Boolean,ExecutionPause.Result> command,boolean pause) {
+        try {
+            return command.apply(pause);
+        } catch (CancellationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            return ExecutionPause.Result.unconfirmed("APPLICATION_PAUSE_UNCONFIRMED","protocol","未取得设备"+(pause?"暂停":"恢复")+"结果");
         }
     }
     private void execute(Session s) {
@@ -134,11 +229,23 @@ public class ProgramServiceImpl implements ProgramService {
                     var reply=new LinkedHashMap<String,Object>();
                     if(type.equals("protocol")) {
                         var node=findNode(s.snapshot,text(event,"nodeId"),event.get("stack"));
-                        var result=protocols.execute(s.id,s.principal.tenantId(),node,object(event.get("payload")),new ProgramProtocolExecutor.Control(){
+                        var stop=new ExecutionStop.Scope();
+                        synchronized (s) {
+                            if (s.stop) throw new Stopped();
+                            s.activeStep=stop;
+                        }
+                        Map<String,Object> result;
+                        try {
+                            result=protocols.execute(s.id,s.principal.tenantId(),node,object(event.get("payload")),new ProgramProtocolExecutor.Control(){
                             public void checkpoint(){gate(s);}
-                            public void progress(String step){if(!step.equals(s.step)){s.step=step;repository.state(s.id,s.stop?"stopping":s.pause?"pausing":step.equals("waiting_application")?"waiting_application":step.startsWith("agv_")?"waiting_navigation":"running",progressMessage(step));}}
+                            public void checkStopping(){if(s.stop)throw new Stopped();}
+                            public void motionCheckpoint(ExecutionStop.Scope scope,Function<Boolean,ExecutionPause.Result> command){holdMotion(s,scope,command);}
+                            public void progress(String step){synchronized(s){if(!s.stop&&!step.equals(s.step)){s.step=step;repository.state(s.id,s.pause?"pausing":step.equals("waiting_application")?"waiting_application":step.startsWith("agv_")?"waiting_navigation":"running",s.pause?pausePendingMessage(step):progressMessage(step));}}}
                             public void reconciled(Map<String,Object> evidence){var reconciled=new LinkedHashMap<>(event);reconciled.put("type","applicationReconciled");reconciled.put("evidence",evidence);repository.progress(s.id,reconciled,++s.seq);}
-                        });
+                            },stop);
+                        } finally {
+                            synchronized (s) { s.activeStep=null; }
+                        }
                         reply.put("result",result);
                         var completed=new LinkedHashMap<>(event);completed.put("type","protocolResult");completed.put("result",result);repository.progress(s.id,completed,++s.seq);
                     } else if(type.equals("systemSet"))repository.runtimeSet(s.principal.tenantId(),text(event,"name"),event.get("value"),number(event.get("version")));
@@ -148,12 +255,13 @@ public class ProgramServiceImpl implements ProgramService {
             }
         } catch(Stopped e){repository.finish(s.id,"cancelled","CANCELLED","engine","任务已停止",null);}
         catch(ProgramProtocolExecutor.Failure e){
+            boolean cancelled="CANCELLED".equals(e.code);
             if(!e.details.isEmpty()) {
                 var current=repository.run(s.id,s.principal.tenantId());
                 var event=new LinkedHashMap<String,Object>();event.put("nodeId",current.get("current_node"));event.put("stack",current.get("current_stack"));event.put("parameters",current.get("parameters"));
-                event.put("type","protocolFailure");event.put("code",e.code);event.put("source",e.source);event.put("evidence",e.details);repository.progress(s.id,event,++s.seq);
+                event.put("type",cancelled?"protocolStopped":"protocolFailure");event.put("code",e.code);event.put("source",e.source);event.put("evidence",e.details);repository.progress(s.id,event,++s.seq);
             }
-            repository.finish(s.id,"failed",e.code,e.source,e.getMessage(),null);
+            repository.finish(s.id,cancelled?"cancelled":"failed",e.code,e.source,e.getMessage(),null);
         }
         catch(WcsException e){repository.finish(s.id,"failed",String.valueOf(e.getCode()),"engine",e.getMessage(),null);}
         catch(Exception e){repository.finish(s.id,"failed","RUNTIME_ERROR","engine",e.getMessage(),null);}
@@ -177,7 +285,14 @@ public class ProgramServiceImpl implements ProgramService {
         case "agv_sampling"->"等待导航到站：状态正在切换，重新采样";
         case "agv_settling"->"等待导航到站：核对站点与持续停稳";
         case "agv_arrived"->"导航已到站并停稳";
+        case "agv_rm_navigation"->"等待 RM 确认导航到站";
+        case "rm_waiting_lift"->"等待 RM 确认顶升到位";
         default->step;};}
+    private static String pausePendingMessage(String step) {
+        if ("rm_waiting_lift".equals(step)) return "等待当前顶升动作完成后暂停";
+        if (step.startsWith("agv_")) return "等待当前导航响应暂停";
+        return "等待当前JS块或应用协议完成后暂停";
+    }
     private static void send(BufferedWriter output,Object value)throws IOException{output.write(encode(value));output.newLine();output.flush();}
     private static String readBounded(Reader input)throws IOException {
         var b=new StringBuilder();for(int c;(c=input.read())!=-1;){if(c=='\n')return b.toString();if(b.length()>=524288)throw new IOException("JS运行消息超过512KiB");b.append((char)c);}return b.isEmpty()?null:b.toString();
@@ -190,6 +305,8 @@ public class ProgramServiceImpl implements ProgramService {
     private static class Session {
         final String id;final JwtUser principal;final Map<String,Object> snapshot;
         volatile boolean pause,stop;volatile Process process;volatile long readSince;long seq;String step="";
+        boolean devicePause,resumeRequested,pauseAtBoundary;
+        ExecutionStop.Scope activeStep;
         Session(String id,JwtUser principal,Map<String,Object> snapshot){this.id=id;this.principal=principal;this.snapshot=snapshot;}
     }
 }

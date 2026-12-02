@@ -67,12 +67,14 @@ public class ProgramNavigationReconciler {
         var holder=holders.getFirst();
         if(holder.get("finished_at")==null || !Set.of("failed","cancelled","interrupted").contains(holder.get("state")) || holder.get("invocation_id")!=null)
             throw new WcsException(409,"原运行尚未结束或并非可核对的导航运行");
-        var commands=jdbc.queryForList("select request_id,station_name,configuration_epoch,created_at from wcs_agv_navigation_command where app_id=? order by created_at desc,id desc limit 1",appId);
+        var commands=jdbc.queryForList("select request_id,station_name,configuration_epoch,created_at,received_at from wcs_agv_navigation_command where app_id=? order by created_at desc,id desc limit 1",appId);
         if(commands.isEmpty())throw new WcsException(409,"缺少原导航记录，需人工核对");
         var command=commands.getFirst();long created=number(command.get("created_at"));
         if(created<number(holder.get("started_at")) || created>number(holder.get("finished_at"))
                 || number(command.get("configuration_epoch"))!=app.getConfiguration_epoch())
             throw new WcsException(409,"导航记录或配置与原运行不一致，需人工核对");
+        long admission=Math.max(created,command.get("received_at")==null?0:number(command.get("received_at")));
+        if(System.currentTimeMillis()-admission<ORPHAN_SETTLE_MS)throw new WcsException(409,"导航刚下发或应答刚超时，需等待车辆反馈稳定后再核对");
         String request=String.valueOf(command.get("request_id")),station=String.valueOf(command.get("station_name"));
         if(jdbc.queryForObject("select count(*) from wcs_agv_navigation_command where app_id=? and status in ('sending','accepted','unknown') and acknowledged_at is null and request_id<>?",Long.class,appId,request)>0)
             throw new WcsException(409,"还有其他待核对导航，需人工核对");
@@ -94,19 +96,8 @@ public class ProgramNavigationReconciler {
         });
         return evidence;
     }
-    private SeerNavigationTracker.Feedback confirmIdle(long appId,String station) {
-        var first=connections.withSeerNavigation(appId,SeerTcpAdapter::navigationFeedback);
-        if(!idle(first,station))throw new WcsException(409,"车辆仍在导航、未停稳、有故障或反馈与原目标不一致");
-        try {Thread.sleep(200);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new WcsException(409,"历史导航核对已中断，本次导航未发送");}
-        var second=connections.withSeerNavigation(appId,SeerTcpAdapter::navigationFeedback);
-        if(first.connection()!=second.connection() || !idle(second,station)
-                || !Objects.equals(first.navigation().get("task_status"),second.navigation().get("task_status"))
-                || !Objects.equals(first.navigation().get("target_id"),second.navigation().get("target_id"))
-                || !Objects.equals(first.location().get("current_station"),second.location().get("current_station")))
-            throw new WcsException(409,"车辆状态仍在变化，待停稳后重新操作");
-        return second;
-    }
-    private static boolean idle(SeerNavigationTracker.Feedback feedback,String station) {
-        return SeerNavigationTracker.canReconcile(feedback,station) && SeerNavigationTracker.faults(feedback.alarms()).isEmpty();
+    private com.cayleywcs.adapter.ExecutionIdleFeedback confirmIdle(long appId,String previousStation) {
+        try {return connections.confirmExecutionIdle(appId);}
+        catch(WcsException ex){throw new WcsException(409,"车辆仍在导航、未停稳、有故障或当前反馈未确认空闲："+ex.getMessage());}
     }
 }

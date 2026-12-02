@@ -4,9 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.cayleywcs.adapter.ProtocolAdapterFactory;
+import com.cayleywcs.adapter.ApplicationAdapterCatalog;
 import com.cayleywcs.adapter.loopback.LoopbackAdapterProvider;
 import com.cayleywcs.application.ApplicationService;
 import com.cayleywcs.application.entity.ApplicationEntity;
@@ -51,6 +53,26 @@ class ConnectionManagerTest {
         points.remove(first);
         assertThat(connection.point("status_Task")).isSameAs(first);
         assertThat(connection.points()).containsExactly(first);
+    }
+
+    @Test
+    void disconnectedH5uResetKeepsActiveDeviceAlarms() {
+        var app = new ApplicationEntity();
+        app.setId(1L);
+        app.setProtocol_id(3L);
+        app.setDevice_type("stacker");
+        app.setProtocol_revision_id(49L);
+        app.setAdapter_type(ApplicationAdapterCatalog.H5U_STACKER);
+        when(appService.getById(1L)).thenReturn(app);
+        var dismissLegacyAlarms = mock(Runnable.class);
+        ConnectionManager manager = manager(2, 5);
+
+        try {
+            assertThatThrownBy(() -> manager.resetFault(1L, dismissLegacyAlarms)).isInstanceOf(WcsException.class);
+            verifyNoInteractions(dismissLegacyAlarms);
+        } finally {
+            manager.shutdown();
+        }
     }
 
     @Test

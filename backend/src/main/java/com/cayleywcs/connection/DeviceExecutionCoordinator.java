@@ -11,15 +11,25 @@ import org.springframework.stereotype.Component;
 public class DeviceExecutionCoordinator {
     private final ConcurrentHashMap<Long,ReentrantLock> locks=new ConcurrentHashMap<>();
     private final ThreadLocal<TaskEntity> task=new ThreadLocal<>();
+    private final ThreadLocal<Runnable> beforeWrite=new ThreadLocal<>();
     public <T> T exclusive(Long appId,Supplier<T> body) {
         ReentrantLock lock=locks.computeIfAbsent(appId,id->new ReentrantLock(true));
         lock.lock();
         try { return body.get(); } finally { lock.unlock(); }
     }
     public void runTask(TaskEntity current,Runnable body) {
+        runTask(current,()->{},body);
+    }
+    public void runTask(TaskEntity current,Runnable writeGate,Runnable body) {
         exclusive(current.getApp_id(),()->{
-            task.set(current); try {body.run();} finally {task.remove();} return null;
+            task.set(current);
+            beforeWrite.set(writeGate);
+            try {body.run();} finally {task.remove();beforeWrite.remove();} return null;
         });
     }
     public TaskEntity currentTask() { return task.get(); }
+    public void beforeWrite() {
+        var gate=beforeWrite.get();
+        if (gate!=null) gate.run();
+    }
 }

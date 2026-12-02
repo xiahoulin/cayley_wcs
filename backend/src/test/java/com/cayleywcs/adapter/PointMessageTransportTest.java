@@ -20,6 +20,73 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class PointMessageTransportTest {
+    @Test void configuredStopPointGoesToDeviceAndWaitsForNewIdleFeedback() throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var status=new java.util.concurrent.atomic.AtomicInteger(1);
+        var writes=new java.util.concurrent.CopyOnWriteArrayList<Map<String,Object>>();
+        server.createContext("/points",exchange->{
+            var request=PointMessage.parse(exchange.getRequestBody().readAllBytes());
+            String field=request.payload().keySet().iterator().next();
+            Object value;
+            if ("write".equals(request.operation())) {
+                writes.add(request.payload());
+                value=request.payload().get(field);
+                status.set(0);
+            } else {
+                value="status_Task".equals(field)?status.get():0;
+            }
+            byte[] bytes=new PointMessage(1,request.operation(),request.correlation_id(),"response",Map.of(field,value),System.currentTimeMillis(),null).bytes();
+            exchange.getResponseHeaders().set("Content-Type","application/json");
+            exchange.sendResponseHeaders(200,bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+        var adapter=new HttpAdapter();
+        var stop=point("cmd_Stop","/points","INT16","request");
+        stop.setLogical_type("INT16");
+        stop.setPoint_scope("internal");
+        stop.setTemplate_code("conveyor");
+        stop.setTemplate_version(1L);
+        stop.setOperation("driver");
+        stop.setRequired(false);
+        stop.setNullable(false);
+        stop.setConstraints(Map.of("stop_value",7,"stop_reset_value",0));
+        com.cayleywcs.protocol.contract.PointContractValidator.definition("http",stop);
+        var points=List.of(stop,point("status_Task","/points","INT16","response"),point("status_ErrorCode","/points","INT16","response"));
+        try {
+            adapter.connect(context("http",points,Map.of("baseUrl","http://127.0.0.1:"+server.getAddress().getPort())));
+            assertThat(adapter.executionIdle().idle()).isFalse();
+            var stopped=adapter.stopExecution(new ExecutionStop.Request("execute","http-current-step"));
+            assertThat(stopped.confirmed()).isTrue();
+            assertThat(stopped.evidence().get("receipt")).isEqualTo(Map.of("field","cmd_Stop","reset",true));
+            assertThat(writes).containsExactly(Map.of("cmd_Stop",7),Map.of("cmd_Stop",0));
+            assertThat(adapter.executionIdle().idle()).isTrue();
+        } finally {
+            adapter.disconnect();
+            server.stop(0);
+        }
+    }
+    @Test void commonIdleContractReadsRealHttpStatusAndFaultsWithoutWriting()throws Exception {
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        var status=new java.util.concurrent.atomic.AtomicInteger();var fault=new java.util.concurrent.atomic.AtomicInteger();
+        var operations=new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        server.createContext("/idle",x->{
+            var req=PointMessage.parse(x.getRequestBody().readAllBytes());operations.add(req.operation());
+            String field=req.payload().keySet().iterator().next();
+            var res=new PointMessage(1,req.operation(),req.correlation_id(),"response",Map.of(field,field.equals("status_Task")?status.get():fault.get()),System.currentTimeMillis(),null);
+            byte[] bytes=res.bytes();x.getResponseHeaders().set("Content-Type","application/json");x.sendResponseHeaders(200,bytes.length);x.getResponseBody().write(bytes);x.close();
+        });server.start();var adapter=new HttpAdapter();
+        var points=List.of(point("status_Task","/idle","INT16","response"),point("status_ErrorCode","/idle","INT16","response"));
+        try {
+            adapter.connect(context("http",points,Map.of("baseUrl","http://127.0.0.1:"+server.getAddress().getPort())));
+            var idle=adapter.executionIdle();assertThat(idle.idle()).isTrue();assertThat(idle.fresh(System.currentTimeMillis())).isTrue();
+            assertThat(adapter.stopExecution(new ExecutionStop.Request("execute","unconfigured")).code()).isEqualTo("APPLICATION_STOP_UNSUPPORTED");
+            status.set(1);assertThat(adapter.executionIdle().idle()).isFalse();
+            status.set(0);fault.set(17);assertThat(adapter.executionIdle().idle()).isFalse();
+            fault.set(0);assertThat(adapter.executionIdle().idle()).isTrue();assertThat(operations).containsOnly("read");
+        }finally{adapter.disconnect();server.stop(0);}
+    }
     public static void main(String[] args) throws Exception {
         var tests = new PointMessageTransportTest();
         tests.httpUsesPostPayloadAndChecksStatusCorrelationAndJson();

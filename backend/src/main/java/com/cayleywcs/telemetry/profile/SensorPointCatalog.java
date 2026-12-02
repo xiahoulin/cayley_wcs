@@ -6,7 +6,10 @@ import java.util.*;
 
 public final class SensorPointCatalog {
     public static final String PROTOCOL="tcp";
-    public static final Map<String,Integer> UNITS=Map.of("vibration_sensor",80,"noise_sensor",1,"infrared_sensor",2);
+    /** Field Unit IDs from the DR164 wiring sheet: 1 vibration, 2 noise, 3 infrared. */
+    public static final Map<String,Integer> UNITS=Map.of("vibration_sensor",1,"noise_sensor",2,"infrared_sensor",3);
+    /** Every sensor bus unit; collection health and active-unit defaults derive from this. */
+    public static final Set<Integer> ALL_UNITS=Set.copyOf(UNITS.values());
     public static final Map<String,String> NAMES=Map.of("vibration_sensor","振动传感器","noise_sensor","噪声传感器","infrared_sensor","红外温度传感器");
     private static final Map<String,String> LABELS=Map.ofEntries(
         Map.entry("vibration_speed_x","X 轴振动速度"),Map.entry("vibration_speed_y","Y 轴振动速度"),Map.entry("vibration_speed_z","Z 轴振动速度"),
@@ -23,8 +26,15 @@ public final class SensorPointCatalog {
         return SensorProfile.plan(0).stream().filter(block->block.unit()==unit).flatMap(block->block.metrics().stream()).toList();
     }
     public static String address(String kind,String metric) {
-        for(var block:SensorProfile.plan(0))if(Objects.equals(UNITS.get(kind),block.unit()) && block.metrics().contains(metric))
-            return block.unit()+":"+(kind.equals("infrared_sensor")?"profile.infrared_offset":String.format("0x%04X",block.offset()+block.metrics().indexOf(metric)));
+        Integer unit=UNITS.get(kind);
+        for(var block:SensorProfile.plan(0)) {
+            if(!Objects.equals(unit,block.unit()))continue;
+            for(int index=0;index<block.slots().size();index++) {
+                if(!metric.equals(block.slots().get(index).metric()))continue;
+                return block.unit()+":"+(kind.equals("infrared_sensor")?"profile.infrared_offset"
+                        :String.format("0x%04X",block.offset()+index));
+            }
+        }
         throw new IllegalArgumentException("传感器点位不匹配");
     }
     public static List<ProtocolPointEntity> points(Long protocolId,String kind) {

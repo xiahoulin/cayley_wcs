@@ -4,7 +4,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static com.cayleywcs.adapter.ExternalPlcTransportTest.context;
 import static com.cayleywcs.adapter.ExternalPlcTransportTest.point;
+import com.cayleywcs.adapter.plc4x.H5uStackerAdapterProvider;
+import com.cayleywcs.adapter.plc4x.H5uStackerConnectionSettings;
+import com.cayleywcs.adapter.plc4x.H5uStackerContract;
+import com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter;
+import com.cayleywcs.adapter.plc4x.OpcUaAdapterProvider;
 import com.cayleywcs.adapter.plc4x.Plc4xAdapter;
+import com.cayleywcs.adapter.plc4x.StackerOpcUaAdapter;
+import com.cayleywcs.protocol.entity.ProtocolPointEntity;
 import com.cayleywcs.simulator.OpcUaStackerSimulator;
 import com.cayleywcs.simulator.StackerSimulatorRegistry;
 import java.net.ServerSocket;
@@ -29,6 +36,24 @@ class OpcUaNativeTransportTest {
         new OpcUaNativeTransportTest().additionalDeclaredNativeTypesUseActualVariants();
         System.out.println("OPCUA_REAL_NETWORK_PASS Int16/UInt16/Float/Int16[60]/permission/type/stacker_handshake");
         org.eclipse.milo.opcua.stack.core.Stack.releaseSharedResources();
+    }
+
+    @Test void applicationSelectionControlsH5uDriverAndPreservesStandardOpcUa() {
+        var factory = new ProtocolAdapterFactory(List.of(new OpcUaAdapterProvider()), List.of(new H5uStackerAdapterProvider()));
+        var points = H5uStackerContract.POINTS.stream()
+                .map(field -> H5uStackerContract.apply(field, new ProtocolPointEntity(), 3)).toList();
+        var parameters = Map.<String, Object>of("endpoint", "opc.tcp://127.0.0.1:4840/cayleywcs/stacker");
+        var h5u = context("opcua", points, parameters);
+        h5u.application().setDirection("downstream");
+        h5u.application().setDevice_type("stacker");
+        assertThatThrownBy(() -> factory.create(h5u)).isInstanceOf(com.cayleywcs.common.exception.WcsException.class)
+                .hasMessageContaining("请在应用中选择");
+        h5u.application().setAdapter_type(ApplicationAdapterCatalog.H5U_STACKER);
+        assertThat(factory.create(h5u)).isInstanceOf(H5uStackerOpcUaAdapter.class);
+        assertThat(factory.create(context("opcua", List.of(), parameters))).isInstanceOf(StackerOpcUaAdapter.class);
+        assertThat(H5uStackerConnectionSettings.read(parameters).taskNumberLimit()).isEqualTo(65534);
+        assertThatThrownBy(() -> H5uStackerConnectionSettings.read(Map.of("endpoint", "opc.tcp://plc.example:4840")))
+                .hasMessageContaining("密钥库口令环境变量名");
     }
     @Test void additionalDeclaredNativeTypesUseActualVariants() throws Exception {
         int port; try(var socket=new ServerSocket(0)){port=socket.getLocalPort();}
@@ -112,7 +137,7 @@ class OpcUaNativeTransportTest {
             write(adapter, "cmd_TakeCoor_Column", 3); write(adapter, "cmd_TakeCoor_Floor", 4);
             write(adapter, "cmd_PutCoor_Row", 1); write(adapter, "cmd_PutCoor_Column", 5);
             write(adapter, "cmd_PutCoor_Floor", 6); write(adapter, "cmd_ConfirmTask", 1);
-            var device = registry.getOrCreate(OpcUaStackerSimulator.REGISTRY_APP_ID);
+            var device = registry.getOrCreate(OpcUaStackerSimulator.LEGACY_REGISTRY_APP_ID);
             assertThat(read(adapter, "status_Task", "INT")).isEqualTo(1L);
             assertThat(read(adapter, "status_TaskNum", "UINT")).isEqualTo(65534L);
             device.tick();

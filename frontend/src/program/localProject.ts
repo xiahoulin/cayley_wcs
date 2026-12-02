@@ -1,7 +1,6 @@
 /** Native directory handles stay on this browser; local paths are never sent to the WCS server. */
 export type LocalDirectory = FileSystemDirectoryHandle & {
   queryPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>
-  requestPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>
 }
 type PickerWindow = Window & { showDirectoryPicker?: (options: { id: string; mode: 'readwrite'; startIn?: FileSystemDirectoryHandle }) => Promise<LocalDirectory> }
 const fileNames = ['program.js', 'steps.xml'] as const
@@ -45,10 +44,26 @@ export function pickLocalDirectory(previous?: LocalDirectory | null) {
   // Invoke before network/storage awaits so the native picker retains the button's user activation.
   return picker.call(window, { id: 'wcs-program-save', mode: 'readwrite', ...(previous ? { startIn: previous } : {}) })
 }
-export async function allowDirectoryWrite(directory: LocalDirectory) {
-  if (!directory.queryPermission || await directory.queryPermission({ mode: 'readwrite' }) === 'granted') return
-  if (!directory.requestPermission || await directory.requestPermission({ mode: 'readwrite' }) !== 'granted')
-    throw new Error('尚未允许写入本机文件夹，请重新选择保存目录并允许写入。')
+export async function directoryAllowsWrite(directory: LocalDirectory) {
+  return (await directory.queryPermission?.({ mode: 'readwrite' })) === 'granted'
+}
+export async function waitForDirectoryAccess<T>(
+  operation: () => Promise<T>, controller: AbortController, timeoutMs = 30_000,
+): Promise<T> {
+  const { signal } = controller
+  signal.throwIfAborted()
+  let cancel!: () => void
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+  const timer = setTimeout(() => controller.abort(new Error('等待本机保存目录超时。请关闭浏览器的目录或权限提示，再点击「保存目录」重新选择。')), timeoutMs)
+  try {
+    return await Promise.race([operation(), cancelled])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', cancel)
+  }
 }
 export function isPickerCancelled(error: unknown) { return error instanceof DOMException && error.name === 'AbortError' }
 export function localProjectName(name: string) {

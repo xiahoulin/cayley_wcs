@@ -24,7 +24,8 @@ class SeerNavigationTest {
     @Test void newContractPreservesStatusAndOldContractStillPublishes() {
         ProtocolServiceImpl.validatePublication("tcp",SeerPointCatalog.points(1L));
         var points=SeerPointCatalog.navigationContract(1L);ProtocolServiceImpl.validatePublication("tcp",points);
-        assertThat(points).hasSize(45);
+        assertThat(points).hasSize(46);
+        assertThat(points).anySatisfy(p->{assertThat(p.getField_name()).isEqualTo("seer_faults");assertThat(p.getAddress()).isEqualTo("1050");assertThat(p.getPoint_scope()).isEqualTo("internal");});
         points.getLast().setAddress("3050:/sent");
         assertThatThrownBy(()->ProtocolServiceImpl.validatePublication("tcp",points)).hasMessageContaining("映射");
         assertThatThrownBy(()->SeerNavigationSession.station(" AP0")).hasMessageContaining("站点");

@@ -44,6 +44,7 @@ public class ApplicationServiceImpl implements ApplicationService {
     private ProtocolContractService contracts;
     @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
     private com.cayleywcs.device.agv.SeerProtocolService seerProtocols;
+    @Autowired @org.springframework.context.annotation.Lazy private com.cayleywcs.adapter.rm.RmProtocolService rmProtocols;
     @Autowired private com.cayleywcs.application.ResourceDeletionService deletion;
     @Autowired
     void setConfiguration(ApplicationConfigurationService configuration,ProtocolContractService contracts) {
@@ -105,6 +106,10 @@ public class ApplicationServiceImpl implements ApplicationService {
             throw new WcsException(ErrorCode.BAD_REQUEST,"请先注册应用取得 AppID，再在该应用下创建协议并选择已发布版本");
         entity.setAdapter_type(com.cayleywcs.adapter.ApplicationAdapterCatalog.type(entity));
         if("seer_agv".equals(entity.getAdapter_type())) com.cayleywcs.adapter.seer.SeerConnectionSettings.validate(entity.getConn_params());
+        if("robot_manager".equals(entity.getAdapter_type())) com.cayleywcs.adapter.rm.RobotManagerAdapter.validate(entity.getConn_params());
+        if (com.cayleywcs.adapter.ApplicationAdapterCatalog.usesH5u(entity)) {
+            com.cayleywcs.adapter.ApplicationAdapterCatalog.validate(entity, "opcua");
+        }
         validateDeviceType(entity.getDevice_type());
         if (entity.getApp_key() == null || entity.getApp_key().isBlank()) {
             entity.setApp_key("ak_" + randomToken(18));
@@ -121,6 +126,7 @@ public class ApplicationServiceImpl implements ApplicationService {
         Audits.fillCreate(entity, currentUserProvider.currentUser());
         entity.setConfiguration_state("awaiting_contract");entity.setConfiguration_epoch(0L);entity.setDesired_state("closed");
         applicationMapper.insert(entity);
+        if("robot_manager".equals(entity.getAdapter_type())) rmProtocols.initialize(entity);
         if("seer_agv".equals(entity.getAdapter_type())) {
             var initial=seerProtocols.initialize(entity);entity.setProtocol_id(initial.protocolId());entity.setProtocol_revision_id(initial.id());
             entity.setConfiguration_state("active");applicationMapper.updateById(entity);
@@ -139,6 +145,8 @@ public class ApplicationServiceImpl implements ApplicationService {
         ApplicationEntity existing = getById(entity.getId());
         if (entity.getAdapter_type() == null) entity.setAdapter_type(existing.getAdapter_type());
         if("seer_agv".equals(entity.getAdapter_type())) com.cayleywcs.adapter.seer.SeerConnectionSettings.validate(entity.getConn_params());
+        boolean h5u = com.cayleywcs.adapter.ApplicationAdapterCatalog.usesH5u(entity);
+        if (h5u) com.cayleywcs.adapter.ApplicationAdapterCatalog.validate(entity, "opcua");
         entity.setTenant_id(existing.getTenant_id());
         configuration.prepareChange(existing,entity);
         // app_key / app_secret 不通过普通更新修改，沿用既有值（改密走 resetSecret）。
@@ -152,9 +160,11 @@ public class ApplicationServiceImpl implements ApplicationService {
         entity.setIs_valid(true);
         Audits.touch(entity);
         applicationMapper.updateById(entity);
-        if("seer_agv".equals(entity.getAdapter_type()) && "open".equals(existing.getDesired_state())
+        boolean parametersChanged = !java.util.Objects.equals(existing.getConn_params(),entity.getConn_params());
+        if("open".equals(existing.getDesired_state())
                 && java.util.Objects.equals(existing.getProtocol_revision_id(),entity.getProtocol_revision_id())
-                && !java.util.Objects.equals(existing.getConn_params(),entity.getConn_params()))
+                && ("seer_agv".equals(entity.getAdapter_type()) && parametersChanged
+                    || h5u && (parametersChanged || !java.util.Objects.equals(existing.getAdapter_type(), entity.getAdapter_type()))))
             configuration.reopenAfterCommit(entity.getId());
         return applicationMapper.selectById(entity.getId());
     }

@@ -22,6 +22,28 @@ public interface ProtocolAdapter {
     /** 心跳/保活，存活返回 true。 */
     boolean heartbeat();
 
+    /** Optional downstream device status, independent of this adapter's platform connection. */
+    default Map<String,Object> deviceConnection(){return Map.of();}
+
+    /** Read-only, fresh physical-idle evidence shared by every motion transport. */
+    default ExecutionIdleFeedback executionIdle(){return ExecutionIdleFeedback.unsupported("适配器未声明物理空闲反馈");}
+
+    /** Submit a stop for the current owned execution and confirm it from device feedback. */
+    default ExecutionStop.Result stopExecution(ExecutionStop.Request request) {
+        return ExecutionStop.Result.unsupported("应用适配器未配置设备停止指令");
+    }
+
+    /** Whether this operation can be held and continued on the device. */
+    default boolean supportsPause(String operation) { return false; }
+
+    default ExecutionPause.Result pauseExecution(ExecutionPause.Request request, ExecutionStop.Dispatch dispatch) {
+        return ExecutionPause.Result.rejected("APPLICATION_PAUSE_UNSUPPORTED","protocol","应用适配器未配置设备暂停指令");
+    }
+
+    default ExecutionPause.Result resumeExecution(ExecutionPause.Request request, ExecutionStop.Dispatch dispatch) {
+        return ExecutionPause.Result.rejected("APPLICATION_RESUME_UNSUPPORTED","protocol","应用适配器未配置设备恢复指令");
+    }
+
     /** 按响应方向采集业务与内部反馈点位，统一返回 field_name -> value 的 Map。 */
     Map<String, Object> readAll(List<ProtocolPointEntity> points);
 

@@ -19,6 +19,8 @@ const number = (value: unknown): number | undefined =>
 export function deviceOperation(state: ApplicationState, fetchedAt: number, now: number): DeviceOperation {
   if (!state.enabled || state.desiredState !== 'open' || !['RUNNING', 'ONLINE', 'DEGRADED'].includes(state.state))
     return unknown('当前没有可用的实时设备反馈')
+  if (state.adapterType === 'robot_manager' && state.deviceConnection?.state !== 'CONNECTED')
+    return unknown(state.deviceConnection?.message || 'RM平台已连接，目标机器人尚未在线')
 
   const faults = deviceFaults(state, fetchedAt, now)
   if (faults.critical.length) return operation('FAULT', '故障', 'err', faults.detail)
@@ -38,7 +40,7 @@ export function deviceOperation(state: ApplicationState, fetchedAt: number, now:
     return point && fresh(point) ? point.value : undefined
   }
 
-  if (state.adapterType === 'seer_agv') {
+  if (state.adapterType === 'seer_agv' || state.adapterType === 'robot_manager') {
     if (!faults.supported) return unknown('尚未提供实时故障反馈')
     // Older published contracts contain packet points instead of scalar fields.
     const packets = new Map<number, Record<string, unknown>>()

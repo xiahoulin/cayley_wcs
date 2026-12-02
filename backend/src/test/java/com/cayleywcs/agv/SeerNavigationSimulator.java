@@ -12,6 +12,8 @@ import java.util.concurrent.*;
 final class SeerNavigationSimulator implements AutoCloseable {
     final ServerSocket state, navigation;
     final List<Map<String,Object>> commands=new CopyOnWriteArrayList<>();
+    final List<Integer> cancellations=new CopyOnWriteArrayList<>();
+    final List<Integer> pauses=new CopyOnWriteArrayList<>(),resumes=new CopyOnWriteArrayList<>();
     final List<Integer> stateApis=new CopyOnWriteArrayList<>();
     volatile String mode="ok";
     volatile boolean moving;
@@ -19,6 +21,8 @@ final class SeerNavigationSimulator implements AutoCloseable {
     volatile Integer taskStatus;
     volatile Boolean stopped;
     volatile int errorCode,queryError;
+    volatile int cancelError;
+    volatile boolean keepMovingAfterCancel;
     volatile int silentAfterCommand;
     volatile Map<String,Object> errorDetails;
     private final Set<Socket> sockets=ConcurrentHashMap.newKeySet();
@@ -44,6 +48,20 @@ final class SeerNavigationSimulator implements AutoCloseable {
                 Object reply;
                 String responseMode=mode;
                 if(command) {
+                    if (api==3001 || api==3002) {
+                        boolean pause=api==3001;
+                        (pause?pauses:resumes).add(length);
+                        moving=!pause;
+                        taskStatus=pause?3:2;
+                        reply=Map.of();
+                    } else if (api==3003) {
+                        cancellations.add(length);
+                        if (cancelError==0 && !keepMovingAfterCancel) {
+                            moving=false;
+                            taskStatus=6;
+                        }
+                        reply=cancelError==0?Map.of():Map.of("ret_code",cancelError,"err_msg","拒绝取消导航");
+                    } else {
                     if(api!=3051)return;
                     commands.add(json.readValue(body,Map.class));
                     if(responseMode.equals("missing-station")) {
@@ -52,17 +70,18 @@ final class SeerNavigationSimulator implements AutoCloseable {
                                 "desc",json.writeValueAsString(List.of("can not find target id {1}",targetStation)),
                                 "describe","","method","","reason","","times",1,"timestamp",1497698402);
                     }
-                    if(responseMode.equals("journey") || responseMode.equals("hold")) {
+                    if(responseMode.equals("journey") || responseMode.equals("hold") || responseMode.equals("hold-noack")) {
                         targetStation=String.valueOf(commands.getLast().get("id"));moving=true;
                         if(responseMode.equals("journey"))workers.execute(()->{try{Thread.sleep(300);currentStation=targetStation;moving=false;}catch(InterruptedException ex){Thread.currentThread().interrupt();}});
                     }
-                    if(responseMode.equals("timeout"))continue;
+                    if(responseMode.equals("timeout") || responseMode.equals("hold-noack"))continue;
                     reply=switch(responseMode) {
                         case "reject","generic" -> Map.of("ret_code",60002,"err_msg","站点不存在");
                         case "missing" -> Map.of("err_msg","");
                         case "string" -> Map.of("ret_code","0");
                         default -> Map.of("ret_code",0);
                     };
+                    }
                 } else {
                     if(length!=0)return;stateApis.add(api);
                     if(silentAfterCommand>0 && commands.size()>=silentAfterCommand)continue;
@@ -70,9 +89,11 @@ final class SeerNavigationSimulator implements AutoCloseable {
                         case 1004 -> Map.of("ret_code",0,"x",1.25,"y",2.5,"angle",0.1,"confidence",0.95,"current_station",currentStation);
                         case 1005 -> Map.of("ret_code",0,"vx",moving?0.2:0.0,"vy",0,"w",0,"is_stop",stopped==null?!moving:stopped);
                         case 1020 -> Map.of("ret_code",queryError,"err_msg",queryError==0?"":"query rejected","task_status",taskStatus==null?(moving?2:4):taskStatus,"task_type",3,"target_id",targetStation);
+                        case 1027 -> Map.of("ret_code",0,"jack_enable",true,"jack_speed",0,"jack_height",0,"jack_error_code",0,"jack_emc",false);
                         case 1050 -> Map.of("ret_code",0,"fatals",List.of(),"errors",errorDetails!=null?List.of(errorDetails):errorCode==0?List.of():List.of(Map.of(String.valueOf(errorCode),1497698402)),"warnings",List.of(Map.of("54231",1497698402,"code",54231,"desc","robot is blocked","times",1)));
                         default -> throw new IOException("unexpected state API");
                     };
+                    var withMetadata=new java.util.LinkedHashMap<String,Object>((Map<String,Object>)reply);withMetadata.put("create_on","sample-"+System.nanoTime());reply=withMetadata;
                 }
                 byte[] frame=SeerQuerySession.frame(command && responseMode.equals("sequence")?sequence+1:sequence,
                         command && responseMode.equals("generic")?60000:api+10000,json.writeValueAsBytes(reply));

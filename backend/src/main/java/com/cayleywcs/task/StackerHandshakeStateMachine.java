@@ -1,8 +1,11 @@
 package com.cayleywcs.task;
 
+import com.cayleywcs.adapter.plc4x.H5uStackerContract;
+import com.cayleywcs.adapter.plc4x.H5uStackerOpcUaAdapter.Status;
 import com.cayleywcs.connection.ConnectionManager;
 import com.cayleywcs.device.AbstractDeviceHandler;
 import com.cayleywcs.task.entity.TaskEntity;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +28,7 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
     private static final int MODE_ONLINE_AUTO = 2;
     /** 等待完成期间连续读到 status_Task==0 判「设备复位/确认丢失」的轮数阈值。 */
     private static final int RESET_SPIN_ROUNDS = 3;
+    private static final Duration H5U_ACCEPTANCE_TIMEOUT = Duration.ofSeconds(5);
 
     /** 等待完成期间 status_Task==0 的连续轮数（内存态：重启清零后重新累计，仍能终止）。 */
     private final Map<String, Integer> resetSpin = new ConcurrentHashMap<>();
@@ -49,6 +53,8 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
         Long appId = task.getApp_id();
         HandshakeStep step = currentStep(task);
         try {
+            var h5u = connectionManager.h5uStackerStatus(appId);
+            if (h5u != null) return advanceH5u(task, step, h5u);
             // 故障检查：支持标量(仿真)和数组(真实PLC ARRAY[1..60])。任一非零即判故障。
             int firstErrorCode = readFirstFaultCode(appId);
             if (firstErrorCode != 0 && step != HandshakeStep.DONE && step != HandshakeStep.FAILED) {
@@ -74,6 +80,80 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
             log.warn("task {} handshake {} 步异常，本步放弃下轮重试: {}", task.getTask_no(), step, ex.getMessage());
             return true;
         }
+    }
+
+    private boolean advanceH5u(TaskEntity task, HandshakeStep step, Status status) {
+        if (step == HandshakeStep.DONE || step == HandshakeStep.FAILED) {
+            clearResetSpin(task);
+            return false;
+        }
+        if (status.fault() != 0) {
+            failAndClear(task, "汇川堆垛机故障，故障码=" + status.fault(), status.fault());
+            return false;
+        }
+        if (!status.heartbeatConfirmed()) return true;
+        Long appId = task.getApp_id();
+        long taskNumber = longValue(parseTaskNum(task));
+        boolean sameTask = taskNumber > 0 && status.taskNumber() == taskNumber;
+        return switch (step) {
+            case CREATED -> {
+                if (status.ready()) setStep(task, HandshakeStep.CHECKING);
+                yield true;
+            }
+            case CHECKING, PARAMS_WRITTEN -> {
+                if (!status.ready() || taskNumber < 1 || !claim(task)) yield true;
+                writeParameters(task, appId);
+                // The PLC may expose these command nodes as write-only. Revalidate the status
+                // area after writing parameters before claiming the irreversible trigger.
+                if (!connectionManager.h5uStackerStatus(appId).ready()) yield true;
+                setStep(task, HandshakeStep.EXECUTE_CONFIRMED);
+                task.setStatus(TaskStatus.EXECUTING);
+                task.setDispatch_time(LocalDateTime.now());
+                beginPhysical(task);
+                if (claim(task)) write(appId, "cmd_ConfirmTask", 1);
+                yield true;
+            }
+            case EXECUTE_CONFIRMED, EXECUTING -> {
+                if (status.task() == 0) {
+                    if (step == HandshakeStep.EXECUTE_CONFIRMED && task.getDispatch_time() != null
+                            && LocalDateTime.now().isBefore(task.getDispatch_time().plus(H5U_ACCEPTANCE_TIMEOUT))) {
+                        yield true;
+                    }
+                    int rounds = resetSpin.merge(spinKey(task), 1, Integer::sum);
+                    if (rounds >= RESET_SPIN_ROUNDS) {
+                        failAndClear(task, "汇川 PLC 未确认任务执行，保留任务号供核对", 0);
+                        yield false;
+                    }
+                    yield true;
+                }
+                if (!sameTask) {
+                    failAndClear(task, "汇川 PLC 反馈任务号不属于当前任务：" + status.taskNumber(), 0);
+                    yield false;
+                }
+                clearResetSpin(task);
+                if (step == HandshakeStep.EXECUTE_CONFIRMED) write(appId, "cmd_ConfirmTask", 0);
+                setStep(task, status.task() == 2 ? HandshakeStep.COMPLETE_CONFIRMED : HandshakeStep.EXECUTING);
+                yield true;
+            }
+            case COMPLETE_CONFIRMED -> {
+                if (status.task() != 2 || !sameTask) {
+                    failAndClear(task, "汇川 PLC 完成反馈已变化，保留任务号供核对", 0);
+                    yield false;
+                }
+                yield doConfirmComplete(task, appId);
+            }
+            case CLEARED -> {
+                if (status.task() != 0) {
+                    if (status.task() == 2 && sameTask) write(appId, "cmd_ConfirmTask", 2);
+                    yield true;
+                }
+                clearCommandParameters(appId, true);
+                var cleared = connectionManager.h5uStackerStatus(appId);
+                if (cleared.task() != 0 || cleared.fault() != 0 || !cleared.heartbeatConfirmed()) yield true;
+                yield complete(task);
+            }
+            case DONE, FAILED -> false;
+        };
     }
 
     private boolean doCheck(TaskEntity task, Long appId) {
@@ -115,19 +195,18 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
         if (!claim(task)) return true;
         // 6.18 协议要求顺序：①先写取/放货地址(排/列/层) → ②写取放货口 → ③写任务号 → ④最后写任务类型
         // 重入安全：ConfirmTask 尚未置 1，重复写同值参数无副作用。
-        write(appId, "cmd_TakeCoor_Row", payloadLong(task,"cmd_TakeCoor_Row",0));
-        write(appId, "cmd_TakeCoor_Column", payloadLong(task,"cmd_TakeCoor_Column",0));
-        write(appId, "cmd_TakeCoor_Floor", payloadLong(task,"cmd_TakeCoor_Floor",0));
-        write(appId, "cmd_PutCoor_Row", payloadLong(task,"cmd_PutCoor_Row",0));
-        write(appId, "cmd_PutCoor_Column", payloadLong(task,"cmd_PutCoor_Column",0));
-        write(appId, "cmd_PutCoor_Floor", payloadLong(task,"cmd_PutCoor_Floor",0));
-        write(appId, "cmd_PortNum", payloadLong(task,"cmd_PortNum",0));
-        write(appId, "cmd_TaskNum", longValue(parseTaskNum(task)));
-        write(appId, "cmd_TaskType", payloadLong(task,"cmd_TaskType",0));
+        writeParameters(task, appId);
         setStep(task, HandshakeStep.PARAMS_WRITTEN);
         task.setStatus(TaskStatus.DISPATCHED);
         task.setDispatch_time(LocalDateTime.now());
         return true;
+    }
+
+    private void writeParameters(TaskEntity task, Long appId) {
+        for (String field : H5uStackerContract.PARAMETER_ORDER) {
+            long value = "cmd_TaskNum".equals(field) ? longValue(parseTaskNum(task)) : payloadLong(task, field, 0);
+            write(appId, field, value);
+        }
     }
 
     private boolean doConfirmExecute(TaskEntity task, Long appId) {
@@ -210,12 +289,18 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
         //（设备已回 0 时按 6.18 协议写 2 无副作用）。
         write(appId, "cmd_ConfirmTask", 2);
         // 重入安全：清零幂等。
-        for (String f : new String[]{"cmd_TakeCoor_Row", "cmd_TakeCoor_Column", "cmd_TakeCoor_Floor",
-                "cmd_PutCoor_Row", "cmd_PutCoor_Column", "cmd_PutCoor_Floor",
-                "cmd_PortNum", "cmd_TaskNum", "cmd_TaskType", "cmd_ConfirmTask"}) {
-            write(appId, f, 0);
-        }
+        clearCommandParameters(appId, false);
         if (readInt(appId,"status_Task")!=0) return true;
+        return complete(task);
+    }
+
+    private void clearCommandParameters(Long appId, boolean resetFaultPoint) {
+        for (String field : H5uStackerContract.PARAMETER_ORDER) write(appId, field, 0);
+        if (resetFaultPoint) write(appId, "cmd_ResetFault", 0);
+        write(appId, "cmd_ConfirmTask", 0);
+    }
+
+    private boolean complete(TaskEntity task) {
         setStep(task, HandshakeStep.DONE);
         task.setStatus(TaskStatus.COMPLETED);
         task.setFinish_time(LocalDateTime.now());

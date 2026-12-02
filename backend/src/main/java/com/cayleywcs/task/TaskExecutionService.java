@@ -16,6 +16,7 @@ import com.cayleywcs.task.mapper.TaskMapper;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -79,7 +80,7 @@ public class TaskExecutionService {
         if (!(state instanceof Number n) || n.longValue()!=0) throw new WcsException(ErrorCode.TASK_STATE_ILLEGAL,"设备已受理任务，不能取消");
         for (var point:contracts.resolve(app).points()) {
             if (point.getField_name().startsWith("cmd_") && "request".equals(point.getDirection())
-                    && !"cmd_ResetFault".equals(point.getField_name()))
+                    && !Set.of("cmd_ResetFault","cmd_Stop").contains(point.getField_name()))
                 connections.writePoint(app.getId(),point.getField_name(),0);
         }
         jdbc.update("delete from wcs_device_task_number_lease where task_id=?",task.getId());
@@ -197,7 +198,8 @@ public class TaskExecutionService {
 
     @Transactional
     public void assignNativeNumber(TaskEntity task,ApplicationEntity app) {
-        var numberPoint=contracts.resolve(app).points().stream().filter(p->"cmd_TaskNum".equals(p.getField_name())).findFirst();
+        var contract = contracts.resolve(app);
+        var numberPoint=contract.points().stream().filter(p->"cmd_TaskNum".equals(p.getField_name())).findFirst();
         if (numberPoint.isEmpty()) return;
         // 应用行锁保证首次计数行创建也不会并发撞唯一索引。
         jdbc.queryForObject("select id from wcs_application where id=? for update",Long.class,app.getId());
@@ -210,12 +212,15 @@ public class TaskExecutionService {
             throw new WcsException(ErrorCode.CONFLICT,"设备尚未空闲，禁止新分配或回绕复用任务号");
         if (jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where app_id=?",Long.class,app.getId())>0)
             throw new WcsException(ErrorCode.CONFLICT,"设备旧任务尚未完成确认，禁止分配新任务号");
-        String type=com.cayleywcs.adapter.PointTypeRegistry.canonical(contracts.resolve(app).protocolType(),numberPoint.get().getData_type());
+        String type=com.cayleywcs.adapter.PointTypeRegistry.canonical(contract.protocolType(),numberPoint.get().getData_type());
         long maximum=switch(type) {
             case "INT8" -> 127; case "UINT8" -> 255; case "INT16" -> 32767; case "UINT16" -> 65535;
             case "INT32" -> Integer.MAX_VALUE; case "UINT32" -> 4294967295L; case "INT64","UINT64" -> Long.MAX_VALUE;
             default -> throw new WcsException(4224,"原生任务号必须为整数类型");
         };
+        if (com.cayleywcs.adapter.plc4x.H5uStackerContract.usesTaskWord(contract.protocolType(), numberPoint.get())) {
+            maximum = connections.h5uStackerTaskNumberLimit(app.getId());
+        }
         var rules=numberPoint.get().getConstraints()==null?Map.<String,Object>of():numberPoint.get().getConstraints();
         if (rules.get("max")!=null) maximum=new java.math.BigDecimal(rules.get("max").toString()).min(java.math.BigDecimal.valueOf(maximum)).longValueExact();
         long minimum=rules.get("min")==null?1:Math.max(1,new java.math.BigDecimal(rules.get("min").toString()).longValueExact());
@@ -241,6 +246,11 @@ public class TaskExecutionService {
         ApplicationEntity app=requiredApp(task.getApp_id());
         Map<String,Object> response=connections.responsePayload(app.getId());
         Map<String,Object> normalized=contracts.validateResponse(app,response);
+        if (contracts.resolve(app).points().stream().anyMatch(com.cayleywcs.adapter.plc4x.H5uStackerContract::isH5u)
+                && (!(response.get("status_Task") instanceof Number state) || state.intValue() != 2
+                    || !(response.get("status_ErrorCode") instanceof Number fault) || fault.intValue() != 0)) {
+            throw new WcsException(4225,"汇川完成反馈未处于完成且无故障的状态");
+        }
         Object feedback=response.get("status_TaskNum");
         if (task.getNative_task_num()!=null && (!(feedback instanceof Number n) || n.longValue()!=task.getNative_task_num()))
             throw new WcsException(4225,"设备完成反馈任务号不属于本任务");

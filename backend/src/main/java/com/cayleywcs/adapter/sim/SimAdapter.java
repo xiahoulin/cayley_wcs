@@ -2,10 +2,12 @@ package com.cayleywcs.adapter.sim;
 
 import com.cayleywcs.adapter.AbstractProtocolAdapter;
 import com.cayleywcs.adapter.AdapterContext;
+import com.cayleywcs.adapter.ExecutionStop;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
 import com.cayleywcs.simulator.DeviceSim;
 import com.cayleywcs.simulator.DeviceSimRegistry;
 import java.util.function.Supplier;
+import java.util.Map;
 
 /**
  * 仿真适配器（protocol_type=sim）：直连内存设备仿真状态，无需硬件即可端到端跑通连接治理/握手/报警。
@@ -51,6 +53,12 @@ public class SimAdapter extends AbstractProtocolAdapter {
         }
         d.tick();
         return true;
+    }
+
+    @Override public ExecutionStop.Result stopExecution(ExecutionStop.Request request) {
+        requireConnected();
+        device.set("cmd_Stop",1);
+        return ExecutionStop.confirm(this::executionIdle,System.currentTimeMillis(),Map.of("field","cmd_Stop"));
     }
 
     @Override

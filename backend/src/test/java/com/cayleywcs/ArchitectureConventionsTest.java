@@ -24,8 +24,10 @@ import org.springframework.web.bind.annotation.RestController;
  */
 class ArchitectureConventionsTest {
     private static final String BASE = "com.cayleywcs";
-    // 基础设施端点豁免（健康检查 GET 探针）。
-    private static final Set<String> CONTROLLER_ALLOWLIST = Set.of("com.cayleywcs.health.HealthController");
+    // 基础设施端点豁免：健康检查 GET 探针；SSE 流按 text/event-stream 返回，不是 JSON 业务接口。
+    private static final Set<String> CONTROLLER_ALLOWLIST = Set.of(
+            "com.cayleywcs.health.HealthController",
+            "com.cayleywcs.openapi.SensorStreamController");
 
     @Test
     void businessControllersUsePostJsonOnly() throws Exception {

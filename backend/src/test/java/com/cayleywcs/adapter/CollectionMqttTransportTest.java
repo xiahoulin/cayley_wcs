@@ -14,6 +14,21 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 @EnabledIfEnvironmentVariable(named="WCS_COLLECTION_MQTT_URL",matches=".+")
 class CollectionMqttTransportTest {
+    @Test void executionIdleUsesSubscriptionTimestampsAndNeverTreatsAnUnchangedCacheAsANewSample()throws Exception {
+        String broker=System.getenv("WCS_COLLECTION_MQTT_URL"),prefix="idle-"+UUID.randomUUID();
+        var task=point("status_Task",prefix+"/task","INT16","response");var fault=point("status_ErrorCode",prefix+"/fault","INT16","response");
+        var adapter=new MqttAdapter();var device=new MqttClient(broker,prefix+"-device",new MemoryPersistence());device.connect();
+        adapter.connect(context("mqtt",List.of(task,fault),Map.of("broker",broker,"clientId",prefix+"-wcs","messageFormat","single-point-json","maxSampleAgeMs",500)));
+        try {
+            publish(device,task.getAddress(),0);publish(device,fault.getAddress(),0);
+            ExecutionIdleFeedback first=null;long end=System.currentTimeMillis()+3000;
+            while(first==null)try{first=adapter.executionIdle();}catch(WcsException ex){if(System.currentTimeMillis()>end)throw ex;Thread.sleep(10);}
+            assertThat(first.idle()).isTrue();assertThat(adapter.executionIdle().observedAt()).isEqualTo(first.observedAt());
+            Thread.sleep(20);publish(device,task.getAddress(),0);publish(device,fault.getAddress(),0);
+            while(adapter.executionIdle().observedAt()<=first.observedAt()){if(System.currentTimeMillis()>end)throw new AssertionError("new source feedback missing");Thread.sleep(10);}
+            Thread.sleep(550);assertThatThrownBy(adapter::executionIdle).isInstanceOf(WcsException.class);
+        }finally{adapter.disconnect();device.disconnect();device.close();}
+    }
     @Test void selectedProtocolTopicsReplaceSubscriptionsWithoutReconnectOrPollingCommands() throws Exception {
         String broker=System.getenv("WCS_COLLECTION_MQTT_URL"),prefix="collection-"+UUID.randomUUID();
         var first=point("temperature",prefix+"/temperature","INT32","response");first.setId(1L);

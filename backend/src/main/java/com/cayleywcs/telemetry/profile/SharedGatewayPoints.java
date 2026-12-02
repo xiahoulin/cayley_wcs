@@ -24,7 +24,13 @@ public final class SharedGatewayPoints {
         return result;
     }
     public static Map<String,Object> assemble(Map<String,Object> cycle) {
-        if(!(cycle.get("measurements") instanceof Map<?,?> source) || !cycle.containsKey("cycleId"))return Map.of();
+        return cycle.containsKey("cycleId")?assemble(cycle,false):Map.of();
+    }
+    public static Map<String,Object> latest(Map<String,Object> live) {
+        return assemble(live,true);
+    }
+    private static Map<String,Object> assemble(Map<String,Object> cycle, boolean previewObservedValues) {
+        if(!(cycle.get("measurements") instanceof Map<?,?> source))return Map.of();
         var groups=new LinkedHashMap<String,Object>();
         for(String field:FIELDS) {
             var values=new LinkedHashMap<String,Object>();var measurements=new LinkedHashMap<String,Object>();
@@ -37,6 +43,8 @@ public final class SharedGatewayPoints {
                 var detail=new LinkedHashMap<String,Object>();detail.put("value",valid?sample.get("value"):null);
                 detail.put("raw",sample.get("raw"));detail.put("quality",quality);detail.put("unit",SensorProfile.unit(name));
                 detail.put("receivedAt",sample.get("receivedAt"));detail.put("label",SensorPointCatalog.label(name));
+                if(previewObservedValues && ("WARMUP_UNKNOWN".equals(quality) || "WARMING_UP".equals(quality))
+                        && sample.get("value") instanceof Number observed)detail.put("observedValue",observed);
                 measurements.put(name,detail);
                 if(sample.get("receivedAt") instanceof Number time)received=Math.max(received,time.longValue());
             }

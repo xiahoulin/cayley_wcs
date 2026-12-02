@@ -11,6 +11,15 @@ public final class SeerNavigationTracker {
                 && Objects.equals(before.get("task_type"),navigation.get("task_type"))
                 && Objects.equals(before.get("unfinished_path"),navigation.get("unfinished_path"))
                 && Objects.equals(before.get("finished_path"),navigation.get("finished_path"));}
+        public boolean matchesRoute(String station) {
+            String goal=routeGoal(navigation);
+            return consistent() && integer(navigation.get("task_type"))==3
+                    && station.equals(goal==null?navigation.get("target_id"):goal);
+        }
+        public int status() { return integer(navigation.get("task_status")); }
+        public boolean chassisStopped() {
+            return Boolean.TRUE.equals(speed.get("is_stop")) && zero(speed.get("vx")) && zero(speed.get("vy")) && zero(speed.get("w"));
+        }
         public Map<String,Object> evidence(){return Map.of("navigation",navigation,"location",location,"speed",speed,"alarms",alarms,"sampledAt",sampledAt);}
     }
     public record Outcome(String phase,boolean arrived,String errorCode,String errorSource,String message) { }
@@ -52,7 +61,7 @@ public final class SeerNavigationTracker {
             return fail("AGV_TARGET_CHANGED","engine","导航最终目标已被其他指令更改，结果待核对");
         var newCodes=codes.stream().filter(code->!oldFaults.contains(code)).toList();
         if(!newCodes.isEmpty())return fail(newCodes.getFirst(),"application","导航期间设备报告错误或致命故障="+String.join(",",newCodes));
-        boolean stopped=Boolean.TRUE.equals(f.speed().get("is_stop")) && zero(f.speed().get("vx")) && zero(f.speed().get("vy")) && zero(f.speed().get("w"));
+        boolean stopped=f.chassisStopped();
         boolean located=station.equals(f.location().get("current_station")) && f.location().get("confidence") instanceof Number confidence
                 && Double.isFinite(confidence.doubleValue()) && confidence.doubleValue()>0 && confidence.doubleValue()<=1;
         if(observed && target && fixed && status==4 && stopped && located && codes.isEmpty()) {
@@ -65,7 +74,7 @@ public final class SeerNavigationTracker {
     }
     public boolean observed(){return observed;}
     /** Fresh idle evidence permits retiring an old command, never marking its run successful. */
-    public static boolean canReconcile(Feedback feedback,String station) {
+    public static boolean canReconcile(Feedback feedback) {
         if(!feedback.consistent() || !(feedback.location().get("confidence") instanceof Number confidence)
                 || !Double.isFinite(confidence.doubleValue()) || confidence.doubleValue()<=0 || confidence.doubleValue()>1
                 || Objects.toString(feedback.location().get("current_station"),"").isBlank()
@@ -73,9 +82,8 @@ public final class SeerNavigationTracker {
                 || !zero(feedback.speed().get("vx")) || !zero(feedback.speed().get("vy")) || !zero(feedback.speed().get("w")))return false;
         String target=Objects.toString(feedback.navigation().get("target_id"),"");
         return switch(integer(feedback.navigation().get("task_status"))) {
-            case 0 -> target.isBlank() || station.equals(target);
-            case 4 -> station.equals(target) && station.equals(feedback.location().get("current_station"));
-            case 5,6 -> target.isBlank() || station.equals(target);
+            case 0,5,6 -> true;
+            case 4 -> !target.isBlank() && target.equals(feedback.location().get("current_station"));
             default -> false;
         };
     }
@@ -94,12 +102,22 @@ public final class SeerNavigationTracker {
         for(Object point:path)if(!(point instanceof String id) || id.isBlank())return null;
         return (String)path.getLast();
     }
+    public static boolean faultsKnown(Map<String,Object> alarms) {
+        for(String level:List.of("fatals","errors","warnings")) {
+            if(!(alarms.get(level) instanceof List<?> list))return false;
+            for(Object item:list)if(!(item instanceof Map<?,?> map)||alarmCodes(map).isEmpty())return false;
+        }
+        return true;
+    }
+    private static List<String> alarmCodes(Map<?,?> map) {
+        var keys=map.keySet().stream().filter(k->k instanceof String text&&text.matches("[1-9][0-9]{0,8}")).map(Object::toString).toList();
+        if(!map.containsKey("code"))return keys;
+        try {long code=new java.math.BigDecimal(map.get("code").toString()).longValueExact();if(code<=0||code>999999999)return List.of();String value=Long.toString(code);return keys.isEmpty()||keys.size()==1&&keys.contains(value)?List.of(value):List.of();}catch(RuntimeException ex){return List.of();}
+    }
     public static List<String> faults(Map<String,Object> alarms) {
         var codes=new LinkedHashSet<String>();
-        for(String level:List.of("fatals","errors")) {
-            if(alarms.get(level) instanceof List<?> list)for(Object item:list)if(item instanceof Map<?,?> map)
-                for(Object key:map.keySet())if(key instanceof String text && text.matches("[1-9][0-9]{0,8}"))codes.add(text);
-        }
+        for(String level:List.of("fatals","errors"))if(alarms.get(level) instanceof List<?> list)
+            for(Object item:list)if(item instanceof Map<?,?> map)codes.addAll(alarmCodes(map));
         return List.copyOf(codes);
     }
     private static boolean zero(Object value){return value instanceof Number n && Double.isFinite(n.doubleValue()) && Math.abs(n.doubleValue())<=0.001;}

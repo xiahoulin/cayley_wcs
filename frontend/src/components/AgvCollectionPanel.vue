@@ -4,6 +4,7 @@ import ApplicationContext from './ApplicationContext.vue'
 import { agvCreate, agvList, agvUpgrade, gatewayApplications, gatewayList, gatewayConfigure, gatewayEnable, gatewayPower, telemetryHistory, telemetryLatest,
   type AgvState, type Gateway, type Telemetry, type Cycle, type Measurement } from '../api/agv'
 import { gatewayStateLabel, storageStateLabel, agvQualityLabel } from '../utils/agvLabels'
+import { endpointList, endpointSave, endpointTest, type DeviceEndpoint, type ProbeResult } from '../api/endpoint'
 
 const vehicles = ref<AgvState[]>([])
 const props = defineProps<{ agvAppId?: number; sensorKind?: string }>()
@@ -19,7 +20,9 @@ const refreshing = ref(false)
 const showCreate = ref(false)
 const showConfigure = ref(false)
 const createForm = reactive({ appCode: '', appName: '', endpointRef: '' })
-const gatewayForm = reactive({ endpointRef: '', infraredOffset: 0, infraredMin: 0, infraredMax: 600 })
+const gatewayForm = reactive({ endpointRef: '', host: '', port: 8899, timeoutMs: 3000, infraredOffset: 1, infraredMin: -20, infraredMax: 100 })
+const endpoints = ref<DeviceEndpoint[]>([])
+const probe = ref<ProbeResult>()
 const supplyAt = ref('')
 const supplyEvidence = ref('')
 const metric = ref(props.sensorKind === 'vibration_sensor' ? 'vibration_speed_x' : props.sensorKind === 'infrared_sensor' ? 'infrared_temperature' : 'noise')
@@ -86,15 +89,33 @@ async function act(action: () => Promise<unknown>) {
   finally { busy.value = false }
 }
 async function create() { await act(async () => { const item = await agvCreate(createForm); selectedId.value = item.appId; showCreate.value = false }) }
-function editGateway() {
+async function editGateway() {
   const g = gateway.value
   if (g) Object.assign(gatewayForm, { endpointRef: g.endpoint_ref, infraredOffset: g.infrared_offset, infraredMin: g.infrared_min, infraredMax: g.infrared_max })
   showConfigure.value = !showConfigure.value
+  if (!showConfigure.value) return
+  probe.value = undefined
+  try {
+    endpoints.value = await endpointList()
+    const known = endpoints.value.find(item => item.ref === gatewayForm.endpointRef)
+    if (known) Object.assign(gatewayForm, { host: known.host, port: known.port, timeoutMs: known.timeout_ms })
+  } catch (ex) { error.value = ex instanceof Error ? ex.message : String(ex) }
+}
+async function testEndpoint() {
+  if (busy.value) return
+  busy.value = true; error.value = ''
+  try { probe.value = await endpointTest({ host: gatewayForm.host, port: gatewayForm.port, timeoutMs: gatewayForm.timeoutMs }) }
+  catch (ex) { probe.value = undefined; error.value = ex instanceof Error ? ex.message : String(ex) }
+  finally { busy.value = false }
 }
 async function saveGateway() {
   if (!selectedId.value) return
   await act(async () => {
-    const configured = await gatewayConfigure({ ...gatewayForm, agvAppId: selectedId.value!, id: gateway.value?.id, expectedVersion: gateway.value?.config_version })
+    const known = endpoints.value.find(item => item.ref === gatewayForm.endpointRef)
+    await endpointSave({ id: known?.id, ref: gatewayForm.endpointRef, host: gatewayForm.host, port: gatewayForm.port, timeoutMs: gatewayForm.timeoutMs })
+    const configured = await gatewayConfigure({ endpointRef: gatewayForm.endpointRef, infraredOffset: gatewayForm.infraredOffset,
+      infraredMin: gatewayForm.infraredMin, infraredMax: gatewayForm.infraredMax,
+      agvAppId: selectedId.value!, id: gateway.value?.id, expectedVersion: gateway.value?.config_version })
     await gatewayApplications(configured.id)
     showConfigure.value = false; history.value = []
   })
@@ -146,16 +167,21 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(refreshTimer) })
           <button v-if="gateway && !telemetry?.applicationManaged && gateway.enabled" :disabled="busy" @click="act(() => gatewayEnable(gateway!, false))">停止原网关采集</button>
           <button v-if="gateway && !telemetry?.applicationManaged" :disabled="busy || gateway.enabled" @click="act(() => gatewayApplications(gateway!.id))">创建共享网关应用</button></div></div>
         <form v-if="showConfigure" class="fields" @submit.prevent="saveGateway">
-          <label>采集端点引用<input v-model="gatewayForm.endpointRef" required placeholder="运维配置的引用名" /></label>
-          <label>红外零基寄存器<select v-model.number="gatewayForm.infraredOffset"><option :value="0">0x0000</option><option :value="1">0x0001</option></select></label>
-          <label>档案量程下限 °C<input v-model.number="gatewayForm.infraredMin" type="number" min="0" step="0.1" required /></label>
+          <label>采集端点引用<input v-model="gatewayForm.endpointRef" required placeholder="如 dr164-1" /></label>
+          <label>网关地址<input v-model="gatewayForm.host" required maxlength="128" placeholder="设备的 IP 地址或主机名" /></label>
+          <label>端口<input v-model.number="gatewayForm.port" type="number" min="1" max="65535" required /></label>
+          <label>超时 ms<input v-model.number="gatewayForm.timeoutMs" type="number" min="100" max="10000" required /></label>
+          <button type="button" :disabled="busy" @click="testEndpoint">测试连通</button>
+          <span v-if="probe" class="muted">{{ probe.reachable ? `可连通 ${probe.latencyMs} ms` : probe.message }}</span>
+          <label>红外语义寄存器<select v-model.number="gatewayForm.infraredOffset"><option :value="0">r0 环境</option><option :value="1">r1 目标</option></select></label>
+          <label>档案量程下限 °C<input v-model.number="gatewayForm.infraredMin" type="number" min="-50" step="0.1" required /></label>
           <label>档案量程上限 °C<input v-model.number="gatewayForm.infraredMax" type="number" max="6553.5" step="0.1" required /></label>
           <button type="submit" :disabled="busy">保存档案</button>
         </form>
         <template v-if="gateway">
-          <p class="muted">说明书默认：站号 80 / 1 / 2，红外寄存器 0x0000、量程 0–600℃；装机时按实际型号核实档案。</p>
-          <p v-if="telemetry && !telemetry.endpointConfigured" class="muted">已保存采集档案，等待运维为该端点引用配置网关地址。</p>
-          <p class="muted">目标每 2 秒一轮；超过 6 秒未更新则标记为数据已过期。红外预热需 40 分钟，网络重连不重置供电记录。</p>
+          <p class="muted">现场档案：振动 Unit 1（0x003A×13）、噪声 Unit 2（0x0000×1）、红外 Unit 3（0x0000×2，r0 环境 / r1 目标），量程 -20~100℃；装机时按实际型号核实。</p>
+          <p v-if="telemetry && !telemetry.endpointConfigured" class="muted">已保存采集档案，等待为该端点引用填写网关地址。</p>
+          <p class="muted">新读数按通道更新。<template v-if="telemetry">超过 {{ (telemetry.staleAfterMs / 1000).toFixed(1) }} 秒未收到新读数时标记为数据已过期。</template>红外预热需 40 分钟，网络重连不重置供电记录。</p>
           <details><summary>红外供电记录：{{ date(gateway.power_on_at) }}</summary>
             <p>{{ gateway.power_evidence || '尚无可信供电记录，温度不作为有效测量。' }}</p>
             <div class="fields"><label>确认的上电时间（本地时间）<input v-model="supplyAt" type="datetime-local" /></label><label>供电记录来源<input v-model="supplyEvidence" maxlength="500" placeholder="供电事件或现场确认记录" /></label>

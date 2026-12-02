@@ -12,13 +12,15 @@ const group=computed(()=>{const v=props.point.sampleValue??props.point.value;ret
 const metrics=computed(()=>Object.entries(labels).filter(([key])=>props.point.field==='vibration'?key.startsWith('vibration_'):key===props.point.field).map(([key,[label,unit]])=>{
  const samples=group.value?.measurements as Record<string,Record<string,unknown>>|undefined,sample=samples?.[key]
  const quality=['GOOD','PARTIAL','WARMING_UP','WARMUP_UNKNOWN','OUT_OF_RANGE','TIMEOUT','PROTOCOL_ERROR','UNKNOWN'].includes(props.quality)&&sample?String(sample.quality):props.quality
- return {key,label,unit,quality,value:quality==='GOOD'&&typeof sample?.value==='number'?sample.value:null,time:typeof sample?.receivedAt==='number'?new Date(sample.receivedAt).toLocaleTimeString():''}
+ const pending = quality === 'WARMUP_UNKNOWN' || quality === 'WARMING_UP'
+ const value = pending ? sample?.observedValue : quality === 'GOOD' ? sample?.value : null
+ return {key,label,unit,quality,pending,value:typeof value==='number'?value:null,time:typeof sample?.receivedAt==='number'?new Date(sample.receivedAt).toLocaleTimeString():''}
 }))
 </script>
 <template>
  <div class="sensor-metrics" :class="{vibration:point.field==='vibration'}" :aria-label="point.label+'指标'">
   <div v-for="metric in metrics" :key="metric.key" class="sensor-metric" :data-metric="metric.key" :title="metric.time?'接收于 '+metric.time:'尚未接收数据'">
-   <span>{{metric.label}}</span><strong v-if="metric.value!=null">{{metric.value}} <small>{{metric.unit}}</small></strong><strong v-else class="muted">—</strong>
+   <span>{{metric.label}}</span><strong v-if="metric.value!=null" :class="{muted:metric.pending}">{{metric.value}} <small>{{metric.unit}}</small></strong><strong v-else class="muted">—</strong>
    <small :class="metric.quality==='GOOD'?'good':'muted'">{{qualityLabel(metric.quality)}}</small>
   </div>
  </div>

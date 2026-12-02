@@ -62,6 +62,12 @@ cayleywcs:
     # 单机自愈（M12）：FAILED 连接冷却多久后 rearm 重入重连；desired=open 应用的周期对账间隔
     reconnect-rearm-cooldown-ms: ${CAYLEYWCS_RECONNECT_REARM_COOLDOWN_MS:60000}
     recovery-reconcile-interval-ms: ${CAYLEYWCS_RECOVERY_RECONCILE_INTERVAL_MS:30000}
+  telemetry:
+    # 传感器 SSE：每轮采集完成后推一条全量快照；每订阅者有界队列，满丢最旧。
+    stream:
+      interval-ms: ${CAYLEYWCS_SENSOR_STREAM_INTERVAL_MS:2000}
+      heartbeat-ms: ${CAYLEYWCS_SENSOR_STREAM_HEARTBEAT_MS:15000}
+      queue: ${CAYLEYWCS_SENSOR_STREAM_QUEUE:8}
   program:
     root: ${CAYLEYWCS_PROGRAM_ROOT:${user.home}/wcsdata/agv-script}
     node-command: ${CAYLEYWCS_NODE_COMMAND:node}

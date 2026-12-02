@@ -78,7 +78,7 @@ class UnifiedCollectionIntegrationTest {
         await(()->{try{return ok("/connection/state",Map.of("id",shared)).at("/points/1/quality").asText().equals("GOOD");}catch(Exception ex){return false;}});
         String previous=ok("/connection/state",Map.of("id",shared)).at("/points/1/sampleValue/cycleId").asText();
         try {
-            TIMEOUT_BUS.silentUnit.set(1);
+            TIMEOUT_BUS.silentUnit.set(2);
             await(()->{try{return ok("/connection/state",Map.of("id",shared)).at("/points/1/quality").asText().equals("TIMEOUT");}catch(Exception ex){return false;}});
             var state=ok("/connection/state",Map.of("id",shared));String next=state.at("/points/1/sampleValue/cycleId").asText();assertThat(next).isNotBlank().isNotEqualTo(previous);
             assertThat(state.at("/points/1/sampleValue/values/noise").isNull()).isTrue();assertThat(state.at("/points/1/value").isNull()).isTrue();
@@ -200,14 +200,15 @@ class UnifiedCollectionIntegrationTest {
         BUS.reads.clear();open(shared);
         await(()->BUS.reads.size()>=6);
         await(()->{try{return ok("/connection/state",Map.of("id",shared)).at("/points/0/quality").asText().equals("GOOD");}catch(Exception e){return false;}});
-        assertThat(BUS.reads.subList(0,6)).extracting(ReadOnlyProtocolSimulator.Request::unit).containsExactly(80,80,80,80,1,2);
+        assertThat(BUS.reads.subList(0,6)).extracting(ReadOnlyProtocolSimulator.Request::unit).containsExactly(2,2,2,3,1,2);
         assertThat(BUS.reads.subList(0,6)).extracting(ReadOnlyProtocolSimulator.Request::connection).containsOnly(BUS.reads.getFirst().connection());
-        for(int i=1;i<6;i++)assertThat(BUS.reads.get(i).time()-BUS.reads.get(i-1).time()).isGreaterThanOrEqualTo(240_000_000L);
+        for(int i=1;i<6;i++)assertThat(BUS.reads.get(i).time()-BUS.reads.get(i-1).time()).isGreaterThanOrEqualTo(100_000_000L);
         var state=ok("/connection/state",Map.of("id",shared));assertThat(state.at("/points/0/value/values")).hasSize(10);
         assertThat(state.at("/points/0/value/values/vibration_speed_x").asDouble()).isEqualTo(600.0);
         assertThat(state.at("/points/1/value/values/noise").asDouble()).isEqualTo(71.3);
         assertThat(state.at("/points/2/sampleValue/quality").asText()).isEqualTo("WARMUP_UNKNOWN");
         assertThat(state.at("/points/2/sampleValue/values/infrared_temperature").isNull()).isTrue();
+        assertThat(state.at("/points/2/sampleValue/measurements/infrared_temperature/observedValue").asDouble()).isEqualTo(20.0);
         String cycle=state.at("/points/0/sampleValue/cycleId").asText();assertThat(state.at("/points/1/sampleValue/cycleId").asText()).isEqualTo(cycle);assertThat(state.at("/points/2/sampleValue/cycleId").asText()).isEqualTo(cycle);
         buffer.flush();await(()->jdbc.queryForObject("select count(*) from wcs_telemetry_cycle where gateway_id=? and cycle_id=?",Long.class,gateway,cycle)>0);var history=ok("/telemetry/history",Map.of("gatewayId",gateway,"limit",10));
         assertThat(history.at("/rows/0/cycle_id").asText()).isEqualTo(cycle);assertThat(history.at("/rows/0/measurements")).hasSize(12);

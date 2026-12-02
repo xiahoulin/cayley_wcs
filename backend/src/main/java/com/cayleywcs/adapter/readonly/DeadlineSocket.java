@@ -4,12 +4,16 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/** One in-flight request, an absolute deadline, and fresh TCP generation after any failure. */
+/** One in-flight request with an absolute deadline for a complete frame. */
 public final class DeadlineSocket implements AutoCloseable {
+    private static final class IdleReplyTimeout extends SocketTimeoutException {
+        IdleReplyTimeout() { super("no response frame before deadline"); }
+    }
     private static final ScheduledExecutorService DEADLINES = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("readonly-io-deadline").factory());
     private final DeviceEndpoints.Endpoint endpoint;
@@ -29,31 +33,65 @@ public final class DeadlineSocket implements AutoCloseable {
     }
     @FunctionalInterface public interface Reply<T> { T read(Reader reader) throws IOException; }
     public synchronized <T> T exchange(byte[] request, Reply<T> reply) throws IOException {
+        return exchange(request,com.cayleywcs.adapter.ExecutionStop.Write::send,reply);
+    }
+    public synchronized <T> T exchange(byte[] request, com.cayleywcs.adapter.ExecutionStop.Dispatch dispatch, Reply<T> reply) throws IOException {
+        return exchange(request, dispatch, reply, false);
+    }
+
+    /** A framed protocol may continue after timing out before the first byte of a reply. */
+    public synchronized <T> T exchangeFramed(byte[] request, Reply<T> reply) throws IOException {
+        return exchange(request, com.cayleywcs.adapter.ExecutionStop.Write::send, reply, true);
+    }
+
+    private <T> T exchange(byte[] request, com.cayleywcs.adapter.ExecutionStop.Dispatch dispatch, Reply<T> reply,
+            boolean keepIdleTimeout) throws IOException {
         connect();
         Socket active = socket;
-        var deadline = DEADLINES.schedule(() -> closeSocket(active), endpoint.timeoutMs(), TimeUnit.MILLISECONDS);
         long expires = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(endpoint.timeoutMs());
+        var deadline = DEADLINES.schedule(() -> closeSocket(active), endpoint.timeoutMs(), TimeUnit.MILLISECONDS);
         try {
             if (terminated) throw new IOException("session stopped");
-            active.getOutputStream().write(request);
-            T result = reply.read(length -> {
-                byte[] data = new byte[length]; int offset = 0;
-                while (offset < length) {
-                    long remaining = expires - System.nanoTime();
-                    if (remaining <= 0) throw new java.net.SocketTimeoutException("absolute response deadline");
-                    active.setSoTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
-                    int count = active.getInputStream().read(data, offset, length - offset);
-                    if (count < 0) throw new EOFException("incomplete response");
-                    offset += count;
+            dispatch.send(()->active.getOutputStream().write(request));
+            if (keepIdleTimeout) deadline.cancel(false); // Keep the write deadline. Read waits use the same absolute budget.
+            T result = reply.read(new Reader() {
+                @Override public byte[] read(int length) throws IOException {
+                    return readBytes(active, length, expires, false);
                 }
-                return data;
+                @Override public byte[] readFrameHeader(int length) throws IOException {
+                    return readBytes(active, length, expires, keepIdleTimeout);
+                }
             });
-            if (System.nanoTime() >= expires) throw new java.net.SocketTimeoutException("absolute response deadline");
+            if (System.nanoTime() >= expires) throw new SocketTimeoutException("absolute response deadline");
             return result;
-        } catch (IOException | RuntimeException ex) { close(); throw ex; }
+        } catch (IdleReplyTimeout ex) { throw ex; }
+        catch (IOException | RuntimeException ex) { close(); throw ex; }
         finally { deadline.cancel(false); }
     }
-    @FunctionalInterface public interface Reader { byte[] read(int length) throws IOException; }
+
+    private static byte[] readBytes(Socket socket, int length, long expires, boolean allowIdle) throws IOException {
+        byte[] data = new byte[length];
+        int offset = 0;
+        try {
+            while (offset < length) {
+                long remaining = expires - System.nanoTime();
+                if (remaining <= 0) throw new SocketTimeoutException("absolute response deadline");
+                socket.setSoTimeout((int) ((remaining + 999_999) / 1_000_000));
+                int count = socket.getInputStream().read(data, offset, length - offset);
+                if (count < 0) throw new EOFException("incomplete response");
+                offset += count;
+            }
+            return data;
+        } catch (SocketTimeoutException ex) {
+            if (allowIdle && offset == 0) throw new IdleReplyTimeout();
+            throw ex;
+        }
+    }
+
+    @FunctionalInterface public interface Reader {
+        byte[] read(int length) throws IOException;
+        default byte[] readFrameHeader(int length) throws IOException { return read(length); }
+    }
     @Override public void close() { Socket active = socket; socket = null; closeSocket(active); }
     public void shutdown() { terminated = true; close(); }
     private static void closeSocket(Socket active) {

@@ -7,12 +7,16 @@ import {post} from '../api/client'
 import {parsePointObject} from '../utils/pointJson'
 import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
 import {stationInput,stationInputText} from '../program/stationInput'
-import {rememberedDirectory,rememberDirectory,pickLocalDirectory,allowDirectoryWrite,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
+import {liftHeightInput,liftHeightInputText,liftHeightMaxMm,liftHeightProtocolMax} from '../program/liftHeightInput'
+import {rememberedDirectory,rememberDirectory,pickLocalDirectory,directoryAllowsWrite,waitForDirectoryAccess,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
 const route=useRoute()
 const programs=ref<Program[]>([]),catalog=ref<Catalog[]>([])
 const fresh=():Program=>({id:'',name:'新程序',directory:'',definition:{nodes:[]}})
-const program=ref<Program>(fresh()),selected=ref<ProgramNode>(makeNode('PROTOCOL')),run=ref<Run>(),error=ref(''),notice=ref(''),dirty=ref(false),busy=ref(false)
+const program=ref<Program>(fresh()),selected=ref<ProgramNode>(makeNode('PROTOCOL')),run=ref<Run>(),error=ref(''),dirty=ref(false),busy=ref(false)
+const notice=ref<{text:string;tone:'notice'|'error'|'warning'|'info'}>()
 const localDirectory=shallowRef<LocalDirectory|null>(null),directoryLoading=ref(false)
+const directoryWritable=ref(false)
+const directoryAccess=shallowRef<AbortController|null>(null)
 const localPath=computed(()=>localDirectory.value?`${localDirectory.value.name}/${program.value.name}/`:'未选择本机保存目录')
 const nodeType=ref('PROTOCOL'),placement=ref('root'),anchor=ref(''),inputText=ref('{}'),outputText=ref('{}'),valueText=ref('0'),fields=ref<Record<string,string>>({}),completionText=ref('{}')
 const types=['PROTOCOL','SET','IF','ELSEIF','ELSE','WHILE','WAIT','REPEAT','CALL','SCRIPT','BLOCK']
@@ -21,7 +25,8 @@ const rows=computed(()=>flatten(program.value.definition.nodes))
 const selectedInTree=computed(()=>rows.value.some(r=>r.node===selected.value))
 const inFlight=computed(()=>!!run.value&&!terminal(run.value.state))
 function matchesProtocol(p:Catalog,n:ProgramNode){return p.revision_id===n.revisionId || !!n.revisionId && !!p.revision_ids?.includes(n.revisionId)}
-const chosen=computed(()=>catalog.value.find(p=>p.app_id===selected.value?.appId&&matchesProtocol(p,selected.value)))
+function protocolFor(n:ProgramNode){return catalog.value.find(p=>p.app_id===n.appId&&matchesProtocol(p,n))}
+const chosen=computed(()=>protocolFor(selected.value))
 const appChoices=computed(()=>[...new Map(catalog.value.filter(p=>!p.merged_into_app_id||p.app_id===selected.value?.appId).map(p=>[p.app_id,{id:p.app_id,name:p.app_name}])).values()])
 const appProtocols=computed(()=>catalog.value.filter(p=>p.app_id===selected.value?.appId))
 const operationSchema=computed(()=>chosen.value?.operation_schemas?.[selected.value?.operation||'execute'])
@@ -29,34 +34,77 @@ const inputFields=computed(()=>operationSchema.value?.inputs||chosen.value?.inpu
 const outputFields=computed(()=>operationSchema.value?.outputs||chosen.value?.outputs||[])
 const completionFields=computed(()=>operationSchema.value?.completion_outputs||[])
 const unsupportedOutputs=computed(()=>Object.keys(selected.value?.outputs||{}).filter(key=>!outputFields.value.some(f=>f.field_name===key)))
-const states:Record<string,string>={running:'运行中',waiting_application:'等待应用',waiting_navigation:'等待导航到站',pausing:'正在暂停',paused:'已暂停',stopping:'正在停止',completed:'已完成',failed:'失败',cancelled:'已停止',interrupted:'服务中断'}
+const states:Record<string,string>={running:'运行中',waiting_application:'等待应用',waiting_navigation:'等待导航到站',pausing:'正在暂停',paused:'已暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止',completed:'已完成',failed:'失败',cancelled:'已停止',interrupted:'服务中断'}
+function showRunNotice(current:Run) {
+  const {state,message}=current
+  if(state==='completed') {
+    notice.value={text:'程序已完成',tone:'notice'}
+  } else if(terminal(state)) {
+    notice.value={
+      text:message?`${states[state]}：${message}`:states[state]!,
+      tone:state==='cancelled'?'warning':'error',
+    }
+  } else {
+    notice.value={text:'程序已开始',tone:'info'}
+  }
+}
+const pausableStates=['paused','pausing','pause_unconfirmed']
 const fail=(e:unknown)=>{error.value=e instanceof Error?e.message:String(e)}
-function navigationStation(field:string,n=selected.value){return field==='nav_station' && catalog.value.some(p=>p.app_id===n?.appId && matchesProtocol(p,n) && p.function_api===3051)}
-function fieldText(field:string,value:unknown,n=selected.value){return navigationStation(field,n)?stationInputText(value):bindingText(value)}
+function navigationStation(field:string,n=selected.value){return catalog.value.some(p=>p.app_id===n?.appId && matchesProtocol(p,n) && (field==='nav_station' && p.function_api===3051 || field==='station' && p.adapter_type==='robot_manager'))}
+function hasLiftHeight(n:ProgramNode) {
+  const protocol=protocolFor(n)
+  return protocol?.adapter_type==='robot_manager' && n.operation==='execute' &&
+    protocol.inputs?.some(field=>field.field_name==='height' && field.address==='rm:lift/height')
+}
+const liftHeightExpression=computed(()=>fields.value.height?.startsWith('=')?fields.value.height:'')
+function fieldText(field:string,value:unknown,n=selected.value){
+  if(field==='height' && hasLiftHeight(n))return liftHeightInputText(value)
+  return navigationStation(field,n)?stationInputText(value):bindingText(value)
+}
 function outputPlaceholder(field:string){const names:Record<string,string>={ret_code:'navCode',err_msg:'navMessage',current_station:'currentStation',target_id:'targetStation'};return `例如 task.${names[field]||field}（留空不映射）`}
 function object(text:string){return parsePointObject(text)}
 function outputs(text=outputText.value){const map=object(text);if(Object.values(map).some(v=>typeof v!=='string'))throw new Error('输出映射的值必须是 task.name 或 system.name 字符串');return map as Record<string,string>}
-function applyDraft(){const n=selected.value;if(!n)return
+function applyDraft(requireHeight=false){const n=selected.value;if(!n)return
   if(n.type==='SET')n.value=binding(valueText.value)
   if(n.type==='CALL'){n.inputs=object(inputText.value);n.outputs=outputs()}
-  if(n.type==='PROTOCOL'){n.inputs=n.operation==='read'?{}:Object.fromEntries(Object.entries(fields.value).filter(([,v])=>v.trim()!=='').map(([k,v])=>[k,navigationStation(k,n)?stationInput(v):binding(v)]));n.outputs=outputs();n.completionOutputs=outputs(completionText.value)}
+  if(n.type==='PROTOCOL'){
+    const lift=hasLiftHeight(n)
+    const inputs=n.operation==='read'?{}:Object.fromEntries(Object.entries(fields.value)
+      .filter(([field,text])=>text.trim()!=='' || lift && field==='height' && n.inputs?.height!==undefined)
+      .map(([field,text])=>{
+        if(lift && field==='height')return [field,liftHeightInput(text,n.inputs?.height)]
+        return [field,navigationStation(field,n)?stationInput(text):binding(text)]
+      }))
+    if(lift && requireHeight && inputs.height===undefined)liftHeightInput('',undefined)
+    n.inputs=inputs
+    n.outputs=outputs()
+    n.completionOutputs=outputs(completionText.value)
+  }
 }
 function select(n:ProgramNode){try{if(selectedInTree.value)applyDraft();selected.value=n;nodeType.value=n?.type||nodeType.value;inputText.value=pretty(n?.inputs||{});outputText.value=pretty(n?.outputs||{});completionText.value=pretty(n?.completionOutputs||{});valueText.value=bindingText(n?.value??0);fields.value=Object.fromEntries(Object.entries(n?.inputs||{}).map(([k,v])=>[k,fieldText(k,v,n)]))}catch(e){fail(e)}}
 
 function beginDraft(){try{applyDraft();select(makeNode(nodeType.value))}catch(e){fail(e)}}
 async function choose(id:string){
   if(dirty.value&&!await confirmAction('放弃当前未保存的修改？'))return
-  program.value=id?structuredClone(toRaw(programs.value.find(p=>p.id===id)!)):fresh();run.value=undefined;anchor.value='';collapsed.value=new Set();dirty.value=false;error.value='';notice.value=''
+  program.value=id?structuredClone(toRaw(programs.value.find(p=>p.id===id)!)):fresh();run.value=undefined;anchor.value='';collapsed.value=new Set();dirty.value=false;error.value='';notice.value=undefined
   selected.value=makeNode('PROTOCOL');nodeType.value='PROTOCOL';select(selected.value)
   localStorage.setItem('wcs.program.selected',id)
-  localDirectory.value=null;directoryLoading.value=true
-  try{const directory=await rememberedDirectory(id);if(program.value.id===id)localDirectory.value=directory}
-  catch{if(program.value.id===id)notice.value='本机目录记录不可用，请重新选择保存目录。'}
+  localDirectory.value=null;directoryWritable.value=false;directoryLoading.value=true
+  try {
+    const directory = await rememberedDirectory(id)
+    if (program.value.id === id) {
+      localDirectory.value = directory
+      if (directory) void directoryAllowsWrite(directory).then(allowed => {
+        if (allowed && program.value.id === id && localDirectory.value === directory) directoryWritable.value = true
+      }).catch(() => { /* The Save button can reopen the directory picker. */ })
+    }
+  }
+  catch{if(program.value.id===id)notice.value={text:'本机目录记录不可用，请重新选择保存目录。',tone:'warning'}}
   finally{if(program.value.id===id)directoryLoading.value=false}
   if(id)try{const current=await post<Run|Record<string,never>>('/program/current',{programId:id});if(program.value.id===id&&current.id)run.value=current as Run}catch(e){fail(e)}
 }
 function selectTree(row:DisplayRow){if(row.referenced||inFlight.value)return;anchor.value=row.node.id;select(row.node)}
-function add(){try{error.value='';applyDraft();const source=selected.value,n=Object.assign(makeNode(nodeType.value),structuredClone(toRaw(source)),{id:crypto.randomUUID()})
+function add(){try{error.value='';applyDraft(true);const source=selected.value,n=Object.assign(makeNode(nodeType.value),structuredClone(toRaw(source)),{id:crypto.randomUUID()})
   const base=makeNode(nodeType.value);if(base.children)n.children=[];if(base.branches)n.branches=[]
   const s=rows.value.find(r=>r.node.id===anchor.value)?.node
   if(['ELSEIF','ELSE'].includes(n.type)){if(s?.type!=='IF')throw new Error('请在左侧选择 IF 节点，再添加分支');const branches=s.branches||(s.branches=[]);if(branches.some(b=>b.type==='ELSE'))throw new Error('ELSE 必须是最后一个分支');branches.push(n)}
@@ -75,15 +123,24 @@ function outputTarget(field:string,completion=false):string{try{return String(ob
 function changeOperation(){if(!selected.value)return;selected.value.inputs={};selected.value.outputs={};selected.value.completionOutputs={};fields.value=Object.fromEntries(inputFields.value.map(f=>[f.field_name,f.default_value==null?'':fieldText(f.field_name,f.default_value)]));outputText.value='{}';completionText.value='{}';dirty.value=true}
 
 async function load(){programs.value=await post<Program[]>('/program/list');catalog.value=await post<Catalog[]>('/program/protocols')}
+async function selectLocalDirectory(operation: () => Promise<LocalDirectory>) {
+  const controller = new AbortController()
+  directoryAccess.value = controller
+  try { return await waitForDirectoryAccess(operation, controller) }
+  finally { directoryAccess.value = null }
+}
+function cancelDirectoryAccess() { directoryAccess.value?.abort() }
+
 async function save(){
   if(busy.value||inFlight.value||directoryLoading.value)return
   let runtimeSaved=false,localSaved=false
   try{
     error.value='';program.value.name=localProjectName(program.value.name)
-    if(selectedInTree.value)applyDraft();validateRepeats(program.value.definition.nodes)
+    if(selectedInTree.value)applyDraft(true);validateRepeats(program.value.definition.nodes)
     busy.value=true
-    if(!localDirectory.value)localDirectory.value=await pickLocalDirectory()
-    await allowDirectoryWrite(localDirectory.value)
+    const writable = directoryWritable.value ? localDirectory.value : null
+    localDirectory.value = writable ?? await selectLocalDirectory(pickLocalDirectory)
+    directoryWritable.value = true
     const selectedId=selected.value.id
     program.value=await post<Program>('/program/save',{...program.value,storage:'local'});runtimeSaved=true
     localStorage.setItem('wcs.program.selected',program.value.id)
@@ -91,17 +148,55 @@ async function save(){
     try{await rememberDirectory(program.value.id,localDirectory.value)}catch{reminder='；浏览器未能记住目录，下次保存需重新选择。'}
     const data=await post<{files:Record<string,string>}>('/program/project',{programId:program.value.id})
     const path=await writeLocalProject(localDirectory.value,program.value.name,program.value.id,data.files)
-    localSaved=true;dirty.value=false;notice.value=`工程已保存到本机：${path}（program.js、steps.xml）${reminder}`
+    localSaved=true;dirty.value=false
+    notice.value={text:`工程已保存到本机：${path}（program.js、steps.xml）${reminder}`,tone:reminder?'warning':'notice'}
     await load();select(rows.value.find(r=>r.node.id===selectedId)?.node||makeNode(nodeType.value))
   }catch(e){
+    if (e instanceof DOMException && e.name === 'NotAllowedError') directoryWritable.value = false
     if(runtimeSaved&&!localSaved){dirty.value=true;error.value='后台运行副本已保存，但本机工程保存失败：'+(e instanceof Error?e.message:String(e))+' 请重试保存。'}
     else if(!isPickerCancelled(e))fail(e)
   }finally{busy.value=false}
 }
-async function start(){try{error.value='';if(dirty.value||!program.value.id)throw new Error('请先保存工程');busy.value=true;const r=await post<Run>('/program/start',{programId:program.value.id,requestId:crypto.randomUUID()});run.value=await post<Run>('/program/detail',{runId:r.id});notice.value=terminal(run.value.state)?(run.value.state==='completed'?'程序已完成':run.value.message||'程序已结束'):'程序已开始';await poll()}catch(e){fail(e)}finally{busy.value=false}}
-async function control(action:string){try{if(run.value){await post('/program/control',{runId:run.value.id,action});await poll()}}catch(e){fail(e)}}
+async function start() {
+  try {
+    error.value=''
+    if(dirty.value||!program.value.id)throw new Error('请先保存工程')
+    busy.value=true
+    notice.value=undefined
+    const r=await post<Run>('/program/start',{programId:program.value.id,requestId:crypto.randomUUID()})
+    run.value=await post<Run>('/program/detail',{runId:r.id})
+    showRunNotice(run.value)
+    await poll()
+  } catch(e) {
+    fail(e)
+  } finally {
+    busy.value=false
+  }
+}
+const controlPending=ref(false)
+async function control(action:string){
+  if(!run.value||controlPending.value)return
+  controlPending.value=true
+  try{await post('/program/control',{runId:run.value.id,action});await poll()}
+  catch(e){fail(e)}finally{controlPending.value=false}
+}
 let timer:ReturnType<typeof setInterval>|undefined,polling=false
-async function poll(){if(polling||!run.value||terminal(run.value.state))return;polling=true;const id=run.value.id;try{const previous=run.value,next=await post<Run>('/program/detail',{runId:id});if(run.value?.id===id){run.value=next;if(next.state!==previous.state&&terminal(next.state))notice.value=next.state==='completed'?'程序已完成':`${states[next.state]}：${next.message||''}`}}catch(e){fail(e)}finally{polling=false}}
+async function poll() {
+  if(polling||!run.value||terminal(run.value.state))return
+  polling=true
+  const id=run.value.id
+  try {
+    const next=await post<Run>('/program/detail',{runId:id})
+    if(run.value?.id===id) {
+      run.value=next
+      if(terminal(next.state))showRunNotice(next)
+    }
+  } catch(e) {
+    fail(e)
+  } finally {
+    polling=false
+  }
+}
 interface DisplayRow{node:ProgramNode;depth:number;key:string;parents:string[];stack:string[];referenced:boolean;hasChildren:boolean}
 const collapsed=ref(new Set<string>())
 const treeRows=computed(()=>{
@@ -122,8 +217,10 @@ async function browse(){
   if(busy.value||inFlight.value||directoryLoading.value)return
   busy.value=true;error.value=''
   try{
-    localDirectory.value=await pickLocalDirectory(localDirectory.value);dirty.value=true
-    if(program.value.id)try{await rememberDirectory(program.value.id,localDirectory.value)}catch{notice.value='目录已选择，本次可保存；浏览器未能记住目录。'}
+    localDirectory.value=await selectLocalDirectory(() => pickLocalDirectory(directoryWritable.value ? localDirectory.value : null))
+    directoryWritable.value = true
+    dirty.value=true
+    if(program.value.id)try{await rememberDirectory(program.value.id,localDirectory.value)}catch{notice.value={text:'目录已选择，本次可保存；浏览器未能记住目录。',tone:'warning'}}
   }catch(e){if(!isPickerCancelled(e))fail(e)}finally{busy.value=false}
 }
 const fileInput=ref<HTMLInputElement>(),folderInput=ref<HTMLInputElement>(),source=ref(''),sourceOpen=ref(false)
@@ -133,7 +230,7 @@ async function importProject(event:Event){const input=event.target as HTMLInputE
   try{error.value='';if(dirty.value&&!await confirmAction('放弃当前未保存修改并导入工程？'))return;busy.value=true;let body:Record<string,unknown>={directory:program.value.directory||''}
     if(files.length===1&&files[0]!.name.toLowerCase().endsWith('.zip')){body.archive=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]||'');reader.onerror=reject;reader.readAsDataURL(files[0]!)})}
     else body.files=await Promise.all(files.map(async f=>({path:f.webkitRelativePath||f.name,content:await f.text()})))
-    const imported=await post<Program>('/program/import',body);dirty.value=false;await load();await choose(imported.id);notice.value='工程导入完成，步骤已显示在左侧程序树';importDialog.value=false
+    const imported=await post<Program>('/program/import',body);dirty.value=false;await load();await choose(imported.id);notice.value={text:'工程导入完成，步骤已显示在左侧程序树',tone:'notice'};importDialog.value=false
   }catch(e){fail(e)}finally{busy.value=false;input.value=''}
 }
 const projectDialog=ref(false),importDialog=ref(false),mappingDialog=ref(false)
@@ -144,7 +241,7 @@ async function newProject(){await choose('');if(!program.value.id)projectDialog.
 const nodeIcons:Record<string,string>={SET:'task/imgFrame16',REPEAT:'task/imgFrame18',PROTOCOL:'task/imgFrame19',WAIT:'task/imgFrame20',IF:'task/imgFrame21',ELSEIF:'task/imgFrame21',WHILE:'task/imgFrame18',CALL:'task/imgFrame22',ELSE:'task/imgFrame23',SCRIPT:'task/imgFrame24',BLOCK:'task/imgFrame22'}
 function nodeSummary(n:ProgramNode){
  if(n.type==='REPEAT')return repeatModeOf(n)==='forever'?'一直重复':repeatModeOf(n)==='count'?'重复 '+repeatCountOf(n)+' 次':'旧条件循环'
- if(n.type==='PROTOCOL'){const p=catalog.value.find(p=>p.app_id===n.appId&&matchesProtocol(p,n));return (p?.app_name||'待选应用')+' → '+(n.inputs?.nav_station?stationInputText(n.inputs.nav_station):p?.protocol_name||'待选协议')}
+ if(n.type==='PROTOCOL'){const p=catalog.value.find(p=>p.app_id===n.appId&&matchesProtocol(p,n));return (p?.app_name||'待选应用')+' → '+((n.inputs?.nav_station??n.inputs?.station)?stationInputText(n.inputs.nav_station??n.inputs.station):p?.protocol_name||'待选协议')}
  if(n.type==='SET')return (n.target||'task.value')+' = '+bindingText(n.value)
  if(n.type==='CALL')return n.programId?'子程序 / '+(programs.value.find(p=>p.id===n.programId)?.name||'未找到'):'内嵌子程序'
  if(n.type==='SCRIPT')return n.script?.split('\n').find(l=>l.trim()&&!l.trim().startsWith('//'))||'JS 语句块'
@@ -157,12 +254,16 @@ function iteration(row:DisplayRow){const e=eventFor(row,'iteration');return (e?.
 const stepNumber=computed(()=>{const i=treeRows.value.findIndex(r=>!r.referenced&&r.node===selected.value);return i>=0?String(i+1).padStart(2,'0'):'新节点'})
 watch(()=>route.path==='/task'?route.query.programId:undefined,id=>{if(id&&id!==program.value.id&&programs.value.some(p=>p.id===id))void choose(String(id))})
 onMounted(async()=>{try{await load();const last=localStorage.getItem('wcs.program.selected');const requested=String(route.query.programId||last||'');if(requested&&programs.value.some(p=>p.id===requested))await choose(requested);timer=setInterval(poll,400)}catch(e){fail(e)}})
-onUnmounted(()=>clearInterval(timer))
+onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
 </script>
 <template>
 <div class="page">
   <p v-if="error" role="alert" class="error message">{{error}} <button @click="error=''">关闭</button></p>
-  <p v-if="notice&&!dirty" role="status" class="notice message">{{notice}}</p>
+  <p v-if="directoryAccess" role="status" class="info message">
+    请在浏览器的文件夹选择窗口中确认本机保存目录。
+    <button type="button" @click="cancelDirectoryAccess">取消等待</button>
+  </p>
+  <p v-if="notice&&!dirty" :role="notice.tone==='error'?'alert':'status'" class="message" :class="notice.tone">{{notice.text}}</p>
   <section class="project-bar panel" aria-label="工程文件">
     <DesignIcon name="task/imgFrame14" />
     <select class="program-picker" aria-label="打开程序" :value="program.id" :disabled="busy||inFlight" @change="choose(($event.target as HTMLSelectElement).value)"><option value="">选择程序 / 新工程</option><option v-for="p in programs" :key="p.id" :value="p.id">{{p.name}}</option></select>
@@ -177,12 +278,12 @@ onUnmounted(()=>clearInterval(timer))
       <div class="tree-heading"><DesignIcon name="task/imgFrame1" /><strong>程序步骤</strong><span class="spacer"/><button aria-label="展开全部" @click="collapsed=new Set()">展开全部</button><button aria-label="折叠全部" @click="collapsed=new Set(treeRows.filter(r=>r.hasChildren).map(r=>r.key))">折叠全部</button></div>
       <div class="tree-program"><strong>{{program.name}}</strong><span :class="['tag',dirty?'warn':inFlight?'info':'info']">{{!program.id?'新工程':dirty?'未保存':inFlight?states[run!.state]:'已保存'}}</span><small v-if="run&&!dirty">{{run.message}}</small></div>
       <div class="tree-scroll" role="tree" aria-label="程序步骤">
-        <div v-for="r in visibleRows" :key="r.key" class="tree-row" :class="{selected:!r.referenced&&anchor===r.node.id,current:current(r)&&inFlight,paused:current(r)&&['paused','pausing'].includes(run?.state||''),failed:current(r)&&run?.state==='failed',completed:completed(r)}" role="treeitem" :aria-level="r.depth+1" :aria-expanded="r.hasChildren?!collapsed.has(r.key):undefined" :aria-current="current(r)?'step':undefined">
+        <div v-for="r in visibleRows" :key="r.key" class="tree-row" :class="{selected:!r.referenced&&anchor===r.node.id,current:current(r)&&inFlight,paused:current(r)&&pausableStates.includes(run?.state||''),failed:current(r)&&run?.state==='failed',completed:completed(r)}" role="treeitem" :aria-level="r.depth+1" :aria-expanded="r.hasChildren?!collapsed.has(r.key):undefined" :aria-current="current(r)?'step':undefined">
           <span class="step-number">{{String(treeRows.findIndex(row=>row.key===r.key)+1).padStart(2,'0')}}</span>
           <span v-if="r.depth" class="tree-guides" :style="{width:r.depth*22+'px'}" aria-hidden="true"><i v-for="d in r.depth" :key="d" /></span>
           <button class="fold" :aria-label="(collapsed.has(r.key)?'展开 ':'折叠 ')+(r.node.label||r.node.type)" :disabled="!r.hasChildren" @click="toggle(r.key)"><DesignIcon :name="r.hasChildren&&!collapsed.has(r.key)?'task/imgFrame17':'task/imgFrame15'" /></button>
           <button class="node" :disabled="inFlight||r.referenced" @click="selectTree(r)"><span class="node-icon" :class="r.node.type.toLowerCase()"><DesignIcon :name="nodeIcons[r.node.type]||'task/imgFrame22'" /></span><span class="node-copy"><span class="node-label">{{r.node.label||typeNames[r.node.type]}}</span><small><span class="node-type">{{r.node.type}}</span> · {{nodeSummary(r.node)}}</small></span></button>
-          <span v-if="current(r)&&inFlight" class="step-badge"><DesignIcon :name="run?.state==='paused'?'running/imgFrame33':'running/imgFrame21'" />{{run?.state==='paused'?'已暂停':run?.state==='waiting_navigation'?'等待到站':'当前执行'}}</span><span v-else-if="current(r)&&run?.state==='failed'" class="tag err">失败</span><DesignIcon v-else-if="completed(r)" name="task/imgFrame27" /><span v-if="r.node.type==='REPEAT'&&iteration(r)" class="tag info">{{iteration(r)}} / {{repeatModeOf(r.node)==='forever'?'∞':repeatCountOf(r.node)}}</span>
+          <span v-if="current(r)&&inFlight" class="step-badge"><DesignIcon :name="run?.state==='paused'?'running/imgFrame33':'running/imgFrame21'" />{{run?.state==='running'?'当前执行':states[run?.state||'']||'当前执行'}}</span><span v-else-if="current(r)&&run?.state==='failed'" class="tag err">失败</span><span v-else-if="current(r)&&run?.state==='cancelled'" class="tag warn">已停止</span><DesignIcon v-else-if="completed(r)" name="task/imgFrame27" /><span v-if="r.node.type==='REPEAT'&&iteration(r)" class="tag info">{{iteration(r)}} / {{repeatModeOf(r.node)==='forever'?'∞':repeatCountOf(r.node)}}</span>
 
         </div>
         <div v-if="!visibleRows.length" class="empty"><strong>程序中还没有步骤</strong><p>在右侧选择节点类型，填写内容后点击“添加节点”。</p></div>
@@ -202,8 +303,26 @@ onUnmounted(()=>clearInterval(timer))
 <p v-else-if="operationSchema">执行方式：{{operationSchema.label}}</p>
 <p v-if="operationSchema" class="muted">{{operationSchema.description}}</p><p v-if="unsupportedOutputs.length" class="error">此操作不再支持旧输出 {{unsupportedOutputs.join(', ')}}。<button @click="changeOperation">重置输入与输出映射</button></p>
 <p v-if="chosen?.function_api===3051" class="muted">直接填写站点，例如 AP0，无需引号或 JSON；系统自动生成导航请求。也可填写 =task.station 引用任务参数。</p>
-<p v-else-if="selected.operation==='execute'" class="muted">输入 JSON 字面量，表达式以 = 开头，例如 =task.station。</p>
-<template v-if="selected.operation==='execute'"><label v-for="f in inputFields" :key="f.field_name">{{navigationStation(f.field_name)?'目标站点':`${f.field_name} · ${f.logical_type}`}} {{f.required?'*':''}}<input v-model="fields[f.field_name]" :aria-label="navigationStation(f.field_name)?'目标站点':f.field_name" :placeholder="navigationStation(f.field_name)?'例如 AP0，或 =task.station':'JSON 或 =表达式'"><small v-if="navigationStation(f.field_name)">填写当前地图中的站点 ID，保留大小写。</small><small v-else-if="f.constraints">{{pretty(f.constraints)}}</small></label></template>
+<p v-else-if="selected.operation==='execute' && !hasLiftHeight(selected)" class="muted">输入 JSON 字面量，表达式以 = 开头，例如 =task.station。</p>
+<template v-if="selected.operation==='execute'">
+  <label v-for="f in inputFields" :key="f.field_name">
+    <template v-if="f.field_name==='height' && hasLiftHeight(selected)">
+      <span>高度(mm){{f.required?' *':''}}</span>
+      <input aria-label="高度(mm)" aria-describedby="lift-height-range" type="number" inputmode="decimal"
+        min="0" :max="liftHeightMaxMm" step="any" :required="f.required&&!liftHeightExpression"
+        placeholder="0–60" :value="liftHeightExpression?'':fields.height"
+        @input="fields.height=($event.target as HTMLInputElement).value">
+      <small id="lift-height-range">最高 {{liftHeightMaxMm}} mm（协议值 {{liftHeightProtocolMax}}）。</small>
+      <small v-if="liftHeightExpression">原高度表达式 {{liftHeightExpression}}。填写数字后使用固定高度。</small>
+    </template>
+    <template v-else>
+      {{navigationStation(f.field_name)?'目标站点':`${f.field_name} · ${f.logical_type}`}} {{f.required?'*':''}}
+      <input v-model="fields[f.field_name]" :aria-label="navigationStation(f.field_name)?'目标站点':f.field_name" :placeholder="navigationStation(f.field_name)?'例如 AP0，或 =task.station':'JSON 或 =表达式'">
+      <small v-if="navigationStation(f.field_name)">填写当前地图中的站点 ID，保留大小写。</small>
+      <small v-else-if="f.constraints">{{pretty(f.constraints)}}</small>
+    </template>
+  </label>
+</template>
 <button type="button" class="mapping-button" :disabled="!chosen" @click="mappingDialog=true">超时设置与返回值映射 ›</button><p v-if="selected.completionOutputs?.arrived" class="muted">节点完成 / arrived → {{selected.completionOutputs.arrived}}</p></template>
 <p v-if="selected.resultSources" class="muted">此节点由旧组合状态读取迁移而来，依次执行独立查询，再按原字段汇总结果和参数映射。</p>
 <template v-if="selected.type==='SET'"><label>目标<input v-model="selected.target" placeholder="task.name / system.name"></label><label>值<textarea v-model="valueText" placeholder="JSON 或 =表达式"/></label></template>
@@ -215,8 +334,8 @@ onUnmounted(()=>clearInterval(timer))
       <div class="editor-actions">
         <div class="insert-row"><label>插入位置<select aria-label="插入位置" v-model="placement" :disabled="inFlight"><option value="root">根节点末尾</option><option value="child">选中节点的子节点</option><option value="after">选中节点之后</option></select></label><button class="primary" :disabled="inFlight||busy" @click="add">添加节点</button></div>
         <div class="move-row"><span class="muted">{{anchor?'左侧已选中节点':'先在左侧选择要调整的节点'}}</span><button :disabled="!selectedInTree||inFlight" @click="move(-1)"><DesignIcon name="task/imgFrame29" />上移</button><button :disabled="!selectedInTree||inFlight" @click="move(1)"><DesignIcon name="task/imgFrame30" />下移</button><button class="danger" :disabled="!selectedInTree||inFlight" @click="remove">删除</button></div>
-        <div class="run-row"><button class="run-button accent" :disabled="busy||inFlight||dirty||!program.id" @click="start"><DesignIcon name="task/imgFrame31" />运行程序</button><template v-if="inFlight"><button :disabled="['paused','pausing','stopping'].includes(run!.state)" @click="control('pause')">暂停</button><button :disabled="!['paused','pausing'].includes(run!.state)" @click="control('resume')">恢复</button><button class="danger" @click="control('stop')">停止</button></template><strong v-if="run" :class="{error:run.state==='failed'}">{{states[run.state]||run.state}}</strong><small v-else class="muted">{{dirty?'保存工程后可运行':'运行进度直接显示在左侧程序树'}}</small></div>
-        <p v-if="run" class="run-message" :class="{error:run.state==='failed'}">{{run.message}}<span v-if="run.error_code&&run.error_code!=='0'">（{{run.error_source}}: {{run.error_code}}）</span></p>
+        <div class="run-row"><button class="run-button accent" :disabled="busy||inFlight||dirty||!program.id" @click="start"><DesignIcon name="task/imgFrame31" />运行程序</button><template v-if="inFlight"><button :disabled="controlPending||pausableStates.includes(run!.state)||['resuming','stopping'].includes(run!.state)" @click="control('pause')">暂停</button><button :disabled="controlPending||!pausableStates.includes(run!.state)" @click="control('resume')">恢复</button><button class="danger" :disabled="controlPending||run!.state==='stopping'" @click="control('stop')">{{run!.state==='stopping'?'停止中':'停止'}}</button></template><strong v-if="run" :class="{error:run.state==='failed'}">{{states[run.state]||run.state}}</strong><small v-else class="muted">{{dirty?'保存工程后可运行':'运行进度直接显示在左侧程序树'}}</small></div>
+        <p v-if="run" class="run-message" :class="{error:run.state==='failed'}">{{run.message}}<span v-if="run.error_code&&run.error_code!=='0'&&run.state!=='cancelled'">（{{run.error_source}}: {{run.error_code}}）</span></p>
       </div>
     </section>
   </div>
@@ -232,4 +351,6 @@ onUnmounted(()=>clearInterval(timer))
 </template>
 <style scoped>
 .page{display:flex;flex-direction:column;gap:14px;min-height:650px;height:calc(100dvh - 196px)}.page h3,.page p{margin:0}.panel{min-width:0}.project-bar{display:flex;align-items:center;gap:10px;padding:12px 16px;min-height:64px;flex-shrink:0}.program-picker{width:200px;min-width:120px;flex:none;height:38px;min-height:38px}.project-title{border:0;background:none;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;max-width:230px;justify-content:flex-end}.workspace{display:grid;grid-template-columns:minmax(300px,1.335fr) minmax(420px,1fr);gap:20px;flex:1;min-height:0}.tree-panel,.editor-panel{display:flex;flex-direction:column;min-height:0;overflow:hidden}.tree-heading{display:flex;align-items:center;gap:12px;padding:16px 16px 8px}.tree-heading strong{font-size:15px;font-weight:500}.tree-heading button{font-size:12px;padding:6px 10px}.tree-program{padding:8px 16px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.tree-program strong{font-size:13px;font-weight:500}.tree-program small{font-size:12px;color:var(--muted);width:100%}.tree-scroll{overflow:auto;flex:1;min-height:0;padding:0 16px 12px}.tree-row{display:flex;align-items:center;gap:8px;min-height:54px;margin:4px 0;border-radius:5px;padding:6px 8px;position:relative}.tree-row.selected{background:var(--selected)}.tree-row.current{background:var(--primary-soft);animation:stepPulse 1.6s ease-in-out infinite}.tree-row.paused{background:#fff4df;box-shadow:inset 3px 0 0 var(--accent);animation:none}.tree-row.failed{background:#fce9ed;box-shadow:inset 3px 0 0 var(--err)}.step-number{font-size:12px;color:#94a3b8;width:18px;flex:none}.tree-guides{display:flex;flex:none;align-self:stretch}.tree-guides i{width:22px;flex:none;border-left:1px solid var(--border)}.fold{border:0;padding:0;min-height:22px;width:12px;background:none;flex:none}.fold:disabled{opacity:.65;cursor:default}.node{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;padding:0;min-height:38px;background:none;text-align:left;justify-content:flex-start;white-space:normal;font-weight:400}.node:disabled{opacity:1;color:inherit;cursor:default}.node-icon{display:flex;align-items:center;justify-content:center;width:32px;height:32px;flex:none;border-radius:4px;background:var(--primary-soft)}.node-icon.repeat,.node-icon.if,.node-icon.elseif,.node-icon.else,.node-icon.while{background:#fff4df}.node-icon.wait{background:#fff5e7}.node-icon.call,.node-icon.script{background:#e9f4f7}.node-copy{display:grid;gap:2px;min-width:0;flex:1}.node-label{font-weight:500;line-height:20px;font-size:13px;overflow-wrap:anywhere}.node-copy small{font-size:12px;line-height:18px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.node-type{font-size:11px}.step-badge{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;color:var(--primary-text)}.tree-legend{margin:0 16px;padding:12px 0;border-top:1px solid var(--border);display:flex;gap:20px;font-size:12px;color:var(--muted)}.tree-legend>span{display:flex;align-items:center;gap:6px}.empty{padding:60px 24px;text-align:center;color:var(--muted)}.empty p{margin-top:12px}.editor-fields{flex:1;overflow:auto;border:0;margin:0;min-width:0;padding:16px 20px}.fields{display:flex;flex-direction:column;gap:12px}.fields label,.dialog label,.modal label.field{display:grid;gap:6px;font-size:13px;font-weight:500}.fields p,.fields small{font-size:12px;line-height:1.7;font-weight:400}.fields input,.fields select{font-weight:400}.fields textarea{min-height:100px}.fields .code{min-height:240px}.editor-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:0}.editor-heading strong{font-size:15px;font-weight:500}.editor-heading small{color:var(--muted)}.editor-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mapping-button{align-self:flex-start;margin-top:2px;font-size:12px}.repeat-options{display:flex;gap:8px}.editor-actions{padding:12px 20px 16px;display:grid;gap:10px;flex:none}.insert-row,.move-row,.run-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.insert-row{border-top:1px solid var(--border);padding-top:12px;align-items:flex-end}.insert-row label{display:grid;gap:6px;flex:1;font-size:13px}.insert-row select{min-width:0}.insert-row button{margin-bottom:2px}.move-row>span{display:none}.run-row{border-top:1px solid var(--border);padding-top:10px}.run-row small,.run-message{font-size:12px;color:var(--muted)}.run-row strong{font-size:12px;color:var(--primary-text)}.run-message{overflow-wrap:anywhere}.message{padding:10px 12px;font-size:13px;border-radius:4px;flex:none}.message.error{background:#fce9ed}.notice{background:#e8f5ef;color:var(--ok)}.error{color:var(--err)}.muted{color:var(--muted)}.hidden{display:none}.file-actions{display:flex;gap:8px}.dialog{display:flex;flex-direction:column;gap:16px}.dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.source-dialog{width:min(1100px,96vw);height:82dvh}.source-dialog textarea{flex:1;min-height:0;white-space:pre;resize:none;font:12px/1.8 Consolas,monospace;background:#1c2e3c;color:#eef7ff}.import-options{display:grid;gap:12px;margin:20px 0}.mapping-dialog{width:min(820px,96vw)}.mapping-dialog fieldset{border:0;padding:0;margin:0}@media(max-width:1200px){.project-bar{flex-wrap:wrap}.project-title{max-width:180px}.workspace{grid-template-columns:minmax(280px,1.1fr) minmax(380px,1fr)}.tree-heading{gap:8px}.tree-heading button{font-size:11px;padding:6px}.page{min-height:720px}}@media(max-width:950px){.workspace{grid-template-columns:1fr}.page{height:auto}.tree-panel{min-height:360px;max-height:60vh}.editor-fields{max-height:65vh}.editor-actions{position:sticky;bottom:0;background:white}.project-title{display:none}.project-bar>.spacer{display:none}}
+.message.info{background:var(--primary-soft);color:var(--primary-text)}
+.message.warning{background:#fff4df;color:var(--warn)}
 </style>

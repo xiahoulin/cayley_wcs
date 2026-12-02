@@ -6,6 +6,70 @@
 
 本地 `tmp/` 中的资料解析结果及临时工具依赖不入库；文档图片、字体（包括 WOFF2）由 Git LFS 管理，克隆后使用 `git lfs pull` 获取资源。
 
+## 传感器 SSE 推送与现场档案（2026-11-30）
+
+WCS 负责 DR164 采集，上位应用通过 [`POST /open/sensor/stream`](backend/src/main/java/com/cayleywcs/openapi/SensorStreamController.java) 订阅每轮全量快照。正常轮询目标周期为 2 秒，实际耗时取决于应答和重试。
+
+- 该路径从 [ApplicationTokenFilter](backend/src/main/java/com/cayleywcs/openapi/ApplicationTokenFilter.java) 的 JSON 信封中排除（信封会整段缓冲，流不 flush），令牌由控制器显式校验，`SecurityConfig` 同时放行 `/error`。
+- 帧格式：`event: ready`（可订阅网关、轮询间隔）→ `event: cycle`（`gatewayId/cycleId/startedAt/finishedAt/connectionState/quality/measurements`，`ambient` 为红外环境温度诊断值）→ 15 秒心跳注释帧。`measurements` 每项含 `value/unit/quality/raw/receivedAt`。
+- 推送由 [SensorStreamBroadcaster](backend/src/main/java/com/cayleywcs/telemetry/stream/SensorStreamBroadcaster.java) 完成：每订阅者 8 帧有界队列，满则丢最旧；单线程排空；断连即移除。不补发、不另建缓存——每帧是全量快照，丢帧由下一帧覆盖。
+- 授权：只读遥测按**应用级绑定**判定（[BindingService.isGranted](backend/src/main/java/com/cayleywcs/binding/impl/BindingServiceImpl.java)），可见网关为「自身或已授权应用」作为网关应用、归属车辆或旧传感器应用；连接建立时固化，改授权需重连。
+
+现场默认 FC03 档案采用振动 Unit 1 `0x003A×13`、噪声 Unit 2 `0x0000×1`、红外 Unit 3 `0x0000×2`。振动整帧连续 3 次失败时，已确认其他通道能应答或仅启用了振动通道，才切换到厂商手册的四段读法。红外档案默认 r1 目标温度和 −20～100 ℃，r0 环境温度为诊断值。[寄存器与兼容档案](backend/src/main/java/com/cayleywcs/telemetry/profile/SensorProfile.java)
+
+总线串行发送，帧间隔 120 ms，现场单帧超时 3000 ms。各通道先读一遍，之后重试失败帧，噪声取当轮三次成功读数的中位数。单帧未收到数据时按事务号隔离迟到应答，TCP 断开后退避 3–5 秒。通信失败记录空值和故障质量。全组连续 3 轮都未应答时进入通信中断状态。[轮询实现](backend/src/main/java/com/cayleywcs/telemetry/polling/SensorPollingService.java) · [现场协议与手册](docs/shared-sensor-gateway.md)
+
+状态设置和看板按通道读取最新观测，过期上限由轮询周期和单帧重试预算计算。红外在供电未知或预热阶段展示已收到的温度与质量，业务有效值保持为空。任务读取和 SSE 按完成轮次发布，12 个业务指标名与持久化表结构保持一致。[看板组件](frontend/src/components/StructuredSensorValue.vue) · [真实 TCP 回归](backend/src/test/java/com/cayleywcs/agv/SensorBusIntegrationTest.java)
+
+端点维护：新增 [`wcs_device_endpoint`](backend/src/main/java/db/migration/V37__device_endpoints_and_temperature_range.java)（`ref/host/port/timeout_ms`，唯一键含租户）与 [`/endpoint/list|save|delete|test`](backend/src/main/java/com/cayleywcs/device/endpoint/DeviceEndpointController.java)。[DeviceEndpoints](backend/src/main/java/com/cayleywcs/adapter/readonly/DeviceEndpoints.java) 改为**端点表优先、部署配置兜底**，租户由所属应用带出，不再维护 `<ref>.tenant-id`；V37 同时把红外下限从 `>= 0` 放宽到 `>= -50 ℃`（现场量程 -20~100 ℃）。
+
+现场只读探针为 [`SensorLiveReadTest`](backend/src/test/java/com/cayleywcs/agv/SensorLiveReadTest.java)。启用探针前先停止同一网关的轮询，确保一条总线只有一个主站在发请求。
+
+回归：`SensorProfileTest`/`SensorProfileFieldMapTest`/`SharedGatewayPointsTest`/`SensorBusIntegrationTest`/`SensorStreamIntegrationTest`/`DeviceEndpointsTest`/`ArchitectureConventionsTest`/`ReconcileAuthTest`/`ApplicationTokenIntegrationTest` 全绿（隔离库 `cayleywcs_test`）。采集档案页已加端点地址/端口/超时与「测试连通」，保存档案时先写端点再写网关。WMS 侧 [`CayleyWcsSensorStream`](../cayley_wms/backend/src/main/java/com/cayleywms/wcs/adapter/cayley/CayleyWcsSensorStream.java) 已按此接口订阅。实施计划与自审见 [`docs/plans/2026-11-30-sensor-sse-and-endpoint-plan.md`](docs/plans/2026-11-30-sensor-sse-and-endpoint-plan.md)。
+
+## 仙工导航暂停与恢复（2026-11-18）
+
+[协议适配器](backend/src/main/java/com/cayleywcs/adapter/ProtocolAdapter.java)通过 [ExecutionPause](backend/src/main/java/com/cayleywcs/adapter/ExecutionPause.java)声明动作的暂停与恢复能力。[仙工直连](backend/src/main/java/com/cayleywcs/adapter/seer/SeerTcpAdapter.java)和 [RM 适配器](backend/src/main/java/com/cayleywcs/adapter/rm/RobotManagerAdapter.java)支持导航。空数据区 `3001` 暂停当前任务。新鲜 `1020` 显示原路径处于状态 3，并且 `1005` 确认底盘停稳后，[任务树](frontend/src/views/TaskView.vue)显示「已暂停」。`3002` 继续原任务，经过到站确认后继续下一个步骤。参见[仙工 NetProtocol L v1.2.1 第 63–64 页](https://github.com/seer-robotics/Robokit_TCP_API_py/blob/master/robotkit-netprotocol-l-1.2.1.pdf#page=63)。
+
+[任务运行时](backend/src/main/java/com/cayleywcs/program/impl/ProgramServiceImpl.java)在暂停期间保留节点、参数和应用占用，冻结当前导航的到站计时。暂停或恢复的结果待确认时显示设备反馈，仍可请求恢复或停止。已确认结束的动作在当前步骤完成后暂停程序。顶升及未声明设备暂停能力的协议在当前动作结束后暂停程序。
+
+[任务编排](frontend/src/views/TaskView.vue)的 RM 顶升节点使用「高度(mm)」数字框，允许 0～60 mm，可输入小数。[高度转换](frontend/src/program/liftHeightInput.ts)在编辑界面与协议值之间换算，例如 60 mm 保存为 `height: 0.06`。打开已有工程时显示对应的毫米数。旧高度表达式在填写固定高度前继续生效。
+
+## 程序步骤停止（2026-11-18）
+
+任务编排顶部横幅按运行结果显示。执行失败和服务中断为红色，已停止为橙色，开始运行为蓝色，执行完成为绿色。[任务编排页面](frontend/src/views/TaskView.vue)
+
+任务编排点击「停止」后锁住当前步骤的后续下发。已下发的动作由适配器执行停止，在取得两次新鲜停稳反馈后结束程序、保留停止节点并解除占用。设备拒绝停止时显示原生错误码，停稳未确认时保留待核对记录。仅执行 JS、读取或等待应用的程序可以直接结束，等待中的程序不会取消其他程序当前的动作。
+
+- [停止契约与下发顺序](backend/src/main/java/com/cayleywcs/adapter/ExecutionStop.java)、[步骤执行](backend/src/main/java/com/cayleywcs/program/ProgramProtocolExecutor.java)、[运行控制](backend/src/main/java/com/cayleywcs/program/impl/ProgramServiceImpl.java)及[任务编排页面](frontend/src/views/TaskView.vue)共用停止结果。
+- [仙工直连](backend/src/main/java/com/cayleywcs/adapter/seer/SeerTcpAdapter.java)通过 [SRC 命令通道](backend/src/main/java/com/cayleywcs/adapter/seer/SeerNavigationSession.java)发送空数据区 `3003`，校验 `13003`。用 `1020`、`1005`、`1027` 确认导航终态、底盘和机构停稳，可在途中取消。`3003` 定义见[仙工 NetProtocol L v1.2.1 第 65 页](https://github.com/seer-robotics/Robokit_TCP_API_py/blob/master/robotkit-netprotocol-l-1.2.1.pdf#page=65)。[RM 适配器](backend/src/main/java/com/cayleywcs/adapter/rm/RobotManagerAdapter.java)使用辅助连接传递本次动作请求编号，由 RM 取消导航或顶升并确认停稳。
+- [通用适配器](backend/src/main/java/com/cayleywcs/adapter/AbstractProtocolAdapter.java)复用已发布协议上的 `cmd_Stop` 内部请求点位。按设备合同填写地址、原生类型和点位约束 `stop_value`。设备合同要求停止后写复位值时可填写 `stop_reset_value`，复位后再次确认停稳。[点位校验](backend/src/main/java/com/cayleywcs/protocol/contract/PointContractValidator.java)会校验配置及类型。协议需提供任务状态和故障反馈。设备未配置停止指令时，已下发动作的停止结果标为未确认。[内存仿真](backend/src/main/java/com/cayleywcs/adapter/sim/SimAdapter.java)内置停止行为。
+- 回归覆盖[真实 SRC 报文](backend/src/test/java/com/cayleywcs/agv/AgvNavigationIntegrationTest.java)、[HTTP 停止点位](backend/src/test/java/com/cayleywcs/adapter/PointMessageTransportTest.java)和[输送线程序停止](backend/src/test/java/com/cayleywcs/program/ProgramRuntimeIntegrationTest.java)。
+
+## 礁盘RM适配器（2026-11-17）
+
+历史运动占用已改为按**当前物理空闲**核对：直连曾去CP18、随后经RM或其他运动协议到AP0/AP12，不再要求回到CP18才能释放。新建[ExecutionIdleFeedback](backend/src/main/java/com/cayleywcs/adapter/ExecutionIdleFeedback.java)及`ProtocolAdapter.executionIdle()`统一只读抽象，[公共适配器](backend/src/main/java/com/cayleywcs/adapter/AbstractProtocolAdapter.java)复用各传输的状态/故障点位；[仙工](backend/src/main/java/com/cayleywcs/adapter/seer/SeerTcpAdapter.java)与[RM](backend/src/main/java/com/cayleywcs/adapter/rm/RobotManagerAdapter.java)按真实导航、速度及机构反馈实现。[ConnectionManager](backend/src/main/java/com/cayleywcs/connection/ConnectionManager.java)要求两次递增来源时间戳的有效空闲样本（间隔至少200ms，反馈最多6秒），订阅缓存不能冒充新采样。
+
+刚下发/刚超时的指令保留2秒受理观察期，避免用下发前的旧空闲反馈过早解锁。核对忽略`create_on`等动态诊断元数据，仍要求当前终态目标与当前位置一致；释放历史锁不会把旧目标当作本次到位。
+
+实施、回归、Docker保留校验及实车AP12空闲后退休旧CP18记录的证据见[跨协议历史占用核对](docs/deployments/2026-11-17-motion-idle-reconciliation.md)。
+
+[ProgramNavigationReconciler](backend/src/main/java/com/cayleywcs/program/ProgramNavigationReconciler.java)统一供程序与手动导航入口使用；[ProgramProtocolExecutor](backend/src/main/java/com/cayleywcs/program/ProgramProtocolExecutor.java)也为普通运动协议自动核对已结束运行的历史应用占用和执行记录。当前运行、在途/暂停状态、未停稳、故障、缺失/陈旧反馈和配置身份变化保持拦截。原失败结果保留，只退休旧锁，不重发旧动作、不把历史失败改成成功。仙工额外读取已确认的1027只读机构状态，顶升运动/急停/故障时禁止释放；1027不新增为对外业务协议，既有协议/任务映射保留。验证入口：[test_motion_idle.ps1](scripts/test_motion_idle.ps1)，使用独立PostgreSQL/Redis/MQTT并清理自己的容器。
+
+RM故障反馈显式标记`faults_known=false`时，[RobotManagerAdapter](backend/src/main/java/com/cayleywcs/adapter/rm/RobotManagerAdapter.java)将故障状态判为未知，避免不完整反馈被当成无故障；原有WCS应用故障字典及原仙工应用配置保持。新增定向回归见[RobotManagerPlatformConnectionTest](backend/src/test/java/com/cayleywcs/adapter/RobotManagerPlatformConnectionTest.java)。
+
+与RM统一精简[主布局](frontend/src/layout/MainLayout.vue)：全部业务页去掉重复页面标题、说明和页码区，直接展示功能操作；侧栏菜单、缓存标签页和编辑弹框标题保留。
+
+本次双系统更新、配置保留和后台浏览器验证见[部署记录](docs/deployments/2026-11-17-rm-faults-layout.md)。
+
+修复RM导航到位后因仙工回执附带`create_on`而报4225：RM保存完整原始回执，业务结果仅返回定义字段；WCS的[RmProtocolCatalog](backend/src/main/java/com/cayleywcs/adapter/rm/RmProtocolCatalog.java)在适配器边界投影响应，兼容旧RM记录及新增诊断信息。必填和类型校验保持，已有节点输入/返回映射及历史失败记录不改动。见[问题证据与验证](docs/deployments/2026-11-17-rm-action-response.md)。
+
+平台连接已与目标机器人状态解耦：仅HTTP发证、TCP认证和心跳决定WCS到RM的连接；通过RM的`status`读取已有设备状态，不在建连或WCS轮询中触发实车查询。AGV离线时平台仍显示通信正常，机器人连接单独展示，旧位置和故障反馈不标为有效；离线动作及任务显式读取返回`RM_DEVICE_OFFLINE`。连接配置统一为RM平台IPv4、HTTP/TCP端口及目标机器人ID，禁止使用容器名称。实现与验证见[平台连接/IP配置](docs/deployments/2026-11-17-rm-platform-connection.md)，新增[7项真实HTTP/TCP回归](backend/src/test/java/com/cayleywcs/adapter/RobotManagerPlatformConnectionTest.java)。
+
+新增 `robot_manager` 适配器及“礁盘AGV RM”应用，通过RM的HTTP令牌和TCP会话连接指定机器人，提供独立采集、导航、顶升协议。导航节点直接填写站点（如AP0），顶升按用户提供的6073报文限制原生高度0～0.06；两种动作均等待到位或原生错误。采集复用现有采集配置、点位展示和故障码解析。RM负责机器人动作互斥及不确定动作核对，结束的WCS调用不再残留第二层占用；原仙工应用的数据与绑定保留；空闲后退休历史占用统一使用上述规则。
+
+源码、接口和使用入口见 [RM对接说明](docs/robot-manager-integration.md)。已完成148项相关WCS测试及WCS→RM→仙工模拟器导航/顶升闭环，前后端Docker已更新；原有8个程序、设备协议和参数配置保留，本任务5个测试程序及记录已清理。实车连接暂未成功，没有进行实车运动验收。
+
 ## 共享网关看板布局修复（2026-11-17）
 
 [DashboardDeviceCard](frontend/src/components/DashboardDeviceCard.vue) 将普通数值的 52px 高度限制限定在标量展示，结构化指标分组按内容自然撑开，保留卡片外层滚动，避免振动、噪声及红外温度相互遮挡。[StructuredSensorValue](frontend/src/components/StructuredSensorValue.vue) 同时允许指标网格在窄区域内收缩。Docker 仅更新前端，后端、数据库和设备配置保持原样；1000/1920/2560px 窗口下分组边界、12 项指标、横向溢出和滚动可见性校验通过。证据见 [部署与回归](docs/deployments/2026-11-17-gateway-layout.md)。
@@ -35,7 +99,7 @@
 
 修复旧 CP18 导航已接收、未核对，而程序应用占用已释放时，重新运行仍直接报待核对锁的问题。[导航核对器](backend/src/main/java/com/cayleywcs/program/ProgramNavigationReconciler.java) 增加独立导航记录核对路径，[导航发送](backend/src/main/java/com/cayleywcs/device/agv/impl/AgvNavigationServiceImpl.java) 在程序与连接监控的手动入口统一使用；不再依赖历史程序占用记录存在。
 
-自动核对必须唯一关联当前配置的最近指令，距最后下发或回执至少 2 秒，没有其他应用占用或设备任务；对实时导航、定位、速度、故障读取两次，间隔 200ms，要求同一连接、状态稳定、停稳且无错误/致命故障。目标不一致、仍在导航、多条未核对记录、配置不符或刚收到回执时继续保留锁。只更新旧记录的核对时间，不把旧程序改为成功，不重发旧指令，不释放当前程序自身的应用占用。
+自动核对必须唯一关联当前配置的最近指令，距最后下发或回执至少 2 秒，没有其他应用占用或设备任务；对实时导航、定位、速度、机构及故障读取两次，间隔至少 200ms，要求同一连接、来源时间戳递增、状态稳定、停稳且无错误/致命故障。当前完成目标与当前位置不一致、仍在导航、多条未核对记录、配置不符或刚收到回执时继续保留锁；当前位置不必匹配旧 CP18。只更新旧记录的核对时间，不把旧程序改为成功，不重发旧指令，不释放当前程序自身的应用占用。
 
 - [仅核对接口](backend/src/main/java/com/cayleywcs/device/agv/AgvNavigationController.java)：管理员 `POST /agv/navigation/reconcile {appId}`，与自动路径共用检查，仅核对旧记录，不发送 3051；保留租户隔离。常规 `/send` 仍由用户手动操作或启动程序触发。
 - [程序核对事件](backend/src/main/java/com/cayleywcs/program/ProgramProtocolExecutor.java) 保存核对证据；[导航回归](backend/src/test/java/com/cayleywcs/agv/AgvNavigationIntegrationTest.java) 覆盖孤立 CP18 记录、程序与手动新导航、仅核对接口、刚接收保护及运动/目标/配置/多指令拒绝。
@@ -70,6 +134,8 @@
 ## 程序保存到本机目录（2026-11-16）
 
 任务编排的“保存目录”和工程设置中的“本机保存目录”调用浏览器原生文件夹选择器，在本机所选位置按程序名创建工程文件夹，保存 `program.js`、`steps.xml`。首次保存没有本机目录时先弹选择器；取消或拒绝写入不会提交保存。后续保存直接更新同一文件，浏览器按程序 ID 记住目录；刷新页面后恢复，权限失效时重新授权。界面已删除容器目录树、新建分类目录和 `~/wcsdata/agv-script/` 默认路径。
+
+任务编排在后台检查恢复目录的写入权限。点击保存时，已确认授权的目录直接使用，权限尚未确认时立即打开文件夹选择器，可以重新选择原目录。选择窗口等待支持取消，30 秒超时后恢复编辑并保留草稿。见 [本机工程存取](frontend/src/program/localProject.ts) 和 [目录等待测试](frontend/tests/localProject.test.mjs)。
 
 - [本机目录与文件写入](frontend/src/program/localProject.ts)：File System Access API、IndexedDB 目录句柄、同名工程保护、JS/XML 配对检查及双文件失败恢复。本机路径和句柄不发送到服务器；浏览器只能显示选中文件夹的名称，不能取得完整 Windows 路径。
 - [任务编排页](frontend/src/views/TaskView.vue)：本机选目录及保存；后台仍保留运行副本，既有 ID、步骤、参数、映射和运行记录继续使用。导入仍通过本机文件选择器，导出保留 ZIP 下载；程序更名保存到新名称文件夹，不自动删除旧本机文件夹。
@@ -317,8 +383,8 @@ HTTP上位到OPC UA堆垛机和WMS完整业务的可重跑脚本为 [`http_stack
 | `dict`（M1） | 数据字典：协议类型等枚举单一事实源 |
 | `protocol`（M1） | 协议表 + 协议点位/字段映射 |
 | `application`（M1） | 应用信息表、稳定 app_id/app_key、密钥重置；每个应用固定归属 |
-| `openapi` | 对接应用 `POST /system/token` 颁发 7200 秒 access_token；开放业务采用 `app_id/app_key/access_token/request_id/data` JSON 封装，返回 `errcode/errmsg/request_id/timestamp/data`。逐次校验应用状态、密钥、固定归属和设备绑定权限；管理端 JWT 与回调签名独立 |
-| `binding` | 应用绑定授权：`wcs_app_binding`(HTTP上位→已实现下位，完整点位合同及方向校验、禁自绑定) CRUD + **按应用整批授权**(`grant`/`grantedDownstreamIds`) + 下发越权判定(`isAllowed`/`assertAllowed`) |
+| `openapi` | 对接应用 `POST /system/token` 颁发 7200 秒 access_token；开放业务采用 `app_id/app_key/access_token/request_id/data` JSON 封装，返回 `errcode/errmsg/request_id/timestamp/data`。逐次校验应用状态、密钥、固定归属和设备绑定权限；管理端 JWT 与回调签名独立。业务接口：`/open/task/*`、`/open/alarm/query`、`/open/snapshot` 与**共享采集网关只读** `/open/sensor/latest`、`/open/sensor/history` |
+| `binding` | 应用绑定授权：`wcs_app_binding`(HTTP上位→已实现下位，完整点位合同及方向校验、禁自绑定) CRUD + **按应用整批授权**(`grant`/`grantedDownstreamIds`) + 下发越权判定(`isAllowed`/`assertAllowed`) + 只读遥测的应用级授权(`isGranted`/`grantedIds`，不钉点位合同) |
 | `faultcode`（M1） | 故障码表 + 解析（未维护走统一兜底） |
 | `connection`（M2/M12） | 连接治理：线程池 + 信号量 + 60s 超时回收 + 看门狗重连；**单机自愈**（M12）：`open/close` 落 `desired_state`（用户意图）、看门狗 rearm（FAILED+desired=open 冷却后重入重连 / desired≠open 释放槽）、`ConnectionRecoveryRunner`（启动+周期对账把 desired=open 未连应用拉起）、建连成功防御复位 `cmd_ResetFault=0`；`ManagedConnection` 保留连接建立时的只读点位列表与名称索引，重复名称取首项 |
 | `adapter`（M2） | 常规协议适配器 SPI + 独立应用适配器（`ApplicationAdapterProvider` / `ApplicationAdapterCatalog`），在应用层选择仙工帧或 DR164 共享采集，不注册设备专用协议类型 |
@@ -386,6 +452,24 @@ Flyway 迁移位于 `backend/src/main/resources/db/migration/`：
 | [`V20__remove_point_rw.java`](backend/src/main/java/db/migration/V20__remove_point_rw.java) | 删除点位旧读写字段和对应字典，清理已发布点位快照，保留发布身份及所有其他定义；读写由方向、用途及驱动决定 |
 | [`V24__application_adapters_and_dashboard.sql`](backend/src/main/resources/db/migration/V24__application_adapters_and_dashboard.sql) | 设备专用协议分类归并为 TCP，应用保存独立报文适配器；新增按租户/账号/应用隔离的看板点位选择表，点位、发布身份和业务记录保留 |
 | [`V25__application_owned_protocols.java`](backend/src/main/java/db/migration/V25__application_owned_protocols.java) | 应用拥有协议；新增复合外键约束，拆分共享旧协议并保留业务引用，无引用旧协议作为只读历史模板保留 |
+| [`V36__h5u_stacker_simulator_contract.java`](backend/src/main/java/db/migration/V36__h5u_stacker_simulator_contract.java) | 将内置回环 `PALLET_SIM` 升级为西安理工汇川 H5U 协议。保留点位 ID 和历史发布快照。有在飞任务、占用或固定授权的应用保留原发布版本。 |
+| [`V36_1__explicit_h5u_application_adapter.java`](backend/src/main/java/db/migration/V36_1__explicit_h5u_application_adapter.java) | 为已选用汇川 OPC UA 快照的堆垛机应用显式选择 `h5u_stacker`，推进应用配置代次。复用原协议、快照、点位和故障表。 |
+
+## 西安理工汇川 H5U 堆垛机
+
+[`MiloOpcUaTransport`](backend/src/main/java/com/cayleywcs/adapter/opcua/MiloOpcUaTransport.java) 将写入请求编码为仅含数值的 `DataValue`（掩码 `0x01`）。Milo 0.6.14 需要使用 `StatusCode.GOOD` 作为构造参数，编码器才会省略状态字段。实机 H5U 接受纯 `Int16` 心跳值，携带额外状态字段时返回 `Bad_WriteNotSupported`。[写入编码回归](backend/src/test/java/com/cayleywcs/adapter/opcua/MiloOpcUaTransportEncodingTest.java)
+
+下位堆垛机应用显式选择「汇川 H5U 堆垛机适配器」。[`H5uStackerAdapterProvider`](backend/src/main/java/com/cayleywcs/adapter/plc4x/H5uStackerAdapterProvider.java) 按应用选择驱动。[`MiloOpcUaTransport`](backend/src/main/java/com/cayleywcs/adapter/opcua/MiloOpcUaTransport.java) 提供 OPC UA 会话、证书、批量读写和订阅，驱动负责设备的心跳、任务号与故障反馈。通用 OPC UA 应用从常规提供器使用 PLC4X。
+
+协议类型为 OPC UA。[`H5uStackerContract`](backend/src/main/java/com/cayleywcs/adapter/plc4x/H5uStackerContract.java) 定义 `stacker` 模板第 2 版的 12 个命令点（D100–D111）和 15 个状态点（D150–D170）。[`H5uStackerOpcUaAdapter`](backend/src/main/java/com/cayleywcs/adapter/plc4x/H5uStackerOpcUaAdapter.java) 建立单会话，按 150 ms 将状态区加入同一个订阅。六个速度、测距点使用 OPC UA Float，D170 为单个 Int16 故障码。已定义的 47 个报码在 [H5U 故障表](backend/src/main/resources/stacker/h5u-fault-codes.tsv) 中维护，含义留空的正数报码以原值产生「未配置设备码」报警。
+
+[`StackerHandshakeStateMachine`](backend/src/main/java/com/cayleywcs/task/StackerHandshakeStateMachine.java) 先批量检查联机自动、无故障和任务空闲，再依次写取放位、货口、任务号、任务类型。PLC 任务状态 0、1、2 对应确认位 1、0、2。PLC 确认回到空闲后，清零除 `WCS_Heart` 之外的命令点。两端心跳每 5 秒交替。PLC 心跳连续 15 秒未变判为通讯断开。转库的命令值为 3、反馈值为 4，移动的命令值为 4、反馈值为 3。
+
+执行中读到 D170 非零时，WCS 将任务置为失败，并保留 PLC 原始报码。界面通过 [`POST /alarm/reset-fault`](backend/src/main/java/com/cayleywcs/alarm/AlarmController.java) 发出 `cmd_ResetFault` 脉冲。汇川 H5U 的活动报警以 D170 有效反馈为准。复位仍报码或 PLC 失联时保留报警，反馈为 0 后解除。按任务用途使用的坐标和出入库货口须落在工作簿值域内。WCS 沿用未使用命令参数可填 0 的做法，工作簿未说明这一用法。
+
+在「应用管理 → 编辑应用 → OPC UA 连接设置」维护服务地址 `endpoint`、请求超时 `requestTimeoutMs`（默认 5000 毫秒）、安全策略和任务号编码。[`连接设置表单`](frontend/src/components/H5uConnectionFields.vue) 将参数保存在应用的 `conn_params` 中。
+
+现场接入时，在真实堆垛机应用下复制 `PALLET_SIM` 当前协议和故障表，用 PLC Browse 得到的 NodeId 替换仿真地址，再发布并选用该版本。生产默认使用 `Basic256Sha256` 签名加密。在连接设置的证书字段中维护容器内 PKCS#12 路径 `opcuaKeyStore`、口令环境变量名 `opcuaKeyStorePasswordEnv`、密钥别名 `opcuaKeyAlias`（默认 `wcs`）、客户端 URI `opcuaApplicationUri` 和信任目录 `opcuaTrustDirectory`。容器运行环境提供证书文件和口令，PLC 信任客户端证书。现场任务号默认使用 1–32767。PLC 确认按 16 位字解释任务号后，可用 `uint16_bits` 设置 1–65534。保存已打开且空闲的堆垛机连接参数后，WCS 按原连接意图重新连接。
 
 ## 无硬件 OPC UA 联调（Milo 仿真服务端）
 
@@ -395,9 +479,9 @@ cd backend
 mvn spring-boot:run "-Dspring-boot.run.profiles=local,simulator"   # 启动 Milo OPC UA Server：opc.tcp://127.0.0.1:4840/cayleywcs/stacker
 ```
 
-然后对应用 **码垛机OPCUA仿真(`PALLET_SIM`)** 建连（前端连接监控页或 `POST /connection/open`）——WCS 经 PLC4X 走真·OPC UA 连到仿真器，可读状态/写命令/跑三段握手。注入故障：`POST /simulator/inject-fault {"appId":999001,"code":8}`。
+在连接监控页打开 **堆垛机 OPC UA 仿真（`PALLET_SIM`）**，或调用 `POST /connection/open`。[`OpcUaStackerSimulator`](backend/src/main/java/com/cayleywcs/simulator/OpcUaStackerSimulator.java) 的 `ns=3` 对应 H5U，可运行程序协议节点，验证任务号、握手和故障报警。使用 `POST /simulator/inject-fault {"appId":999001,"code":56}` 注入报警，再对 `PALLET_SIM` 执行解除报警。历史仿真协议继续使用 `ns=2` 与仿真 ID `999002`。
 
-> **联调观测（`docker logs -f cayleywcs-backend` / Docker Desktop 可见）**：Milo 服务端 `StackerNamespace` 的 setValue 过滤器（`simulator` profile 生效）在收到 WCS 写入时，打印**原始 OPC UA 写入包**（不做自定义格式化，便于核对指令与数据是否正确）：`[OPC UA写入] node=ns=2;s=WCS_Task.From_WCS.cmd_TaskNum dataValue=DataValue{value=Variant{value=...}, status=..., sourceTime=..., serverTime=...}`（跳过每秒心跳 `WCS_Heart`）。下发一个任务即可看到取放坐标/任务号/任务类型/确认位逐条原始写入。
+> `docker logs -f cayleywcs-backend` 可查看取放地址、货口、任务号、任务类型、确认位的 OPC UA 写入顺序。H5U 原生任务号 65534 表示为 Int16 值 −2，WCS 业务结果仍为 65534。日志省略周期性心跳写入。
 >
 > 看当前寄存器值用 `POST /simulator/snapshot {"appId":999001,"code":0}`（code 必填）；看历史逐字段用 `POST /audit/message-log/list {"appId":<设备id>,"limit":40}`。
 

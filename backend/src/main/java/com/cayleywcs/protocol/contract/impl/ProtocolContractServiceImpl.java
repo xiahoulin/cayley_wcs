@@ -47,7 +47,7 @@ public class ProtocolContractServiceImpl implements ProtocolContractService {
         Snapshot snapshot = resolveRevision(revisionId, templateCode);
         ProtocolRevisionEntity revision = revisions.selectById(revisionId);
         if (!Objects.equals(snapshot.protocolId(), app.getProtocol_id()) || !Objects.equals(revision.getTenant_id(), app.getTenant_id())) throw new WcsException(4223, "应用选定版本与协议或归属不匹配");
-        com.cayleywcs.adapter.ApplicationAdapterCatalog.validate(app, snapshot.protocolType());
+        com.cayleywcs.adapter.ApplicationAdapterCatalog.validateContract(app, snapshot.protocolType(), snapshot.points());
         return snapshot;
     }
     @Override public Snapshot resolveRevision(Long revisionId, String templateCode) {

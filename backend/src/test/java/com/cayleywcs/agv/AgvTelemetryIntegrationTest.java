@@ -112,26 +112,28 @@ class AgvTelemetryIntegrationTest {
             latest=ok("/telemetry/latest",Map.of("gatewayId",id));
             assertThat(latest.at("/measurements/infrared_temperature/quality").asText()).isEqualTo("GOOD");
             buffer.flush();until(()->((Number)buffer.status(id).get("queued")).intValue()==0,5000);
-            // Failure leaves last-good separately and aborts remaining blocks, without retrying the same cycle.
+            // Failure keeps last-good separately: one silent slave no longer aborts the other two,
+            // two failures in one round stop the remaining blocks as a bus fault.
             SIM.silence.set(true);Thread.sleep(2050);polling.tick();
             until(()->"DEGRADED".equals(polling.live(id).get("connectionState")),5000);
             latest=ok("/telemetry/latest",Map.of("gatewayId",id));
             assertThat(latest.at("/measurements/vibration_speed_x/value").isNull()).isTrue();
             assertThat(latest.at("/measurements/vibration_speed_x/quality").asText()).isEqualTo("TIMEOUT");
             assertThat(latest.at("/measurements/vibration_speed_x/lastGood/value").asDouble()).isEqualTo(600.0);
-            assertThat(latest.at("/measurements/noise/quality").asText()).isEqualTo("UNKNOWN");
+            assertThat(latest.at("/measurements/noise/quality").asText()).isEqualTo("TIMEOUT");
+            assertThat(latest.at("/measurements/infrared_temperature/quality").asText()).isEqualTo("UNKNOWN");
             Thread.sleep(6100);
             assertThat(ok("/telemetry/latest",Map.of("gatewayId",id)).at("/measurements/vibration_speed_x/quality").asText()).isEqualTo("STALE");
             SIM.silence.set(false);polling.tick();
             until(()->"ONLINE".equals(polling.live(id).get("connectionState")),5000);
             assertThat(ok("/telemetry/latest",Map.of("gatewayId",id)).at("/measurements/infrared_temperature/quality").asText()).isEqualTo("GOOD");
-            int previousNoise=(int)SIM.reads.stream().filter(read->read.unit()==1).count();
-            SIM.silentUnit.set(80);
-            until(()->{polling.tick();return SIM.reads.stream().filter(read->read.unit()==1).count()>previousNoise;},8000);
+            int previousVibration=(int)SIM.reads.stream().filter(read->read.unit()==1).count();
+            SIM.silentUnit.set(2);
+            until(()->{polling.tick();return SIM.reads.stream().filter(read->read.unit()==1).count()>previousVibration;},8000);
             until(()->{try{return "GOOD".equals(ok("/telemetry/latest",Map.of("gatewayId",id)).at("/measurements/noise/quality").asText());}catch(Exception ex){throw new RuntimeException(ex);}},3000);
             SIM.silentUnit.set(0);
             assertThat(SIM.seerApis).allMatch(api->Set.of(1004,1005,1020).contains(api));
-            assertThat(SIM.reads).allMatch(read->Set.of(80,1,2).contains(read.unit()));
+            assertThat(SIM.reads).allMatch(read->Set.of(1,2,3).contains(read.unit()));
             assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=?",Long.class,app)).isZero();
             config=ok("/telemetry/gateway/enable",Map.of("id",id,"enabled",false,"expectedVersion",config.path("config_version").asLong()));
             config=ok("/telemetry/gateway/configure",Map.of("id",id,"agvAppId",app,"endpointRef","replacement-sensors",

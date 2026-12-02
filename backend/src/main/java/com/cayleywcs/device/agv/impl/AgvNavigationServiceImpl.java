@@ -1,5 +1,7 @@
 package com.cayleywcs.device.agv.impl;
 
+import com.cayleywcs.adapter.ExecutionStop;
+
 import com.cayleywcs.adapter.seer.*;
 import com.cayleywcs.application.*;
 import com.cayleywcs.application.entity.ApplicationEntity;
@@ -90,6 +92,9 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
         return pending.isEmpty()?result:pending;
     }
     @Override public Map<String,Object> send(Command request,Runnable onDispatchAttempt) {
+        return send(request,onDispatchAttempt,null);
+    }
+    @Override public Map<String,Object> send(Command request,Runnable onDispatchAttempt,ExecutionStop.Scope stop) {
         Objects.requireNonNull(onDispatchAttempt);
         operator();SeerNavigationSession.station(request.stationName());
         if(request.appId()==null || request.revisionId()==null || request.configurationEpoch()==null || request.requestId()==null
@@ -118,6 +123,11 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
             configuration.assertDispatchAllowed(app);
             var navigationResult=connections.withSeerNavigation(app.getId(),adapter->{
                 adapter.assertNavigationIdle();
+                if (stop!=null) {
+                    stop.checkpoint();
+                    var target=new ExecutionStop.Request("navigate",request.requestId());
+                    stop.onStop(()->adapter.stopExecution(target));
+                }
                 // Commit before writing to the socket. A crash preserves an unresolved fence and cannot trigger a replay.
                 lifecycle.referenceWrite(()->{
                     jdbc.queryForObject("select id from wcs_application where id=? for update",Long.class,app.getId());
@@ -129,7 +139,7 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
                             "导航已登记，发送结果待确认",System.currentTimeMillis(),String.valueOf(users.currentUser().userId()),app.getTenant_id());
                     return null;
                 });
-                var result=adapter.navigate(request.stationName());
+                var result=stop==null?adapter.navigate(request.stationName()):adapter.navigate(request.stationName(),stop::dispatch);
                 jdbc.update("update wcs_agv_navigation_command set status=?,sent=?,ret_code=?,message=?,received_at=?,response_payload=? where app_id=? and request_id=? and status='sending'",
                         result.status(),result.sent(),result.retCode(),result.message(),result.receivedAt(),com.cayleywcs.program.ProgramJson.encode(result.response()),app.getId(),request.requestId());
                 return view(Objects.requireNonNull(find(app.getId(),request.requestId())));
@@ -150,6 +160,16 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
                 jdbc.update("update wcs_agv_navigation_command set acknowledged_at=? where app_id=? and request_id=?",System.currentTimeMillis(),app.getId(),request.requestId());
                 return view(Objects.requireNonNull(find(app.getId(),request.requestId())));
             });
+        });
+    }
+    @Override public void acknowledgeStopped(Acknowledge request) {
+        operator();
+        coordinator.exclusive(request.appId(),()->{
+            var app=app(request.appId());
+            programLeases.assertAvailable(app.getId());
+            jdbc.update("update wcs_agv_navigation_command set acknowledged_at=? where app_id=? and request_id=? and configuration_epoch=? and tenant_id=? and acknowledged_at is null",
+                    System.currentTimeMillis(),app.getId(),request.requestId(),app.getConfiguration_epoch(),app.getTenant_id());
+            return null;
         });
     }
     private boolean unresolved(Long appId) {

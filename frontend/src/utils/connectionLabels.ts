@@ -10,7 +10,7 @@ const communicationLabels: Record<string, string> = {
   CLOSED: '通信已关闭',
   UNCONFIGURED: '通信未配置',
   ONLINE: '通信正常',
-  DEGRADED: '通信异常',
+  DEGRADED: '部分异常',
   OFFLINE: '通信中断',
   STOPPED: '通信已停用',
   DRAINING: '等待通信就绪',
@@ -18,3 +18,6 @@ const communicationLabels: Record<string, string> = {
 }
 
 export const connectionStateLabel = (state?: string) => communicationLabels[state ?? 'UNKNOWN'] ?? '通信状态未知'
+
+const robotCommunicationLabels: Record<string,string> = {CONNECTED:'在线',DISCONNECTED:'离线',FAILED:'离线',CONNECTING:'等待设备连接',UNAVAILABLE:'设备不可用'}
+export const robotConnectionLabel = (state?: string) => robotCommunicationLabels[state ?? ''] ?? '状态未知'

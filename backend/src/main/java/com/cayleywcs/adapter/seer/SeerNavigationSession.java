@@ -2,6 +2,7 @@ package com.cayleywcs.adapter.seer;
 
 import com.cayleywcs.adapter.readonly.DeadlineSocket;
 import com.cayleywcs.adapter.readonly.DeviceEndpoints;
+import com.cayleywcs.adapter.ExecutionStop;
 import com.cayleywcs.common.exception.WcsException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
@@ -9,7 +10,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Map;
 
-/** One connection and one 3051 attempt. Never replay a motion command after an uncertain response. */
+/** One connection per navigation or control request. Commands are never replayed. */
 public final class SeerNavigationSession {
     private static final ObjectMapper JSON=new ObjectMapper()
             .enable(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -22,35 +23,65 @@ public final class SeerNavigationSession {
         return station;
     }
     public static Result send(DeviceEndpoints.Endpoint endpoint,String station) {
+        return send(endpoint,station,ExecutionStop.Write::send);
+    }
+    public static Result send(DeviceEndpoints.Endpoint endpoint,String station,ExecutionStop.Dispatch dispatch) {
         station(station);
+        try {
+            return exchange(endpoint,3051,JSON.writeValueAsBytes(Map.of("id",station)),dispatch);
+        } catch(IOException ex) {
+            throw new IllegalStateException("导航报文编码失败",ex);
+        }
+    }
+    public static Result cancel(DeviceEndpoints.Endpoint endpoint) {
+        return exchange(endpoint,3003,new byte[0],ExecutionStop.Write::send);
+    }
+    public static Result setPaused(DeviceEndpoints.Endpoint endpoint,boolean pause,ExecutionStop.Dispatch dispatch) {
+        return exchange(endpoint,pause?3001:3002,new byte[0],dispatch);
+    }
+    private static Result exchange(DeviceEndpoints.Endpoint endpoint,int requestApi,byte[] payload,ExecutionStop.Dispatch dispatch) {
+        boolean control=requestApi!=3051;
+        String command=switch(requestApi) {
+            case 3001 -> "暂停导航";
+            case 3002 -> "继续导航";
+            case 3003 -> "取消导航";
+            default -> "导航";
+        };
         try(var channel=new DeadlineSocket(endpoint)) {
-            byte[] request=SeerQuerySession.frame(1,3051,JSON.writeValueAsBytes(Map.of("id",station)));
+            byte[] request=SeerQuerySession.frame(1,requestApi,payload);
             try { channel.connect(); }
-            catch(IOException ex) { return result(false,"failed",null,"导航端口连接失败，未发送指令"); }
+            catch(IOException ex) { return result(false,"failed",null,command+"端口连接失败，未发送指令"); }
             try {
-                return channel.exchange(request,reader->{
+                return channel.exchange(request,dispatch,reader->{
                     ByteBuffer h=ByteBuffer.wrap(reader.read(16)).order(ByteOrder.BIG_ENDIAN);
                     if(Byte.toUnsignedInt(h.get())!=0x5a || h.get()!=1 || Short.toUnsignedInt(h.getShort())!=1)
                         throw new IOException("navigation response header/sequence mismatch");
                     long length=Integer.toUnsignedLong(h.getInt());int api=Short.toUnsignedInt(h.getShort());
                     int echo=Short.toUnsignedInt(h.getShort());
-                    if((api!=13051 && api!=60000) || (echo!=0 && echo!=3051) || h.getInt()!=0 || length<2 || length>SeerQuerySession.MAX_BODY)
+                    if((api!=requestApi+10000 && api!=60000) || (echo!=0 && echo!=requestApi) || h.getInt()!=0
+                            || length>SeerQuerySession.MAX_BODY || length<2 && !(control && length==0 && api==requestApi+10000))
                         throw new IOException("navigation response API/length mismatch");
-                    var body=JSON.readTree(reader.read((int)length));
+                    var body=length==0?JSON.createObjectNode():JSON.readTree(reader.read((int)length));
                     var code=body==null?null:body.get("ret_code");
-                    if(body==null || !body.isObject() || code==null || !code.isIntegralNumber() || !code.canConvertToInt()
-                            || api==60000 && code.intValue()==0)throw new IOException("navigation ret_code missing/invalid");
-                    boolean accepted=api==13051 && code.intValue()==0;
+                    if(body==null || !body.isObject() || (code==null ? !control || api==60000
+                            : !code.isIntegralNumber() || !code.canConvertToInt() || api==60000 && code.intValue()==0))
+                        throw new IOException("navigation ret_code missing/invalid");
+                    int retCode=code==null?0:code.intValue();
+                    boolean accepted=api==requestApi+10000 && retCode==0;
                     String detail=body.path("err_msg").asText("");
                     if(body.has("err_msg") && !body.get("err_msg").isTextual())throw new IOException("navigation err_msg invalid");
-                    return new Result(accepted,accepted?"accepted":"rejected",code.intValue(),accepted?
-                            "设备已确认接收导航指令，尚不代表到站": "设备拒绝导航指令"+(detail.isBlank()?"":"："+detail.substring(0,Math.min(400,detail.length()))),
+                    return new Result(accepted,accepted?"accepted":"rejected",retCode,accepted?
+                            (control?"设备已接收"+command+"指令，等待状态确认":"设备已确认接收导航指令，尚不代表到站")
+                            : "设备拒绝"+command+"指令"+(detail.isBlank()?"":"："+detail.substring(0,Math.min(400,detail.length()))),
                             System.currentTimeMillis(),JSON.convertValue(body,Map.class));
                 });
+            } catch(java.util.concurrent.CancellationException ex) {
+                if(requestApi==3001 || requestApi==3002)throw ex;
+                return result(false,"failed",null,"程序已请求停止，导航未发送");
             } catch(IOException | RuntimeException ex) {
-                return result(false,"unknown",null,"未取得有效导航应答，发送结果待核实；请查看车辆状态，不要重复下发");
+                return result(false,"unknown",null,"未取得有效"+command+"应答，发送结果待核实；请查看车辆状态，不要重复下发");
             }
-        } catch(IOException ex) { throw new IllegalStateException("导航报文编码失败",ex); }
+        }
     }
     private static Result result(boolean sent,String status,Integer code,String message) {
         return new Result(sent,status,code,message,System.currentTimeMillis(),Map.of());

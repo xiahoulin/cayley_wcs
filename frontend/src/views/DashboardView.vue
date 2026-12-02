@@ -50,7 +50,7 @@ function levelClass(l: string) {
 function programStateClass(s: string) {
   if (s === 'completed') return 'ok'
   if (s === 'failed') return 'err'
-  if (s === 'running') return 'warn'
+  if (s === 'running' || s === 'pause_unconfirmed') return 'warn'
   return 'muted'
 }
 
@@ -276,7 +276,7 @@ onUnmounted(() => {
         <div class="panel alarms">
           <div class="alarm-head">进行中程序任务</div>
           <div v-for="c in runningPrograms" :key="c.id" class="alarm-row">
-            <span :class="['tag', programStateClass(c.state)]">{{ {running:'运行中',waiting_navigation:'等待导航到站',waiting_application:'等待应用',paused:'已暂停',pausing:'正在暂停',stopping:'正在停止'}[c.state]||c.state }}</span>
+            <span :class="['tag', programStateClass(c.state)]">{{ {running:'运行中',waiting_navigation:'等待导航到站',waiting_application:'等待应用',paused:'已暂停',pausing:'正在暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止'}[c.state]||c.state }}</span>
             <div class="alarm-msg">
               <div>{{programNames[c.program_id]||c.program_id}}</div>
               <small class="muted">{{c.message||"准备中"}}</small><RouterLink :to="{path:'/task',query:{programId:c.program_id}}" class="summary-link">定位当前步骤</RouterLink>

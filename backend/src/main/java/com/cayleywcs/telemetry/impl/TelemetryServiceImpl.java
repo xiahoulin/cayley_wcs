@@ -58,15 +58,15 @@ public class TelemetryServiceImpl implements TelemetryService {
     @Override @Transactional public SensorGatewayEntity configure(Configure request) {
         if(lifecycle!=null) lifecycle.references();
         request=new Configure(request.id(),request.agvAppId(),request.endpointRef(),
-                request.infraredOffset()==null?0:request.infraredOffset(),request.infraredMin()==null?0:request.infraredMin(),
-                request.infraredMax()==null?600:request.infraredMax(),request.expectedVersion());
+                request.infraredOffset()==null?1:request.infraredOffset(),request.infraredMin()==null?-20:request.infraredMin(),
+                request.infraredMax()==null?100:request.infraredMax(),request.expectedVersion());
         var app=applications.getById(request.agvAppId());
         if(!"agv".equals(app.getDevice_type()))throw new WcsException(4223,"采集网关必须绑定 AGV");
         if(request.infraredOffset()==null || (request.infraredOffset()!=0 && request.infraredOffset()!=1)
                 || request.infraredMin()==null || request.infraredMax()==null
                 || !Double.isFinite(request.infraredMin()) || !Double.isFinite(request.infraredMax())
-                || request.infraredMin()<0 || request.infraredMax()<=request.infraredMin() || request.infraredMax()>6553.5)
-            throw new WcsException(4223,"必须明确红外零基寄存器及已核实的非负量程");
+                || request.infraredMin()< -50 || request.infraredMax()<=request.infraredMin() || request.infraredMax()>6553.5)
+            throw new WcsException(4223,"必须明确红外零基寄存器及已核实的量程（下限不低于 -50 ℃）");
         var endpoint=endpoints.findForTenant(request.endpointRef(),app.getTenant_id());
         // A reference alias must not create a second TCP owner of the same serial gateway.
         for(var other:gateways.selectList(new QueryWrapper<SensorGatewayEntity>().eq("is_valid",true))) {
@@ -130,24 +130,26 @@ public class TelemetryServiceImpl implements TelemetryService {
         var activeUnits=sensorApplications.activeUnits(gateway);
         Map<String,Object> result=new LinkedHashMap<>(polling.live(id));
         Map<String,Object> samples=new LinkedHashMap<>(), good=new LinkedHashMap<>();
-        if(Objects.equals(result.get("configVersion"),gateway.getConfig_version()) && result.get("measurements") instanceof Map<?,?> live) {
-            live.forEach((key,value)->samples.put(key.toString(),value));
-            if(result.get("lastGood") instanceof Map<?,?> saved)saved.forEach((key,value)->good.put(key.toString(),value));
+        var observed=polling.observations(id);
+        if(observed!=null && observed.configVersion()==gateway.getConfig_version()) {
+            samples.putAll(observed.samples());
+            good.putAll(observed.lastGood());
         } else for(var row:latest.selectList(new QueryWrapper<TelemetryLatestEntity>().eq("gateway_id",id).eq("tenant_id",gateway.getTenant_id()))) {
             if(Objects.equals(row.getConfig_version(),gateway.getConfig_version())) {
                 samples.put(row.getMetric(),row.getSample());
                 if(row.getLast_good()!=null && !row.getLast_good().isEmpty())good.put(row.getMetric(),row.getLast_good());
             }
         }
+        long now=System.currentTimeMillis(), staleAfterMs=polling.staleAfterMs(id);
         Map<String,Object> decorated=new LinkedHashMap<>();
         for(var block:SensorProfile.plan(gateway.getInfrared_offset()))for(var metric:block.metrics()) {
             Map<String,Object> sample=new LinkedHashMap<>();
             if(samples.get(metric) instanceof Map<?,?> stored)stored.forEach((key,value)->sample.put(key.toString(),value));
-            long age=sample.get("receivedAt") instanceof Number time?Math.max(0,System.currentTimeMillis()-time.longValue()):Long.MAX_VALUE;
+            long age=sample.get("receivedAt") instanceof Number time?Math.max(0,now-time.longValue()):Long.MAX_VALUE;
             sample.put("metric",metric); sample.put("unit",SensorProfile.unit(metric)); sample.put("ageMs",age==Long.MAX_VALUE?null:age);
             sample.put("sourceQuality",sample.getOrDefault("quality","UNKNOWN"));
             if(age==Long.MAX_VALUE)sample.put("quality","UNKNOWN");
-            else if(age>polling.staleAfterMs(id) || !activeUnits.contains(block.unit()))sample.put("quality","STALE");
+            else if(!activeUnits.contains(block.unit()) || (sample.get("value")!=null && age>staleAfterMs))sample.put("quality","STALE");
             sample.put("lastGood",good.get(metric));
             decorated.put(metric,sample);
         }
@@ -157,7 +159,8 @@ public class TelemetryServiceImpl implements TelemetryService {
         result.put("gatewayId",id); result.put("configVersion",gateway.getConfig_version()); result.put("measurements",decorated);
         result.put("agvAppId",gateway.getAgv_app_id());
         result.put("endpointConfigured",endpoints.findForTenant(gateway.getEndpoint_ref(),gateway.getTenant_id()).isPresent());
-        result.remove("lastGood"); result.put("storage",buffer.status(id)); result.put("serverTime",System.currentTimeMillis());
+        result.remove("lastGood"); result.put("storage",buffer.status(id)); result.put("serverTime",now);
+        result.put("staleAfterMs",staleAfterMs);
         return result;
     }
     @Override public PageData<TelemetryCycleEntity> history(History request) {

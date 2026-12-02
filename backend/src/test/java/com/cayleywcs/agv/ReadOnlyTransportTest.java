@@ -15,7 +15,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.*;
 
 class ReadOnlyTransportTest {
-    @Test void actualSeerQueriesAndFourModbusBlocksNeverSendWrites() throws Exception {
+    @Test void actualSeerQueriesAndTheSiteModbusBlocksNeverSendWrites() throws Exception {
         try(var server=new ReadOnlyProtocolSimulator();
             var seer=new SeerQuerySession(new DeviceEndpoints.Endpoint("127.0.0.1",server.seer.getLocalPort(),1000,false));
             var bus=new ModbusReadSession(new DeviceEndpoints.Endpoint("127.0.0.1",server.modbus.getLocalPort(),1000,false))) {
@@ -23,15 +23,14 @@ class ReadOnlyTransportTest {
             assertThat(((Map<?,?>)location.get("payload")).get("current_station")).isEqualTo("测试站");
             seer.query(1005);seer.query(1020);
             assertThatThrownBy(()->seer.query(3051)).isInstanceOf(IllegalArgumentException.class);
-            assertThat(bus.read(80,0x3a,3)).containsExactly(60000,123,456);
-            assertThat(bus.read(80,0x40,7)).containsExactly(2500,10,20,30,500,600,700);
-            assertThat(bus.read(1,0,1)).containsExactly(713);
-            assertThat(bus.read(2,1,1)).containsExactly(200);
+            assertThat(bus.read(1,0x3a,13)).containsExactly(60000,123,456,0,0,0,2500,10,20,30,500,600,700);
+            assertThat(bus.read(2,0,1)).containsExactly(713);
+            assertThat(bus.read(3,0,2)).containsExactly(200,200);
             assertThat(server.seerApis).containsExactly(1004,1005,1020);
             assertThat(server.reads).extracting(ReadOnlyProtocolSimulator.Request::connection).containsOnly(1);
-            assertThat(server.reads).extracting(ReadOnlyProtocolSimulator.Request::unit).containsExactly(80,80,1,2);
-            assertThat(server.reads).extracting(ReadOnlyProtocolSimulator.Request::offset).containsExactly(58,64,0,1);
-            for(int i=1;i<server.reads.size();i++)assertThat(server.reads.get(i).time()-server.reads.get(i-1).time()).isGreaterThanOrEqualTo(240_000_000L);
+            assertThat(server.reads).extracting(ReadOnlyProtocolSimulator.Request::unit).containsExactly(1,2,3);
+            assertThat(server.reads).extracting(ReadOnlyProtocolSimulator.Request::offset).containsExactly(58,0,0);
+            for(int i=1;i<server.reads.size();i++)assertThat(server.reads.get(i).time()-server.reads.get(i-1).time()).isGreaterThanOrEqualTo(100_000_000L);
             assertThatThrownBy(()->bus.read(80,0x3d,3)).isInstanceOf(IllegalArgumentException.class);
         }
     }
@@ -72,11 +71,35 @@ class ReadOnlyTransportTest {
         try(var server=new ReadOnlyProtocolSimulator();
             var bus=new ModbusReadSession(new DeviceEndpoints.Endpoint("127.0.0.1",server.modbus.getLocalPort(),200,false))) {
             server.badTid.set(true);
-            assertThatThrownBy(()->bus.read(80,0x3a,3)).isInstanceOf(ModbusReadSession.InvalidReply.class);
-            assertThat(bus.read(1,0,1)).containsExactly(713);
+            assertThatThrownBy(()->bus.read(1,0x3a,3)).isInstanceOf(ModbusReadSession.InvalidReply.class);
+            assertThat(bus.reconnectAfterMs()).isBetween(2900L, 5000L);
+            assertThatThrownBy(()->bus.read(2,0,1)).isInstanceOf(IOException.class);
+            assertThat(server.reads).hasSize(1);
+            Thread.sleep(bus.reconnectAfterMs()+10);
+            assertThat(bus.read(2,0,1)).containsExactly(713);
             assertThat(server.reads).extracting(ReadOnlyProtocolSimulator.Request::connection).containsExactly(1,2);
             server.silence.set(true);
             assertThatThrownBy(()->bus.read(2,0,1)).isInstanceOf(IOException.class);
+        }
+    }
+
+    @Test void delayedFrameIsDiscardedBeforeDecodingTheCurrentUnit() throws Exception {
+        try(var server=new ServerSocket(0);var worker=Executors.newVirtualThreadPerTaskExecutor();
+            var bus=new ModbusReadSession(new DeviceEndpoints.Endpoint("127.0.0.1",server.getLocalPort(),300,false))) {
+            var sent=worker.submit(()->{
+                try(var socket=server.accept()) {
+                    var wire=java.util.HexFormat.of();
+                    assertThat(socket.getInputStream().readNBytes(12)).isEqualTo(wire.parseHex("000100000006010300400001"));
+                    assertThat(socket.getInputStream().readNBytes(12)).isEqualTo(wire.parseHex("000200000006020300000001"));
+                    socket.getOutputStream().write(wire.parseHex("00010000000501030209c40002000000050203020214"));
+                }
+                return true;
+            });
+            assertThatThrownBy(()->bus.read(1,0x0040,1)).isInstanceOf(SocketTimeoutException.class);
+            assertThat(bus.reconnectAfterMs()).isZero();
+            assertThat(bus.read(2,0,1)).containsExactly(0x0214);
+            assertThat(bus.generation()).isEqualTo(1);
+            assertThat(sent.get(2,TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -87,21 +110,21 @@ class ReadOnlyTransportTest {
             var sent=worker.submit(()->{
                 try(var socket=server.accept()) {
                     byte[] request=socket.getInputStream().readNBytes(12);
-                    assertThat(request).isEqualTo(java.util.HexFormat.of().parseHex("000100000006010300000001"));
-                    byte[] response=java.util.HexFormat.of().parseHex("00010000000501030202c9");
+                assertThat(request).isEqualTo(java.util.HexFormat.of().parseHex("000100000006020300000001"));
+                byte[] response=java.util.HexFormat.of().parseHex("00010000000502030202c9");
                     switch(fault) {
-                        case "unit" -> response[6]=2;
+                    case "unit" -> response[6]=1;
                         case "protocol" -> response[3]=1;
                         case "length" -> response[5]=1;
                         case "function" -> response[7]=4;
                         case "count" -> response[8]=4;
-                        case "exception" -> {response[7]=(byte)0x83;response[8]=2;}
+                    case "exception" -> response=java.util.HexFormat.of().parseHex("000100000003028302");
                         case "truncated" -> response=java.util.Arrays.copyOf(response,10);
                     }
                     socket.getOutputStream().write(response);
                 }return true;
             });
-            assertThatThrownBy(()->bus.read(1,0,1)).isInstanceOf(IOException.class);
+            assertThatThrownBy(()->bus.read(2,0,1)).isInstanceOf(IOException.class);
             assertThat(sent.get(2,TimeUnit.SECONDS)).isTrue();
         }
     }
@@ -109,8 +132,8 @@ class ReadOnlyTransportTest {
     @Test void stoppedSessionCannotReconnectOrIssueAnotherQuery() throws Exception {
         try(var server=new ReadOnlyProtocolSimulator();
             var bus=new ModbusReadSession(new DeviceEndpoints.Endpoint("127.0.0.1",server.modbus.getLocalPort(),200,false))) {
-            bus.read(1,0,1); bus.close();
-            assertThatThrownBy(()->bus.read(1,0,1)).isInstanceOf(IOException.class);
+            bus.read(2,0,1); bus.close();
+            assertThatThrownBy(()->bus.read(2,0,1)).isInstanceOf(IOException.class);
             assertThat(server.reads).hasSize(1);
         }
     }

@@ -47,6 +47,7 @@ export interface Telemetry {
   diagnostics?: Record<string, number | string>
   storage: { queued: number; dropped: number; persistence: string }
   serverTime: number
+  staleAfterMs: number
 }
 export interface Cycle {
   id: number

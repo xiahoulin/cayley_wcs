@@ -1,6 +1,7 @@
 package com.cayleywcs.protocol.contract;
 
 import com.cayleywcs.adapter.PointTypeRegistry;
+import com.cayleywcs.adapter.plc4x.H5uStackerContract;
 import com.cayleywcs.common.exception.WcsException;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
 import java.math.BigDecimal;
@@ -16,7 +17,7 @@ import java.util.Set;
 
 /** Pure validation shared by publication, bindings and request/response admission. */
 public final class PointContractValidator {
-    private static final Set<String> CONSTRAINT_KEYS = Set.of("min", "max", "enum", "length", "min_length", "max_length", "max_items", "dimensions", "element_type", "encoding", "unit", "wire_encoding", "reserved_values", "precision", "scale", "byte_order", "word_order");
+    private static final Set<String> CONSTRAINT_KEYS = Set.of("min", "max", "enum", "length", "min_length", "max_length", "max_items", "dimensions", "element_type", "encoding", "unit", "wire_encoding", "reserved_values", "precision", "scale", "byte_order", "word_order", "stop_value", "stop_reset_value");
     private PointContractValidator() { }
 
     public static void definition(String protocol, ProtocolPointEntity point) {
@@ -39,12 +40,13 @@ public final class PointContractValidator {
             if (!"modbus_tcp".equals(protocol) || !Set.of("BIG_ENDIAN", "LITTLE_ENDIAN").contains(String.valueOf(constraints.get(key)))) fail(4223, point, key + " 仅允许Modbus的BIG_ENDIAN或LITTLE_ENDIAN原生映射");
         }
         nativeMapping(protocol, point, nativeType, constraints);
-        if (!nativeType.equals(logical) && !integerCompatible(logical, nativeType, constraints)) fail(4224, point, "逻辑类型 " + logical + " 与原生类型 " + nativeType + " 不能无损映射");
+        boolean taskWord = H5uStackerContract.usesTaskWord(protocol, point) && "UINT16".equals(logical) && "INT16".equals(nativeType);
+        if (!nativeType.equals(logical) && !taskWord && !integerCompatible(logical, nativeType, constraints)) fail(4224, point, "逻辑类型 " + logical + " 与原生类型 " + nativeType + " 不能无损映射");
         if (point.getScale() != null && point.getScale().compareTo(BigDecimal.ONE) != 0) fail(4224, point, "当前驱动未实现可逆缩放，发布要求 scale=1");
         if (constraints.containsKey("min") && constraints.containsKey("max") && decimal(constraints.get("min")).compareTo(decimal(constraints.get("max"))) > 0) fail(4223, point, "最小值超过最大值");
         for (String key : List.of("min", "max")) if (constraints.containsKey(key)) {
             if (!logical.startsWith("ARRAY") && !logical.equals("STRING") && !logical.equals("BOOL")) {
-                try { PointTypeRegistry.encode(protocol, point.getData_type(), decimal(constraints.get(key))); }
+                try { PointTypeRegistry.encode(protocol, taskWord ? logical : point.getData_type(), decimal(constraints.get(key))); }
                 catch (RuntimeException ex) { fail(4224, point, "约束 " + key + " 超出原生类型范围"); }
             } else fail(4223, point, "该类型不能使用数值范围");
         }
@@ -79,6 +81,18 @@ public final class PointContractValidator {
         if (point.getDefault_value() != null) value(protocol, point, point.getDefault_value(), 4224);
         Object choices = constraints.get("enum");
         if (choices != null) { if (!(choices instanceof Collection<?> list) || list.isEmpty()) fail(4223, point, "枚举必须是非空数组"); else for (Object item : list) value(protocol, point, item, 4224); }
+        boolean stopPoint="cmd_Stop".equals(point.getField_name());
+        if (constraints.containsKey("stop_value") || constraints.containsKey("stop_reset_value")) {
+            if (!stopPoint || !"internal".equals(point.getPoint_scope()) || !"request".equals(point.getDirection())
+                    || Boolean.TRUE.equals(point.getNullable()) || constraints.get("stop_value")==null) {
+                fail(4223,point,"设备停止须配置为内部请求点位 cmd_Stop，并指定 stop_value");
+            }
+            Object stop=value(protocol,point,constraints.get("stop_value"),4224);
+            if (constraints.containsKey("stop_reset_value")) {
+                Object reset=value(protocol,point,constraints.get("stop_reset_value"),4224);
+                if (equivalent(stop,reset)) fail(4223,point,"停止值与停止复位值不能相同");
+            }
+        }
     }
 
     public static Map<String, Object> payload(String protocol, String template, List<ProtocolPointEntity> points, Map<String, Object> payload, String direction) {
@@ -120,7 +134,7 @@ public final class PointContractValidator {
                 logicalWireType="ARRAY["+String.join(",",dims.stream().map(Object::toString).toList())+"] OF "+logicalWireType.substring(6,logicalWireType.length()-1);
             }
             logicalValue = PointTypeRegistry.encode("http", logicalWireType, number);
-            PointTypeRegistry.encode(protocol, point.getData_type(), number);
+            PointTypeRegistry.encode(protocol, H5uStackerContract.usesTaskWord(protocol, point) ? logicalWireType : point.getData_type(), number);
         } catch (RuntimeException ex) { throw new WcsException(errorCode, "payload." + point.getField_name() + ": " + ex.getMessage()); }
         if ("sensor_gateway".equals(point.getTemplate_code())) {
             try {com.cayleywcs.telemetry.profile.SharedGatewayPoints.validate(point.getField_name(),logicalValue);}

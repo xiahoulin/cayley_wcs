@@ -27,6 +27,10 @@ public abstract class AbstractDeviceSim implements DeviceSim {
     public synchronized void set(String field, Object value) {
         store.put(field, value);
         int iv = toInt(value);
+        if ("cmd_Stop".equals(field) && iv==1) {
+            stopMotion();
+            return;
+        }
         // 通用故障复位：cmd_ResetFault=1 清故障码并中止当前动作回到空闲（模拟 PLC 异常处理/解警）。
         // 复位任务态是关键：否则故障失败的任务会把设备永久卡在非空闲态，后续任务在 check() 永远等不到 status_Task==0。
         if ("cmd_ResetFault".equals(field) && iv == 1) {
@@ -36,6 +40,21 @@ public abstract class AbstractDeviceSim implements DeviceSim {
             }
         }
         onSet(field, iv);
+    }
+
+    private void stopMotion() {
+        // Simulated motion changes position only at the completion tick.
+        store.computeIfPresent("status_Task",(k,v)->0);
+        store.computeIfPresent("status_TaskNum",(k,v)->0);
+        store.computeIfPresent("status_DoorState",(k,v)->switch (toInt(v)) {
+            case 2 -> 0;
+            case 3 -> 1;
+            default -> v;
+        });
+        for (String field : java.util.List.of("cmd_Start","cmd_Go","cmd_Open","cmd_Close","cmd_ConfirmTask",
+                "status_Speed_Lift","status_Speed_Walk","status_Speed_Fork")) {
+            store.computeIfPresent(field,(k,v)->0);
+        }
     }
 
     @Override

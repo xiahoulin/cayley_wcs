@@ -4,7 +4,7 @@ import DesignIcon from './DesignIcon.vue'
 import { computed } from 'vue'
 import type { DashboardDevice } from '../api/dashboard'
 import type { StatePoint } from '../api/deviceState'
-import { connectionStateLabel } from '../utils/connectionLabels'
+import { connectionStateLabel, robotConnectionLabel } from '../utils/connectionLabels'
 import { deviceOperation } from '../utils/deviceOperation'
 import { deviceFaults } from '../utils/deviceFaults'
 import { pointQuality, pointValueLabel, qualityLabel } from '../utils/statePoints'
@@ -25,7 +25,8 @@ const faults = computed(() => deviceFaults(props.device, props.fetchedAt, props.
     <div class="dev-head"><DesignIcon :name="device.deviceType==='agv'?'dashboard/imgFrame18':device.deviceType.includes('sensor')?'dashboard/imgFrame20':'dashboard/imgFrame19'" /><div class="device-title"><strong>{{ device.appName }}</strong><small>{{device.appCode}} / {{ names[device.deviceType] || device.deviceType }}</small></div><span v-if="device.workMode !== 'normal'" :class="['tag', device.workMode === 'maintenance' ? 'err' : 'warn']">{{ device.workMode === 'maintenance' ? '维护' : '暂停' }}</span><span class="spacer"></span><button class="edit-display" :aria-label="'看板展示编辑：' + device.appName" @click="$emit('edit', device)">展示编辑</button></div>
 
     <div class="device-statuses">
-      <div class="status-item" :aria-label="'通信状态：' + stateLabel"><span class="status-label">通信</span><span :class="['tag', ['RUNNING','CONNECTED','ONLINE'].includes(device.state) ? 'ok' : device.state === 'FAILED' ? 'err' : 'muted']">{{ stateLabel }}</span></div>
+      <div class="status-item" :aria-label="(device.adapterType==='robot_manager'?'平台':'通信')+'状态：' + stateLabel"><span class="status-label">{{device.adapterType==='robot_manager'?'平台':'通信'}}</span><span :class="['tag', ['RUNNING','CONNECTED','ONLINE'].includes(device.state) ? 'ok' : device.state === 'FAILED' ? 'err' : 'muted']">{{ stateLabel }}</span></div>
+      <div v-if="device.adapterType==='robot_manager'" class="status-item" :title="device.deviceConnection?.message" :aria-label="'机器人连接：'+robotConnectionLabel(device.deviceConnection?.state)"><span class="status-label">机器人</span><span :class="['tag',device.deviceConnection?.state==='CONNECTED'?'ok':'muted']">{{robotConnectionLabel(device.deviceConnection?.state)}}</span></div>
       <div class="status-item" :title="operation.detail" :aria-label="'设备作业状态：' + operation.label + '，' + operation.detail" :data-operation-state="operation.code"><span class="status-label">作业</span><span :class="['tag', operation.tone]">{{ operation.label }}</span></div>
       <div class="status-item" :title="faults.detail" :aria-label="'实时故障：' + faults.label"><span class="status-label">故障</span><span :class="['tag', faults.tone]">{{ faults.label }}</span></div>
     </div>

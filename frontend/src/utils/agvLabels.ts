@@ -71,6 +71,6 @@ export function agvFieldValue(field: string, value: unknown): string {
 
 export function agvProfileLabel(version?: string): string {
   if (!version) return '未提供'
-  const match = /^three-sensors-v1\/(\d+)$/.exec(version)
-  return match ? `三传感器采集档案第 1 版 · 配置版本 ${match[1]}` : version
+  const match = /^dr164-site-2\/(\d+)$/.exec(version) ?? /^three-sensors-v1\/(\d+)$/.exec(version)
+  return match ? `DR164 现场档案 · 配置版本 ${match[1]}` : version
 }

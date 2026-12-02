@@ -85,6 +85,45 @@ public abstract class AbstractProtocolAdapter implements ProtocolAdapter {
     }
     protected long collectionObservedAt(ProtocolPointEntity point){return System.currentTimeMillis();}
 
+    @Override public ExecutionStop.Result stopExecution(ExecutionStop.Request request) {
+        // Only an explicit engineering point defines the stop command for a generic device.
+        if (context==null) return ProtocolAdapter.super.stopExecution(request);
+        var point=context.points().stream()
+                .filter(p->"cmd_Stop".equals(p.getField_name()) && "request".equals(p.getDirection()))
+                .filter(p->"internal".equals(p.getPoint_scope()) && p.getConstraints()!=null
+                        && p.getConstraints().get("stop_value")!=null)
+                .findFirst().orElse(null);
+        if (point==null) return ProtocolAdapter.super.stopExecution(request);
+        requireConnected();
+        write(point,com.cayleywcs.protocol.contract.PointContractValidator.value(protocolType(),point,point.getConstraints().get("stop_value"),4224));
+        long sentAt=System.currentTimeMillis();
+        var receipt=Map.<String,Object>of("field",point.getField_name());
+        var result=ExecutionStop.confirm(this::executionIdle,sentAt,receipt);
+        if (result.confirmed() && point.getConstraints().get("stop_reset_value")!=null) {
+            write(point,com.cayleywcs.protocol.contract.PointContractValidator.value(protocolType(),point,point.getConstraints().get("stop_reset_value"),4224));
+            return ExecutionStop.confirm(this::executionIdle,System.currentTimeMillis(),Map.of("field",point.getField_name(),"reset",true));
+        }
+        return result;
+    }
+
+    @Override public ExecutionIdleFeedback executionIdle() {
+        requireConnected();
+        if(context==null)return ExecutionIdleFeedback.unsupported("缺少应用协议配置");
+        boolean door="auto_door".equals(context.application().getDevice_type());
+        String field=door?"status_DoorState":"status_Task";
+        var points=context.points().stream().filter(p->"response".equals(p.getDirection()))
+                .filter(p->field.equals(p.getField_name()) || "status_ErrorCode".equals(p.getField_name())
+                        || p.getConstraints()!=null && Boolean.TRUE.equals(p.getConstraints().get("fault_codes"))).toList();
+        if(points.stream().noneMatch(p->field.equals(p.getField_name())))return ExecutionIdleFeedback.unsupported("协议缺少设备作业状态反馈");
+        var sample=collect(new CollectionContract.Operation(0,context.protocol(),points,"POLL",1000,true));
+        var faults=sample.faults();Object value=sample.values().get(field);
+        boolean idle=value instanceof Number n && Double.isFinite(n.doubleValue()) && (n.doubleValue()==0 || door && n.doubleValue()==1)
+                && faults.valid() && faults.signals().stream().noneMatch(s->!"warn".equals(s.severity()) && !"info".equals(s.severity()));
+        long observed=points.stream().mapToLong(p->sample.observedAt().getOrDefault(p.getField_name(),0L)).min().orElse(0);
+        var state=new LinkedHashMap<String,Object>();state.put(field,value==null?"UNKNOWN":value);state.put("faults",faults.signals());
+        return new ExecutionIdleFeedback(true,idle,observed,state,Map.of("values",sample.values(),"faultQuality",faults.quality()));
+    }
+
     @Override public FaultFeedback readFaults(Map<String,Object> feedback) {
         if(context==null)return FaultFeedback.unsupported();
         return faultsFromPoints(context.points(),feedback);

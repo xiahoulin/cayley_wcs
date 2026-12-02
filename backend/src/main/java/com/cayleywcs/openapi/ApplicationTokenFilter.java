@@ -35,6 +35,8 @@ public class ApplicationTokenFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        // SSE 不能被信封缓存（会整段缓冲，流不 flush）；令牌由 SensorStreamController 显式校验。
+        if ("/open/sensor/stream".equals(request.getRequestURI())) return true;
         return !request.getRequestURI().startsWith("/open/") && !"/system/token".equals(request.getRequestURI());
     }
 

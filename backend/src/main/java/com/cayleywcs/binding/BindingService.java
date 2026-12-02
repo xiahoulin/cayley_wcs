@@ -52,4 +52,15 @@ public interface BindingService {
      * 缺的补建、已撤选的软删，已存在的保持/重新启用，幂等。自指(downstream==upstream)被忽略。返回对账后的下位侧 id 列表。
      */
     List<Long> grant(Long upstreamAppId, List<Long> downstreamAppIds, String scope);
+
+    /**
+     * 是否存在启用中的授权（只判应用级，不校验点位合同钉扎）。
+     *
+     * 用于只读遥测（共享采集网关）这类没有「下发点位」语义的数据：上下游之间没有可对齐的业务点位合同，
+     * 合同钉扎会把本来合法的只读授权判成未授权。下发/指挥路径必须继续用 {@link #isAllowed(Long, Long, Long)}。
+     */
+    boolean isGranted(Long upstreamAppId, Long downstreamAppId, Long tenantId);
+
+    /** 应用级授权（不钉合同）的下位应用 id 列表，口径同 {@link #isGranted}。 */
+    List<Long> grantedIds(Long upstreamAppId, Long tenantId);
 }

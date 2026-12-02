@@ -115,7 +115,7 @@ public class AlarmServiceImpl implements AlarmService {
             if(jdbc.queryForObject("select count(*) from wcs_application where id=? and is_valid=true",Long.class,appId)==0)return;
         }
         var defined=new java.util.LinkedHashMap<Long,com.cayleywcs.faultcode.FaultInfo>();
-        faults.stream().filter(com.cayleywcs.faultcode.FaultInfo::known).forEach(info->defined.put(info.code(),info));
+        faults.stream().filter(info -> info.code() > 0).forEach(info -> defined.put(info.code(),info));
         for(var row:listActive(appId)) {
             if(row.getFault_code()<=0)continue;
             var info=defined.remove(row.getFault_code());

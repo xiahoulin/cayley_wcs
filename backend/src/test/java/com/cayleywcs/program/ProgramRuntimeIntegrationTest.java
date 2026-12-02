@@ -33,6 +33,9 @@ class ProgramRuntimeIntegrationTest {
     static final java.nio.file.Path PROJECT_ROOT=createProjectRoot();
     static java.nio.file.Path createProjectRoot(){try{return java.nio.file.Files.createTempDirectory("wcs-project-test-");}catch(java.io.IOException e){throw new java.io.UncheckedIOException(e);}}
     @org.springframework.test.context.DynamicPropertySource static void projectRoot(org.springframework.test.context.DynamicPropertyRegistry registry){registry.add("cayleywcs.program.root",()->PROJECT_ROOT.toString());}
+    @org.springframework.test.context.DynamicPropertySource static void isolatedDatabase(org.springframework.test.context.DynamicPropertyRegistry r){
+        if(System.getenv("WCS_TEST_DB_URL")!=null){r.add("spring.datasource.url",()->System.getenv("WCS_TEST_DB_URL"));r.add("spring.datasource.username",()->System.getenv("WCS_TEST_DB_USER"));r.add("spring.datasource.password",()->System.getenv("WCS_TEST_DB_PASSWORD"));r.add("spring.datasource.driver-class-name",()->"org.postgresql.Driver");r.add("spring.data.redis.port",()->System.getenv("WCS_TEST_REDIS_PORT"));}
+    }
     @Autowired ProgramService service;
     @Autowired ProgramProjectService projects;
     @org.springframework.beans.factory.annotation.Value("${cayleywcs.program.root}") String projectRoot;
@@ -72,6 +75,28 @@ class ProgramRuntimeIntegrationTest {
     ApplicationEntity device(){var a=PublishedDeviceFixtures.ensure(protocols,apps,APP_IDS.incrementAndGet(),"conveyor");connections.open(a.getId());opened.add(a.getId());return a;}
     Map<String,Object> protocol(ApplicationEntity a,String id){return node(id,"PROTOCOL","appId",a.getId(),"revisionId",a.getProtocol_revision_id(),"operation","execute","timeoutMs",10000,"inputs",Map.of("cmd_DestStation",7),"outputs",Map.of("status_Position","task.arrived"));}
     long leaseCount(Long app){return jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,app);}
+    Map<String,Object> historicalReservation(ApplicationEntity app) {
+        var program=save(List.of(protocol(app,"old")));String old=UUID.randomUUID().toString();
+        repository.createRun(old,1,text(program,"id"),UUID.randomUUID().toString(),Map.of("nodes",List.of()));
+        assertThat(leases.acquire(app.getId(),old,"old")).isTrue();leases.uncertain(app.getId(),old);
+        repository.finish(old,"failed","OLD_FAILURE","protocol","原失败记录",null);return Map.of("run",old,"program",program);
+    }
+    @Test void genericMotionProtocolAutomaticallyRetiresFinishedReservationFromFreshIdleFeedback()throws Exception {
+        var app=device();String old=text(historicalReservation(app),"run");
+        var done=end(start(save(List.of(protocol(app,"next")))));
+        assertThat(done).containsEntry("state","completed");assertThat(detail(old)).containsEntry("state","failed").containsEntry("error_code","OLD_FAILURE");
+        assertThat(repository.leases(old)).isEmpty();assertThat(done.get("events").toString()).contains("applicationReconciled",old,"automaticResend=false");
+    }
+    @Test void genericMotionHistoryStaysReservedWhileDeviceIsBusyOrFaulted()throws Exception {
+        for(boolean fault:List.of(false,true)) {
+            var app=device();String old=text(historicalReservation(app),"run");
+            var sim=sims.find(app.getId()).orElseThrow();if(fault)sim.injectFault(17);else sim.set("status_Task",1);
+            var done=end(start(save(List.of(protocol(app,"blocked")))));
+            assertThat(done).containsEntry("state","failed").containsEntry("error_code","APPLICATION_RECONCILIATION_REQUIRED");
+            assertThat(repository.leases(old)).hasSize(1);assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=?",Long.class,app.getId())).isZero();
+            sim.reset();service.release(app.getId(),old);assertThat(repository.leases(old)).isEmpty();
+        }
+    }
     @Test void projectSavesExecutableJavascriptAndXmlInPlaceWithoutSourceVersions()throws Exception {
         String folder="folder-"+UUID.randomUUID();service.directories(Map.of("create",folder));
         var p=service.save(Map.of("name","文件测试-"+UUID.randomUUID(),"directory",folder,"definition",Map.of("nodes",List.of(node("script","SCRIPT","script","task.text = '<发货>&';")))));
@@ -204,6 +229,22 @@ class ProgramRuntimeIntegrationTest {
         await(()->"paused".equals(detail(id).get("state")),10000,true);
         assertThat(object(detail(id).get("parameters"))).doesNotContainKey("next");assertThat(leaseCount(a.getId())).isZero();
         service.control(id,"resume");assertThat(end(id)).containsEntry("state","completed");
+    }
+    @Test void stopDuringSimulatedConveyorMotionCancelsDeviceAndCurrentStep() throws Exception {
+        var app=device();
+        var device=sims.find(app.getId()).orElseThrow();
+        String id=start(save(List.of(protocol(app,"motion"),node("next","SET","target","task.next","value",true))));
+        await(()->((Number)device.get("status_Task")).intValue()==1 && leaseCount(app.getId())==1,5000,false);
+        service.control(id,"stop");
+        await(()->detail(id).get("finished_at")!=null,5000,false);
+        var stopped=detail(id);
+        assertThat(stopped).containsEntry("state","cancelled").containsEntry("current_node","motion");
+        assertThat(object(stopped.get("parameters"))).doesNotContainKey("next");
+        assertThat(device.get("cmd_Stop")).isEqualTo(1);
+        assertThat(device.get("status_Task")).isEqualTo(0);
+        assertThat(device.get("status_Position")).isEqualTo(0);
+        assertThat(leaseCount(app.getId())).isZero();
+        assertThat(jdbc.queryForObject("select status from wcs_task where app_id=?",String.class,app.getId())).isEqualTo("cancelled");
     }
     @Test void nativeFaultCodeIsPreservedAndLeaseNeedsPhysicalReconciliation()throws Exception {
         var a=device();sims.find(a.getId()).orElseThrow().injectFault(18);String id=start(save(List.of(protocol(a,"fault"))));

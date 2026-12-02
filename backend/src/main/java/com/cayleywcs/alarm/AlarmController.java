@@ -50,14 +50,9 @@ public class AlarmController {
     }
 
     @PostMapping("/alarm/reset-fault")
-    @Operation(summary = "设备故障复位：写 cmd_ResetFault=1→保持→0 触发 PLC 侧异常处理，并清除 WCS 侧活动报警")
+    @Operation(summary = "向 PLC 发出复位脉冲。汇川 H5U 报警由 PLC 的有效故障反馈更新")
     public ApiResponse<Boolean> resetFault(@RequestBody IdRequest request) {
-        try {
-            connectionManager.resetFault(request.id());
-        } finally {
-            // 设备侧复位成败均清 WCS 活动报警（避免 resetFault 异常时报警残留）
-            alarmService.clearActiveFaults(request.id());
-        }
+        connectionManager.resetFault(request.id(), () -> alarmService.clearActiveFaults(request.id()));
         return ApiResponse.success(true);
     }
 

@@ -5,7 +5,7 @@ import {usePagination} from '../utils/pagination'
 import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { connectionStatus, connectionOpen, connectionClose, connectionReconnect, type SlotUsage } from '../api/wcs'
 import { monitoredApplications, applicationState, setApplicationState, type MonitoredApplication, type ApplicationState, type StatePoint } from '../api/deviceState'
-import { connectionStateLabel } from '../utils/connectionLabels'
+import { connectionStateLabel, robotConnectionLabel } from '../utils/connectionLabels'
 import { linkedDoorPoint, pointQuality, stateSettingPayload } from '../utils/statePoints'
 import AgvCollectionPanel from '../components/AgvCollectionPanel.vue'
 import CollectionConfigPanel from '../components/CollectionConfigPanel.vue'
@@ -44,7 +44,7 @@ const editReason = computed(() => {
 })
 const collectionApp = ref<MonitoredApplication>()
 const protocolNames: Record<string, string> = { sim: '仿真协议', opcua: 'OPC UA', modbus_tcp: 'Modbus TCP', s7: 'S7', http: 'HTTP', mqtt: 'MQTT', tcp: 'TCP' }
-const adapterNames: Record<string, string> = { seer_agv: '仙工 AGV 适配器', dr164_sensor: 'DR164 共享采集适配器' }
+const adapterNames: Record<string, string> = { seer_agv: '仙工 AGV 适配器', dr164_sensor: 'DR164 共享采集适配器', robot_manager: '礁盘 RM 平台' }
 function stateLabel(a: MonitoredApplication) {
   if (a.state === 'UNCONFIGURED') return '待配置采集端点'
   return connectionStateLabel(a.state)
@@ -124,14 +124,14 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer); clearInterval(cloc
       <tbody><tr v-for="app in items" :key="app.appId">
         <td>{{ app.appName }}<br /><small>{{ app.appCode }}</small></td>
         <td>{{ protocolNames[app.protocolType] || app.protocolType }}<br /><small><template v-if="app.adapterType && adapterNames[app.adapterType]">{{ adapterNames[app.adapterType] }}</template></small></td>
-        <td><span :class="['tag', ['RUNNING', 'ONLINE'].includes(app.state) ? 'ok' : 'muted']">{{ stateLabel(app) }}</span><small v-if="!app.enabled"> · 应用已停用</small></td>
+        <td><small v-if="app.adapterType==='robot_manager'">平台：</small><span :class="['tag', ['RUNNING', 'ONLINE'].includes(app.state) ? 'ok' : 'muted']">{{ stateLabel(app) }}</span><small v-if="!app.enabled"> · 应用已停用</small><div v-if="app.adapterType==='robot_manager'" :title="app.deviceConnection?.message"><small>机器人 #{{app.deviceConnection?.robotId || '—'}}：{{robotConnectionLabel(app.deviceConnection?.state)}}</small></div></td>
         <td>{{ date(app.lastHeartbeatAt) }}</td>
         <td class="actions"><button :disabled="busy" @click="showState(app)">状态设置</button>
           <button v-if="app.adapterType === 'seer_agv'" :disabled="busy" @click="navigation = app">导航至站点</button>
           <button v-if="!app.connected" :disabled="busy || !app.enabled || app.state === 'UNCONFIGURED'" @click="act(() => connectionOpen(app.appId))">{{ app.sensorKind ? '启动采集' : '建立连接' }}</button>
           <button v-if="app.connected" :disabled="busy" @click="act(() => connectionReconnect(app.appId))">重连</button>
           <button v-if="app.connected || app.desiredState === 'open'" :disabled="busy" @click="act(() => connectionClose(app.appId))">{{ app.sensorKind ? '停止采集' : '断开' }}</button>
-          <button @click="collectionApp=app">采集配置</button><button v-if="app.sensorKind || app.deviceType === 'agv'" @click="config = { agvAppId: app.agvAppId ?? app.appId, sensorKind: app.sensorKind, appName: app.appName }">网关配置与历史</button>
+          <button @click="collectionApp=app">采集配置</button><button v-if="app.sensorKind || (app.deviceType === 'agv' && app.adapterType!=='robot_manager')" @click="config = { agvAppId: app.agvAppId ?? app.appId, sensorKind: app.sensorKind, appName: app.appName }">网关配置与历史</button>
         </td>
       </tr><tr v-if="!items.length"><td colspan="5" class="muted">暂无符合条件的设备应用</td></tr></tbody>
     </table><TableFooter v-model:page="page" :total="total" /></div>

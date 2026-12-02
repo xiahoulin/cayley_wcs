@@ -219,6 +219,11 @@ public class ProtocolServiceImpl implements ProtocolService {
                     if (!Boolean.TRUE.equals(point.getRequired())) throw new WcsException(4223, "设备模板业务点位必须完整必填: " + point.getField_name());
                 }
                 Set<String> expected = new HashSet<>("request".equals(direction) ? DevicePointTemplates.request(template) : DevicePointTemplates.response(template));
+                if(template.equals("agv") && selected.stream().anyMatch(p->Long.valueOf(5).equals(p.getTemplate_version()))) {
+                    com.cayleywcs.adapter.rm.RmProtocolCatalog.validate(selected);
+                    expected=com.cayleywcs.adapter.rm.RmProtocolCatalog.points(null,com.cayleywcs.adapter.rm.RmProtocolCatalog.operation(selected)).stream()
+                            .filter(p->"business".equals(p.getPoint_scope()) && direction.equals(p.getDirection())).map(ProtocolPointEntity::getField_name).collect(java.util.stream.Collectors.toSet());
+                }
                 if(template.equals("agv") && selected.stream().anyMatch(p->Long.valueOf(4).equals(p.getTemplate_version()))) {
                     com.cayleywcs.adapter.seer.SeerFunctionCatalog.validate(selected);
                     expected=com.cayleywcs.adapter.seer.SeerFunctionCatalog.points(null,com.cayleywcs.adapter.seer.SeerFunctionCatalog.api(selected)).stream()
@@ -234,7 +239,9 @@ public class ProtocolServiceImpl implements ProtocolService {
             if (!"http".equals(protocol)) DevicePointTemplates.internal(template).forEach(field -> {
                 selected.stream().filter(row -> field.equals(row.getField_name()) && "internal".equals(row.getPoint_scope())).findFirst().orElseThrow(() -> new WcsException(4223, "缺少内部驱动点位: " + field));
             });
-            DevicePointTemplates.validateHandlerContract(template,selected);
+            if (selected.stream().anyMatch(com.cayleywcs.adapter.plc4x.H5uStackerContract::isH5u))
+                com.cayleywcs.adapter.plc4x.H5uStackerContract.validate(protocol, selected);
+            else DevicePointTemplates.validateHandlerContract(template,selected);
         }
     }
     @Override public List<ProtocolRevisionEntity> revisions(Long id) { getById(id); return revisionMapper.selectList(new QueryWrapper<ProtocolRevisionEntity>().eq("\"protocol_id\"", id).eq("\"tenant_id\"", tenant()).orderByDesc("\"revision\"")); }

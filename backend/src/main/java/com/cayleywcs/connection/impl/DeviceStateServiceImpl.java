@@ -10,6 +10,7 @@ import com.cayleywcs.protocol.ProtocolService;
 import com.cayleywcs.protocol.contract.*;
 import com.cayleywcs.telemetry.*;
 import com.cayleywcs.telemetry.profile.SensorPointCatalog;
+import com.cayleywcs.telemetry.profile.SharedGatewayPoints;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -51,6 +52,7 @@ public class DeviceStateServiceImpl implements DeviceStateService {
         row.put("protocolId",app.getProtocol_id());row.put("protocolType",app.getProtocol_id()==null?"":protocols.getById(app.getProtocol_id()).getProtocol_type());row.put("revisionId",app.getProtocol_revision_id());
         row.put("configurationEpoch",app.getConfiguration_epoch());row.put("enabled",app.getEnabled());row.put("workMode",app.getWork_mode());
         row.put("adapterType",com.cayleywcs.adapter.ApplicationAdapterCatalog.type(app));
+        row.put("deviceConnection",connections.cachedDeviceConnection(app.getId()));
         row.put("desiredState",app.getDesired_state());row.put("state",app.getProtocol_revision_id()==null?"UNCONFIGURED":snapshot==null?"CLOSED":snapshot.state());
         row.put("connected",snapshot!=null);row.put("lastHeartbeatAt",snapshot==null?null:snapshot.lastHeartbeatAt());
         row.put("retryCount",snapshot==null?0:snapshot.retryCount());return row;
@@ -75,16 +77,20 @@ public class DeviceStateServiceImpl implements DeviceStateService {
         var collectionPoints=collections.statePoints(app);
         var collectionIndex=new HashMap<Long,Map<String,Object>>();for(var point:collectionPoints)collectionIndex.put(((Number)point.get("pointId")).longValue(),point);
         var visiblePoints=collectionPoints.stream().map(p->(com.cayleywcs.protocol.entity.ProtocolPointEntity)p.get("definition")).toList();
-        var samples=connections.collectionSamples(appId);
+        var link=sensors.find(appId,app.getTenant_id());
+        boolean shared=link!=null && SharedGatewayPoints.KIND.equals(link.sensorKind());
+        var samples=shared?Map.<String,Map<String,Object>>of():connections.collectionSamples(appId);
         var snapshot=connections.cachedSnapshot(appId);
         var cache=snapshot==null || snapshot.latest()==null?Map.<String,Object>of():snapshot.latest();
         long now=System.currentTimeMillis();
         long staleMs=Math.max(6000,3*(app.getHeartbeat_interval_ms()==null?1000:app.getHeartbeat_interval_ms()));
         boolean fresh=enabled && snapshot!=null && "RUNNING".equals(snapshot.state()) && now-snapshot.lastHeartbeatAt()<=staleMs && connections.matchesConfiguration(app);
         String gate=settingGate(app,snapshot,fresh);
-        var link=sensors.find(appId,app.getTenant_id());
         var live=link==null?Map.<String,Object>of():telemetry.latest(link.gatewayId());
         Map<?,?> measurements=live.get("measurements") instanceof Map<?,?> m?m:Map.of();
+        var groups=shared?SharedGatewayPoints.latest(live):Map.of();
+        long sensorStaleMs=live.get("staleAfterMs") instanceof Number time?time.longValue():6000;
+        boolean sensorOpen=enabled && "open".equals(app.getDesired_state());
         if(link!=null) {result.put("gatewayId",link.gatewayId());result.put("sensorKind",link.sensorKind());result.put("state",sensorState(app,link,live));}
         Map<?,?> queries="agv".equals(app.getDevice_type()) && agvs.state(appId).get("queries") instanceof Map<?,?> q?q:Map.of();
         List<Map<String,Object>> rows=new ArrayList<>();
@@ -95,7 +101,7 @@ public class DeviceStateServiceImpl implements DeviceStateService {
                     && Objects.equals(point.getProtocol_id(),app.getProtocol_id()) && !"agv".equals(app.getDevice_type()) && !SensorPointCatalog.isSensor(app.getDevice_type());
             var source=collectionIndex.get(point.getId());String key=String.valueOf(source.get("key"));boolean collected=Boolean.TRUE.equals(source.get("collected"));
             row.put("key",key);row.put("pointId",point.getId());row.put("protocolId",source.get("protocolId"));row.put("protocolName",source.get("protocolName"));row.put("collected",collected);
-            row.put("staleAfterMs",Math.max(6000,((Number)source.get("intervalMs")).longValue()*3));
+            row.put("staleAfterMs",link!=null?sensorStaleMs:Math.max(6000,((Number)source.get("intervalMs")).longValue()*3));
             row.put("field",name);row.put("label",point.getSymbol_name()==null?name:point.getSymbol_name());row.put("type",point.getLogical_type());
             row.put("scope",point.getPoint_scope());row.put("address",point.getAddress());row.put("description",point.getDescription());
             row.put("unit",PointContractValidator.constraints(point).getOrDefault("unit",""));row.put("constraints",point.getConstraints());
@@ -114,17 +120,24 @@ public class DeviceStateServiceImpl implements DeviceStateService {
                     if(value!=null && now-((Number)receivedAt).longValue()>6000)quality="STALE";
                 }
             }
-            if(link!=null && !"sensor_gateway".equals(link.sensorKind()) && collected && measurements.get(name) instanceof Map<?,?> sensorSample) {
+            if(shared && collected) {
+                quality="UNKNOWN";
+                if(groups.get(name) instanceof Map<?,?> group) {
+                    value=group;
+                    long time=((Number)group.get("receivedAt")).longValue();
+                    receivedAt=time>0?time:null;
+                    quality=sensorOpen?String.valueOf(group.get("quality")):receivedAt==null?"UNKNOWN":"STALE";
+                }
+            } else if(link!=null && collected && measurements.get(name) instanceof Map<?,?> sensorSample) {
                 quality=String.valueOf(sensorSample.get("quality"));value=sensorSample.get("value");receivedAt=sensorSample.get("receivedAt");
                 row.put("raw",sensorSample.get("raw"));row.put("lastGood",sensorSample.get("lastGood"));
-                if(!Boolean.TRUE.equals(app.getEnabled()) || !"open".equals(app.getDesired_state()))quality=receivedAt==null?"UNKNOWN":"STALE";
-                if(!Boolean.TRUE.equals(live.get("endpointConfigured")))quality="UNCONFIGURED";
+                if(!sensorOpen)quality=receivedAt==null?"UNKNOWN":"STALE";
             }
-            if(link!=null && "sensor_gateway".equals(link.sensorKind()) && !Boolean.TRUE.equals(live.get("endpointConfigured")))quality="UNCONFIGURED";
+            if(link!=null && !Boolean.TRUE.equals(live.get("endpointConfigured")))quality="UNCONFIGURED";
             row.put("value","GOOD".equals(quality)?value:null);row.put("sampleValue",value);row.put("quality",quality);row.put("receivedAt",receivedAt);
             rows.add(row);
         }
-        long feedbackStaleMs=link!=null || "agv".equals(app.getDevice_type())?6000:staleMs;
+        long feedbackStaleMs=link!=null?sensorStaleMs:"agv".equals(app.getDevice_type())?6000:staleMs;
         result.put("faults",faultState(app,snapshot,fresh,now,feedbackStaleMs));
         result.put("points",rows);result.put("serverTime",now);result.put("staleAfterMs",feedbackStaleMs);result.put("settingReason",gate);return result;
     }
