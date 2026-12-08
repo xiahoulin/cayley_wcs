@@ -24,7 +24,9 @@ python ../cayley_robot_package/cayley_web_packager/scripts/first-install/wcs/ins
 
 [隔离验收](../cayley_robot_package/cayley_web_packager/scripts/first-install/wcs/verify.py) 在新的内部网络启动 PostgreSQL 17、Redis 7.4 和带 Java 25、Node 的 WCS 镜像。传入 `--jar`、`--java-image` 后，校验全表、13 类 63 项字典、首次与重启后的真实 HTTP 登录、存量库拒绝和安装标识冲突。镜像需提前载入本机。
 
-[PostgreSQL V1](backend/src/main/resources/db/migration/V1__wcs_postgresql_baseline.sql) 直接建立结构和审定的产品字典。后续从 V2 开始写入同一 Flyway 目录，由库所有者通过 `FirstInstallMain --migrate <数据库> <安装角色>` 运行。旧 Flyway 库会被拒绝。H2 基线只在测试资源中加载。
+[PostgreSQL V1](backend/src/main/resources/db/migration/V1__wcs_postgresql_baseline.sql) 直接建立结构和审定的产品字典。后续从 V2 开始写入同一 Flyway 目录，由库所有者通过 `FirstInstallMain --migrate <数据库> <安装角色>` 运行。旧 Flyway 库会被拒绝。H2 基线和 [合成测试数据](backend/src/test/resources/db/fixtures/afterMigrateApplied__synthetic_wcs.sql) 由 `test-flyway` 测试配置加载。
+
+以下业务变更记录中标注的旧迁移用于查询 Git 历史。当前数据库结构以 V1 为准。
 
 ## 容器自恢复与 JVM 运行时加固（2026-12-04）
 
@@ -59,7 +61,7 @@ WCS 负责 DR164 采集，上位应用通过 [`POST /open/sensor/stream`](backen
 
 状态设置和看板按通道读取最新观测，过期上限由轮询周期和单帧重试预算计算。红外在供电未知或预热阶段展示已收到的温度与质量，业务有效值保持为空。任务读取和 SSE 按完成轮次发布，12 个业务指标名与持久化表结构保持一致。[看板组件](frontend/src/components/StructuredSensorValue.vue) · [真实 TCP 回归](backend/src/test/java/com/cayleywcs/agv/SensorBusIntegrationTest.java)
 
-端点维护：新增 [`wcs_device_endpoint`](backend/src/main/java/db/migration/V37__device_endpoints_and_temperature_range.java)（`ref/host/port/timeout_ms`，唯一键含租户）与 [`/endpoint/list|save|delete|test`](backend/src/main/java/com/cayleywcs/device/endpoint/DeviceEndpointController.java)。[DeviceEndpoints](backend/src/main/java/com/cayleywcs/adapter/readonly/DeviceEndpoints.java) 改为**端点表优先、部署配置兜底**，租户由所属应用带出，不再维护 `<ref>.tenant-id`；V37 同时把红外下限从 `>= 0` 放宽到 `>= -50 ℃`（现场量程 -20~100 ℃）。
+端点维护：新增 `wcs_device_endpoint`（旧版历史）（`ref/host/port/timeout_ms`，唯一键含租户）与 [`/endpoint/list|save|delete|test`](backend/src/main/java/com/cayleywcs/device/endpoint/DeviceEndpointController.java)。[DeviceEndpoints](backend/src/main/java/com/cayleywcs/adapter/readonly/DeviceEndpoints.java) 改为**端点表优先、部署配置兜底**，租户由所属应用带出，不再维护 `<ref>.tenant-id`；V37 同时把红外下限从 `>= 0` 放宽到 `>= -50 ℃`（现场量程 -20~100 ℃）。
 
 现场只读探针为 [`SensorLiveReadTest`](backend/src/test/java/com/cayleywcs/agv/SensorLiveReadTest.java)。启用探针前先停止同一网关的轮询，确保一条总线只有一个主站在发请求。
 
@@ -83,7 +85,7 @@ TASK 编辑页通过 `/program/task/contract/stacker` 读取上位协议的堆�
 
 TASK 发布授权覆盖该版本冻结的设备步骤，包括子程序中的读取和执行。任务调用方通过本任务查询和控制已受理的运行，设备直派仍按设备授权绑定校验。写入前继续核对租户、设备状态、当前协议及运行占用。[任务发布](backend/src/main/java/com/cayleywcs/program/TaskPublicationService.java) · [设备写入校验](backend/src/main/java/com/cayleywcs/task/TaskExecutionService.java)
 
-同一租户内的 WCS 应用编码唯一，比较时忽略大小写和两端空格。供 WMS 调用的 TASK 应在「任务编排」填写对外任务编码、调用应用和入参协议。保存工程后，进入侧栏下方的「任务发布」操作。[应用编码约束](backend/src/main/resources/db/migration/V41__unique_application_code.sql)
+同一租户内的 WCS 应用编码唯一，比较时忽略大小写和两端空格。供 WMS 调用的 TASK 应在「任务编排」填写对外任务编码、调用应用和入参协议。保存工程后，进入侧栏下方的「任务发布」操作。[应用编码约束](backend/src/main/resources/db/migration/V1__wcs_postgresql_baseline.sql)
 
 ### 任务发布
 
@@ -91,7 +93,7 @@ TASK 发布授权覆盖该版本冻结的设备步骤，包括子程序中的读
 
 [TASK 根节点](frontend/src/program/TaskRootSettings.vue)与发布列表使用同一套[名称解析](backend/src/main/java/com/cayleywcs/program/TaskProtocolNames.java)。选择上位应用的 HTTP 设备协议时，直接展示协议管理中的名称，保存稳定的协议 ID。独立任务参数协议以调用应用和协议编码识别。参数协议名称和点位均可修改，已有任务按当前定义读取。需要保留原有参数协议时，在[任务参数点位](frontend/src/program/TaskProtocolManager.vue)中复制并填写新的编码。
 
-[管理接口](backend/src/main/java/com/cayleywcs/program/TaskPublicationController.java)使用 `POST /program/task/list|publish|withdraw|delete`。列表返回的 `managementToken` 随操作提交，过期时刷新后重新确认。[删除逻辑](backend/src/main/java/com/cayleywcs/program/impl/TaskManagementServiceImpl.java)仅清理所选任务的全部发布版本、参数、运行记录、可确认归属的设备作业及服务端工程文件。仍在运行、占用待核对或被其他工程引用时会阻止删除。共享协议、其他工程及设备审计保留。[V42](backend/src/main/resources/db/migration/V42__retired_task_keys.sql)保留业务号摘要和历史版本上限，防止任务删除重建后旧派工再次生效。
+[管理接口](backend/src/main/java/com/cayleywcs/program/TaskPublicationController.java)使用 `POST /program/task/list|publish|withdraw|delete`。列表返回的 `managementToken` 随操作提交，过期时刷新后重新确认。[删除逻辑](backend/src/main/java/com/cayleywcs/program/impl/TaskManagementServiceImpl.java)仅清理所选任务的全部发布版本、参数、运行记录、可确认归属的设备作业及服务端工程文件。仍在运行、占用待核对或被其他工程引用时会阻止删除。共享协议、其他工程及设备审计保留。V42（旧版历史）保留业务号摘要和历史版本上限，防止任务删除重建后旧派工再次生效。
 
 [本机工程清理](frontend/src/program/localProject.ts)核对 `steps.xml` 中的工程 ID，再删除当前浏览器已登记副本的 `program.js` 和 `steps.xml`。非空目录及其余文件保留。权限不足或无法确认归属时，发布列表保留「重试清理」入口。旧版浏览器记录仅包含最近选择的目录。其他电脑和手工导出的文件由持有人管理。
 
@@ -144,7 +146,7 @@ RM故障反馈显式标记`faults_known=false`时，[RobotManagerAdapter](backen
 
 [使用与兼容说明](docs/shared-sensor-gateway.md)：DR164 下三个传感器合并为一个共享网关应用，周期轮询完成后统一返回 `vibration`、`noise`、`infrared_temperature` 三个结构化逻辑点位。振动 10 项、全部原始值/质量/接收时间及原网关历史继续保留。V35 新增兼容关联，旧任务/协议/参数保持原身份，新旧节点共用网关连接和占用锁。状态设置与看板复用 [StructuredSensorValue](frontend/src/components/StructuredSensorValue.vue)，通信和各指标质量分别显示。轮询下限 2000ms，串行请求间隔至少 250ms，不声称硬件同步采样。
 
-新增 [V35迁移](backend/src/main/java/db/migration/V35__shared_sensor_gateway.java)、[创建器](backend/src/main/java/com/cayleywcs/telemetry/SharedGatewayProvisioner.java)、[点位组装](backend/src/main/java/com/cayleywcs/telemetry/profile/SharedGatewayPoints.java)、[隔离验证脚本](scripts/test_shared_gateway.ps1) 和 [部署脚本](scripts/deploy_shared_gateway.ps1)。实施进展见 [日志](.logs/2026-11-16-shared-gateway-merge.md)。
+新增 V35迁移（旧版历史）、[创建器](backend/src/main/java/com/cayleywcs/telemetry/SharedGatewayProvisioner.java)、[点位组装](backend/src/main/java/com/cayleywcs/telemetry/profile/SharedGatewayPoints.java)、[隔离验证脚本](scripts/test_shared_gateway.ps1) 和 [部署脚本](scripts/deploy_shared_gateway.ps1)。实施进展见 [日志](.logs/2026-11-16-shared-gateway-merge.md)。
 
 本次 216 项相关后端用例、前端类型检查/构建及 15 项后台浏览器回归通过。前后端于 2026-11-17 00:12:40 JST 更新重启，V35，保留原有程序、参数及历史。测试容器和后台标签页已清理；现场网关端点待配置，AGV 通信中断状态单独记录。见 [部署证据](docs/deployments/2026-11-17-shared-gateway.md)。
 ## 应用采集配置与统一适配器计划（2026-11-16）
@@ -154,7 +156,7 @@ RM故障反馈显式标记`faults_known=false`时，[RobotManagerAdapter](backen
 采集来源现在由数据库显式保存，入口位于“应用管理”和“连接监控”的 **采集配置**。弹框固定当前应用，按所属协议配置启用、轮询/订阅方式、500～3600000ms 间隔，以及采集点位和当前用户的看板展示。导航下发等设备动作不能加入周期采集；清空采集范围后重连也不会自动重新加入。协议点位继续共用原来的增删改查，字段、类型、地址和约束只有一份定义。
 
 - [适配器契约](backend/src/main/java/com/cayleywcs/adapter/CollectionContract.java) 与 [SPI](backend/src/main/java/com/cayleywcs/adapter/ProtocolAdapter.java)：`collectionCapability / planCollection / configureCollection / collect` 分别声明能力、编译计划、重载订阅、采集反馈。绑定使用协议 ID、只读操作和点位 ID；HTTP 地址、MQTT 主题、PLC 地址及仙工功能号由各适配器解释，调度器不解析功能号。
-- [V34 迁移](backend/src/main/resources/db/migration/V34__application_collection_bindings.sql)：新增 `wcs_collection_binding`、`wcs_collection_binding_point` 和应用采集初始化/刷新标记。[初始化迁移](backend/src/main/java/com/cayleywcs/collection/CollectionMigrationRunner.java) 保留旧设备、协议和程序身份，仅补齐仙工 1050 独立实时故障协议、建立旧采集范围的默认绑定；已有程序、参数、输入/返回映射和用户展示配置继续保留。
+- V34 迁移（旧版历史）：新增 `wcs_collection_binding`、`wcs_collection_binding_point` 和应用采集初始化/刷新标记。[初始化迁移](backend/src/main/java/com/cayleywcs/collection/CollectionMigrationRunner.java) 保留旧设备、协议和程序身份，仅补齐仙工 1050 独立实时故障协议、建立旧采集范围的默认绑定；已有程序、参数、输入/返回映射和用户展示配置继续保留。
 - [采集服务](backend/src/main/java/com/cayleywcs/collection/impl/CollectionServiceImpl.java)、[控制器](backend/src/main/java/com/cayleywcs/collection/CollectionController.java)、[运行时](backend/src/main/java/com/cayleywcs/collection/CollectionRuntime.java)：管理员 `POST /collection/configuration {appId}`、`POST /collection/save`。按租户校验协议与点位归属、只读能力、展示范围及配置 epoch；保存后重载计划。采集值以 `point:<点位ID>` 标识，独立协议中的同名字段不会覆盖；保留唯一字段和主协议字段的旧业务别名。
 - MQTT 按当前计划更新订阅主题，保留任务请求的应答通道；共享 DR164 网关改为一个应用、POLL 整轮读取六个块后返回三个逻辑点位（振动十项、噪声、红外温度）；旧传感器应用仅保留兼容引用。数据过期阈值跟随采集周期，接收时间使用实际设备反馈时间。
 - [配置弹框](frontend/src/components/CollectionConfigPanel.vue) 和 [共用点位编辑器](frontend/src/components/ProtocolPointEditor.vue) 复用蓝橙灰样式。展示选择仍保存在 `wcs_dashboard_point_selection`，旧字段名可兼容读取；未加入采集的点位明确显示“未加入采集”。[配置说明](docs/application-collection.md) 包含表关系、适配器职责、故障反馈和更新限制。
@@ -214,11 +216,11 @@ RM故障反馈显式标记`faults_known=false`时，[RobotManagerAdapter](backen
 每份设备协议有固定的所属应用和协议 ID。修改名称或点位后直接保存，后续查询和调用使用当前定义。系统不再保存协议的业务版本或历史点位快照。如需保留一份旧配置，请先在[协议管理](frontend/src/views/ProtocolView.vue)选择「复制协议」，选定目标应用，再编辑副本。副本拥有独立的标识和点位，不会自动替换原应用已选协议。需要切换时在[应用管理](frontend/src/views/ApplicationView.vue)明确选择。
 
 - [协议保存](backend/src/main/java/com/cayleywcs/protocol/impl/ProtocolServiceImpl.java)校验点位约束和完整性。[应用配置维护](backend/src/main/java/com/cayleywcs/application/ApplicationConfigurationService.java)校验已生效的授权、采集及运行占用。设备在执行或仍待核对时，相关修改会被拒绝。编辑冲突要求刷新，不产生可恢复的历史版本。
-- [V43 迁移](backend/src/main/java/db/migration/V43__current_protocol_points.java)把数据库内可确认归属的旧引用转成当前协议 ID，保留设备作业结果、任务发布记录和程序运行记录。[TASK 协议迁移](backend/src/main/java/db/migration/CurrentTaskProtocolMigration.java)把同一上位应用、同一编码的自定义参数协议归并为最后保存的定义。旧本机 XML 或 ZIP 工程如仍携带修订引用，请从已迁移的 WCS 工程重新导出。找不到原工程时，按实际设备重新选协议并核对点位映射。系统不会猜测旧引用对应的设备。
+- V43 迁移（旧版历史）把数据库内可确认归属的旧引用转成当前协议 ID，保留设备作业结果、任务发布记录和程序运行记录。[TASK 协议迁移](backend/src/main/java/db/migration/CurrentTaskProtocolMigration.java)把同一上位应用、同一编码的自定义参数协议归并为最后保存的定义。旧本机 XML 或 ZIP 工程如仍携带修订引用，请从已迁移的 WCS 工程重新导出。找不到原工程时，按实际设备重新选协议并核对点位映射。系统不会猜测旧引用对应的设备。
 - [浏览器回归](frontend/tests/task-protocol-picker-ui.mjs)覆盖当前协议改名、复制后独立编辑、应用主动切换、TASK 入参选择及保存到本机、失效引用提示。[真实接口发布回归](scripts/task_publication_browser_test.py)覆盖单独的任务发布、下架和清理。[Nginx 浏览器验收](scripts/current_protocol_nginx_browser.py)在隔离数据库副本上验证复制、编辑和 TASK 保存，[结果](docs/deployments/2026-12-04-current-protocol-nginx.json)包含静态资源和镜像指纹。
 - [执行者占用](backend/src/main/java/com/cayleywcs/program/ProgramExecutionOwner.java)区分并行 WCS 实例与已退出进程。[重启后核对 RM 原动作](backend/src/main/java/com/cayleywcs/program/RecoveredRmOperation.java)只读取原操作，不恢复丢失的 JS 执行栈。[WMS 直派查询](backend/src/main/java/com/cayleywcs/task/DirectTaskFeedback.java)返回当前异常段、期限和实物核对状态。[业务终态](backend/src/main/java/com/cayleywcs/program/ProtocolTerminalView.java)在严重故障或异常截止证据落库后即可查询。停机应答未到时，设备仍保留占用，实物状态显示待核对。
 - [统一协议超时与异常恢复](docs/plans/2026-12-04-agv-obstacle-recovery.md)已接入[协议取值与操作时限](backend/src/main/java/com/cayleywcs/adapter/ProtocolTimeout.java)、[连续异常判断](backend/src/main/java/com/cayleywcs/adapter/ProtocolRecovery.java)及编排执行。协议管理维护默认值，WMS 原协议直派在受理时取目标设备协议，编排可仅覆盖本步骤。正常进度不触发整单超时。应用及端点不再设置设备超时。实施及隔离验证见[回归与现场签收](docs/plans/2026-12-06-protocol-timeout-verification.md)，未发布正式环境。
-- [V44 配置迁移](backend/src/main/java/db/migration/V44__protocol_timeout.java)从所属协议对应的旧应用和端点取值。执行[只读迁移预览](scripts/qa/protocol-timeout-preflight.sql)可列出候选值和冲突。[连接源码盘点](docs/plans/2026-12-06-wcs-connection-timeouts.md)和[边界复审](docs/plans/2026-12-06-wcs-timeout-boundary-review.md)保留为设计依据。
+- V44 配置迁移（旧版历史）从所属协议对应的旧应用和端点取值。执行[只读迁移预览](scripts/qa/protocol-timeout-preflight.sql)可列出候选值和冲突。[连接源码盘点](docs/plans/2026-12-06-wcs-connection-timeouts.md)和[边界复审](docs/plans/2026-12-06-wcs-timeout-boundary-review.md)保留为设计依据。
 
 
 ## 礁盘 WCS 前端落地（2026-11-15）
@@ -257,7 +259,7 @@ RM故障反馈显式标记`faults_known=false`时，[RobotManagerAdapter](backen
 
 [故障码维护](frontend/src/views/FaultCodeView.vue) 改为按应用配置，支持严重故障、故障、警告、提示及资料来源。所有设备故障的名称、级别、信息及建议只由应用故障码表解析；设备原始描述和导航失败状态不再自动构造故障。未配置编码仅提示待配置，作业状态显示未知。[解析器](backend/src/main/java/com/cayleywcs/faultcode/FaultCodeResolver.java)、[报警同步](backend/src/main/java/com/cayleywcs/alarm/impl/AlarmServiceImpl.java) 和 [看板故障显示](frontend/src/utils/deviceFaults.ts) 共用此规则。
 
-[V32](backend/src/main/resources/db/migration/V32__application_fault_codes.sql) 将旧协议故障定义关联到应用；重复定义优先当前协议，其余原始行保留。依据用户提供的仙工手册正文整理 [299 个编码](backend/src/main/resources/faults/seer-manual-20261115.tsv)：Fatal 23、Error 190、Warning 86，[V33](backend/src/main/java/db/migration/V33__seer_manual_fault_codes.java) 通过 [导入器](backend/src/main/java/com/cayleywcs/faultcode/SeerFaultCatalog.java) 填入现有仙工应用，新建仙工应用也初始化；已有人工定义和删除记录不被覆盖。53107/53108/53110 的同码多义及弃用、版本删除标记保留供人工核对，未使用2017旧表覆盖本车含义。
+V32（旧版历史） 将旧协议故障定义关联到应用；重复定义优先当前协议，其余原始行保留。依据用户提供的仙工手册正文整理 [299 个编码](backend/src/main/resources/faults/seer-manual-20261115.tsv)：Fatal 23、Error 190、Warning 86，V33（旧版历史） 通过 [导入器](backend/src/main/java/com/cayleywcs/faultcode/SeerFaultCatalog.java) 填入现有仙工应用，新建仙工应用也初始化；已有人工定义和删除记录不被覆盖。53107/53108/53110 的同码多义及弃用、版本删除标记保留供人工核对，未使用2017旧表覆盖本车含义。
 
 看板独立显示通信、作业、实时故障及配置中的处理建议。新的有效空故障集合会清除活动报警并恢复当前空闲/运行/暂停等状态，历史报警与导航失败记录保留。详见 [故障接入说明](docs/device-fault-feedback.md)。本次前后端编译构建，不运行测试。
 
@@ -301,7 +303,7 @@ RM故障反馈显式标记`faults_known=false`时，[RobotManagerAdapter](backen
 
 工程现在保存到用户选择的本机目录，含实际执行代码 `program.js` 和保存步骤的 `steps.xml`；容器 `~/wcsdata/agv-script/` 仅作后台运行副本，不再作为页面默认保存目录。支持本机目录选择、导入文件对/ZIP/文件夹、导出工程及查看 JS；源程序原位修改，无需程序版本。旧程序 ID、节点、参数及运行历史保留，运行时仍冻结当前程序与子程序，支持 10 个并发任务。Docker 使用独立 `cayleywcs-program-data` 持久卷。
 
-实现：[工程编解码器](backend/src/main/java/com/cayleywcs/program/ProgramProjectCodec.java)、[工程服务](backend/src/main/java/com/cayleywcs/program/ProgramProjectService.java)、[V31 路径迁移](backend/src/main/resources/db/migration/V31__program_project_path.sql)、[浏览器验收](frontend/tests/program-project-ui.mjs)。使用及格式见 [程序工程说明](docs/program-projects.md)，实施前设计与审核见 [方案](docs/program-project-plan.md)。
+实现：[工程编解码器](backend/src/main/java/com/cayleywcs/program/ProgramProjectCodec.java)、[工程服务](backend/src/main/java/com/cayleywcs/program/ProgramProjectService.java)、V31 路径迁移（旧版历史）、[浏览器验收](frontend/tests/program-project-ui.mjs)。使用及格式见 [程序工程说明](docs/program-projects.md)，实施前设计与审核见 [方案](docs/program-project-plan.md)。
 
 当前 Docker 前后端已更新，29 个旧程序及设备配置/历史数据保留；16 项 JS、25 项 Java、25 项浏览器验收和容器重建持久性检查通过，见 [部署记录](docs/deployments/2026-11-13-program-projects.md)。
 
@@ -335,7 +337,7 @@ RM故障反馈显式标记`faults_known=false`时，[RobotManagerAdapter](backen
 
 [功能定义](backend/src/main/java/com/cayleywcs/adapter/seer/SeerFunctionCatalog.java) / [独立协议服务](backend/src/main/java/com/cayleywcs/device/agv/SeerProtocolService.java) / [服务实现](backend/src/main/java/com/cayleywcs/device/agv/impl/SeerProtocolServiceImpl.java) 管理四个功能；应用选用的协议用于后台监控，不限制任务节点选择其他所属独立功能。新建仙工应用自动创建四份协议，打开连接只发状态查询。旧的只读应用迁移后继续禁用导航。
 
-[V30 数据迁移](backend/src/main/java/db/migration/V30__seer_independent_functions.java) 追加独立协议，保留历史组合协议、发布快照和运行记录，迁移程序的版本引用、参数映射及嵌套节点。旧组合读取转为三项独立查询组成的 BLOCK，保留原节点结果访问方式；原设备地址、任务/系统参数和未确认导航锁不变。迁移前后定义保存在 `wcs_seer_split_audit`，旧协议默认隐藏，可勾选“显示已拆分的历史组合协议”查看。
+V30 数据迁移（旧版历史） 追加独立协议，保留历史组合协议、发布快照和运行记录，迁移程序的版本引用、参数映射及嵌套节点。旧组合读取转为三项独立查询组成的 BLOCK，保留原节点结果访问方式；原设备地址、任务/系统参数和未确认导航锁不变。迁移前后定义保存在 `wcs_seer_split_audit`，旧协议默认隐藏，可勾选“显示已拆分的历史组合协议”查看。
 
 验证入口：[迁移与自定义点位保留测试](backend/src/test/java/com/cayleywcs/agv/SeerIndependentMigrationTest.java)、[真实 TCP 导航/独立查询测试](backend/src/test/java/com/cayleywcs/agv/AgvNavigationIntegrationTest.java)、[JS 迁移结果映射测试](backend/src/test/js/runtime.test.cjs)、[只读浏览器验收](frontend/tests/seer-independent-ui.mjs)。部署详情见 [V30 部署记录](docs/deployments/2026-11-13-seer-functions.md)。
 
@@ -347,7 +349,7 @@ V30 当时的 Docker 前后端部署记录：19 应用 / 32 协议 / 546 点位 
 
 [任务编排页](frontend/src/views/TaskView.vue) 提供节点树、应用→独立协议两级下拉及动态参数、当前步骤高亮、运行控制和完成提示；[参数设置页](frontend/src/views/ParameterView.vue) 维护程序默认参数和租户系统参数。协议执行复用原有 PLC 握手，仙工导航验证实际到站；读协议支持传感器。系统参数写入用版本 CAS，程序/子程序在启动时冻结快照。
 
-旧队列调度器、任务链编排与策略、自动重试、旧队列 UI 和派工 API 已删除；历史协议调用记录及其对账/统计保留。升级使用 [V28](backend/src/main/resources/db/migration/V28__js_program_runtime.sql)，不自动重放旧任务或重启中断的运行。仅支持单个活动后台。Docker 默认 8GiB / 4 CPU，JVM Xmx2g，10 个 JS 堆各 128MiB，Hikari20；详情及现场 C2 事故边界见上文运行说明。**2026-11-13 已按用户指令更新当前 Docker 前后端并升级 V28**，原数据卷、设备配置和历史业务记录保留，见 [部署验收记录](docs/deployments/2026-11-13-js-program.md)。
+旧队列调度器、任务链编排与策略、自动重试、旧队列 UI 和派工 API 已删除；历史协议调用记录及其对账/统计保留。升级使用 V28（旧版历史），不自动重放旧任务或重启中断的运行。仅支持单个活动后台。Docker 默认 8GiB / 4 CPU，JVM Xmx2g，10 个 JS 堆各 128MiB，Hikari20；详情及现场 C2 事故边界见上文运行说明。**2026-11-13 已按用户指令更新当前 Docker 前后端并升级 V28**，原数据卷、设备配置和历史业务记录保留，见 [部署验收记录](docs/deployments/2026-11-13-js-program.md)。
 
 测试：[JS 控制流](backend/src/test/js/runtime.test.cjs)、[程序与真实 sim 集成](backend/src/test/java/com/cayleywcs/program/ProgramRuntimeIntegrationTest.java)、[V27→V28 升级](backend/src/test/java/com/cayleywcs/program/ProgramMigrationTest.java)、[仙工真实 TCP 导航](backend/src/test/java/com/cayleywcs/agv/AgvNavigationIntegrationTest.java)、[隔离 HTTP 验证脚本](scripts/program_engine_smoke.py)。
 
@@ -355,7 +357,7 @@ V30 当时的 Docker 前后端部署记录：19 应用 / 32 协议 / 546 点位 
 
 当前 Docker 部署验收：34 项数据/配置保留检查、21 项模拟 HTTP 检查、8 项实际浏览器检查通过；10 个平台线程和 10 个 Node 进程驱动不同模拟应用，60 秒各完成 37 轮协议交换，最多同时占用 10 个应用，内存 919.2–1070.1MiB，无 OOM/重启。可重跑入口为 [部署模拟验收脚本](scripts/program_engine_deployment_acceptance.py)，只新建独立 sim 应用，结束后关闭测试连接并保留编排与运行历史。实测证据见 [部署结果 JSON](docs/deployments/2026-11-13-js-program-evidence.json)。现有 AGV 的周期断线早于本次升级；JVM 崩溃随后经 WSL 升级处理，并按用户确认关闭，见上文维护记录。
 
-**V29 导航闭环部署记录（后续已由 V30 拆分独立协议）**：当时导航执行节点的返回字段改为 3051 原生回执 2 项 + 明确标注来源的 WCS 到站结果 5 项；41 个整车状态字段保留在“读取应用状态”。[到站跟踪器](backend/src/main/java/com/cayleywcs/adapter/seer/SeerNavigationTracker.java) 用新鲜的 1020/1004/1005/1050 查询核对本次任务、完成状态、站点、停稳及原生故障，期间保持 `waiting_navigation` 和当前节点高亮；旧同目标完成状态不算新任务成功。[输出合同](backend/src/main/java/com/cayleywcs/program/ProgramProtocolSchema.java) 按操作给出字段来源，[V29](backend/src/main/resources/db/migration/V29__agv_navigation_response.sql) 仅新增可空的原始回执列。官方资料版本与判据见 [导航说明](docs/seer-agv-navigation.md)。
+**V29 导航闭环部署记录（后续已由 V30 拆分独立协议）**：当时导航执行节点的返回字段改为 3051 原生回执 2 项 + 明确标注来源的 WCS 到站结果 5 项；41 个整车状态字段保留在“读取应用状态”。[到站跟踪器](backend/src/main/java/com/cayleywcs/adapter/seer/SeerNavigationTracker.java) 用新鲜的 1020/1004/1005/1050 查询核对本次任务、完成状态、站点、停稳及原生故障，期间保持 `waiting_navigation` 和当前节点高亮；旧同目标完成状态不算新任务成功。[输出合同](backend/src/main/java/com/cayleywcs/program/ProgramProtocolSchema.java) 按操作给出字段来源，V29（旧版历史） 仅新增可空的原始回执列。官方资料版本与判据见 [导航说明](docs/seer-agv-navigation.md)。
 
 V29 当时的 58 项后台定向测试、12 项部署后真实 TCP 验收、39 项原数据与配置保留检查通过，浏览器确认 7/41 字段区分及等待节点高亮。新增 [跟踪器测试](backend/src/test/java/com/cayleywcs/agv/SeerNavigationTrackerTest.java)、[V28→V29 测试](backend/src/test/java/com/cayleywcs/agv/NavigationResponseMigrationTest.java)、[TCP 模拟器](scripts/seer_navigation_simulator.mjs) 与 [HTTP 验收脚本](scripts/seer_navigation_acceptance.py)。两次验收留下 2 个关闭连接的 `NAV_ACCEPT_` 应用和历史；当时共 19 应用 / 20 协议 / 390 点位 / 20 发布版本。详情见 [部署记录](docs/deployments/2026-11-13-seer-arrival.md) 与 [证据 JSON](docs/deployments/2026-11-13-seer-arrival-evidence.json)；没有下发实车运动。
 
@@ -377,17 +379,17 @@ V29 当时的 58 项后台定向测试、12 项部署后真实 TCP 验收、39 �
 
 ## 应用、协议与点位归属（2026-11-12）
 
-仙工 AGV 新增应用级 IP 维护及站点导航下发：[`应用编辑页`](frontend/src/views/ApplicationView.vue) 维护 `conn_params.ip`，[`导航窗口`](frontend/src/components/AgvNavigationPanel.vue) 位于连接监控中。协议类型仍为 `tcp`，[`仙工连接设置`](backend/src/main/java/com/cayleywcs/adapter/seer/SeerConnectionSettings.java) 和 [`导航会话`](backend/src/main/java/com/cayleywcs/adapter/seer/SeerNavigationSession.java) 在应用适配器内处理地址及 API 3051 报文。V3 合同保留状态点位并增加导航目标、下发成功两点；[`导航服务`](backend/src/main/java/com/cayleywcs/device/agv/impl/AgvNavigationServiceImpl.java) 提供版本、租户、管理员权限、车辆空闲检查及持久请求去重。[`V27`](backend/src/main/resources/db/migration/V27__agv_navigation_command.sql) 仅新增下发记录表，历史导航引用同样禁止删除。下发成功不代表到站，结果未知不自动重发；后续下发需核对车辆并解除锁定。操作、接口、限制及测试入口见 [`仙工站点导航说明`](docs/seer-agv-navigation.md)。
+仙工 AGV 新增应用级 IP 维护及站点导航下发：[`应用编辑页`](frontend/src/views/ApplicationView.vue) 维护 `conn_params.ip`，[`导航窗口`](frontend/src/components/AgvNavigationPanel.vue) 位于连接监控中。协议类型仍为 `tcp`，[`仙工连接设置`](backend/src/main/java/com/cayleywcs/adapter/seer/SeerConnectionSettings.java) 和 [`导航会话`](backend/src/main/java/com/cayleywcs/adapter/seer/SeerNavigationSession.java) 在应用适配器内处理地址及 API 3051 报文。V3 合同保留状态点位并增加导航目标、下发成功两点；[`导航服务`](backend/src/main/java/com/cayleywcs/device/agv/impl/AgvNavigationServiceImpl.java) 提供版本、租户、管理员权限、车辆空闲检查及持久请求去重。`V27`（旧版历史） 仅新增下发记录表，历史导航引用同样禁止删除。下发成功不代表到站，结果未知不自动重发；后续下发需核对车辆并解除锁定。操作、接口、限制及测试入口见 [`仙工站点导航说明`](docs/seer-agv-navigation.md)。
 
 当前层级为 **WCS 分配 AppID → 应用专属协议（可多份）→ 协议点位**。应用先注册，随后维护自己的协议；完整定义保存后自动更新当前配置。跨应用复用通过复制独立协议完成，不能直接引用其他应用协议。AppID 沿用平台生成的应用 `id`，既有凭据及开放接口的 `app_id` 不变。[`ApplicationView`](frontend/src/views/ApplicationView.vue) 展示 AppID 和所属协议入口；[`ProtocolView`](frontend/src/views/ProtocolView.vue) 按应用筛选、创建、复制与维护点位。
 
-[`V25`](backend/src/main/java/db/migration/V25__application_owned_protocols.java) 增加协议 `app_id` 和应用、协议、点位、发布版本的复合外键。共享旧协议按应用拆分，保持原生配置并同步固定的任务、链和授权引用；无明确引用的旧配置标记为只读历史模板，保留全部记录，使用前须复制到应用。AGV 与三传感器创建入口先注册应用、再维护所属协议；当前完整协议保存后自动就绪。详细说明与验收见 [`应用协议层级说明`](docs/application-protocol-ownership.md)，测试入口为 [`归属约束`](backend/src/test/java/com/cayleywcs/protocol/ApplicationProtocolOwnershipTest.java)、[`共享协议迁移`](backend/src/test/java/com/cayleywcs/protocol/ApplicationOwnedProtocolMigrationTest.java) 和 [`PG 升级演练`](scripts/postgres_migration_rehearsal.py)。
+`V25`（旧版历史） 增加协议 `app_id` 和应用、协议、点位、发布版本的复合外键。共享旧协议按应用拆分，保持原生配置并同步固定的任务、链和授权引用；无明确引用的旧配置标记为只读历史模板，保留全部记录，使用前须复制到应用。AGV 与三传感器创建入口先注册应用、再维护所属协议；当前完整协议保存后自动就绪。详细说明与验收见 [`应用协议层级说明`](docs/application-protocol-ownership.md)，测试入口为 [`归属约束`](backend/src/test/java/com/cayleywcs/protocol/ApplicationProtocolOwnershipTest.java)、[`共享协议迁移`](backend/src/test/java/com/cayleywcs/protocol/ApplicationOwnedProtocolMigrationTest.java) 和 [`PG 升级演练`](scripts/postgres_migration_rehearsal.py)。
 
 Docker 数据已按维护指令清除全部无归属历史模板及关联记录；清理完成时六个应用共保留 6 份协议、123 个点位、6 个发布版本。随后仙工导航升级新增一份本应用协议及不可变快照，保留原状态版本用于追溯，导航升级完成时共 **7 份所属协议、168 个点位、7 个发布版本**，应用仍为六个，历史模板目录为空。2026-11-13 JS 部署验收完整保留这些原记录，另外保留 11 个已关闭连接的 `JS_ACCEPT_` 模拟应用及其独立协议/测试历史；验收后总计 17 个应用、18 份协议、300 个点位、18 个发布版本。清理范围、备份和业务保留验证见 [历史协议清理记录](docs/operations/2026-11-12-history-protocol-cleanup.md)；导航升级见 [站点导航说明](docs/seer-agv-navigation.md)。
 
 应用和协议的删除现由 [`ResourceDeletionService`](backend/src/main/java/com/cayleywcs/application/ResourceDeletionService.java) 及其[事务实现](backend/src/main/java/com/cayleywcs/application/impl/ResourceDeletionServiceImpl.java) 执行实际删除。应用连同全部所属协议、点位、发布版本、故障配置、令牌、看板偏好和运行记录一起清理；单独删除协议会清理其全部点位与版本。任何任务、任务链或授权引用（包含历史任务、撤销授权和软删除记录）均拒绝删除；正在选用的协议、未关闭连接、任务号占用、共享采集依赖及待投递回调同样受保护。前端在确认框说明清理范围，并显示具体阻止原因。
 
-[`V26`](backend/src/main/resources/db/migration/V26__resource_lifecycle_guard.sql) 新增单行生命周期锁，不改动既有业务数据。[`ResourceLifecycleGuard`](backend/src/main/java/com/cayleywcs/common/support/ResourceLifecycleGuard.java) 让 PostgreSQL 中普通引用写入共享锁、删除独占锁，防止“检查后新增引用”；仅在提交后清理对应的故障、采集和 AppKey 重放缓存，Redis 暂时不可用时由独立的 [`AppKeyReplayCache`](backend/src/main/java/com/cayleywcs/application/security/AppKeyReplayCache.java) 后台重试，不依赖旧签名过滤器是否启用，不清空其他应用或用户登录缓存。延迟到达的采集、日志、告警和回调入队也会重新核验归属。验证入口为 [`ResourceDeletionTest`](backend/src/test/java/com/cayleywcs/application/ResourceDeletionTest.java) 与支持 **V25→V26** 的 [`PG 升级演练`](scripts/postgres_migration_rehearsal.py)；规则和部署证据见 [安全删除说明](docs/application-protocol-deletion.md)。
+`V26`（旧版历史） 新增单行生命周期锁，不改动既有业务数据。[`ResourceLifecycleGuard`](backend/src/main/java/com/cayleywcs/common/support/ResourceLifecycleGuard.java) 让 PostgreSQL 中普通引用写入共享锁、删除独占锁，防止“检查后新增引用”；仅在提交后清理对应的故障、采集和 AppKey 重放缓存，Redis 暂时不可用时由独立的 [`AppKeyReplayCache`](backend/src/main/java/com/cayleywcs/application/security/AppKeyReplayCache.java) 后台重试，不依赖旧签名过滤器是否启用，不清空其他应用或用户登录缓存。延迟到达的采集、日志、告警和回调入队也会重新核验归属。验证入口为 [`ResourceDeletionTest`](backend/src/test/java/com/cayleywcs/application/ResourceDeletionTest.java) 与支持 **V25→V26** 的 [`PG 升级演练`](scripts/postgres_migration_rehearsal.py)；规则和部署证据见 [安全删除说明](docs/application-protocol-deletion.md)。
 
 ## 点位合同与 HTTP 对接（2026-10-13）
 
@@ -401,9 +403,9 @@ HTTP 任务只接收 `appId/taskNo/priority/wmsRef/payload`，所有设备点位
 
 逻辑类型和协议原生类型使用 [`PointTypeSelect`](frontend/src/components/PointTypeSelect.vue) 的完整基础类型、数组类型下拉列表，选中 BOOL 时不会过滤掉其他类型。[`pointTypes`](frontend/src/utils/pointTypes.ts) 提供中文说明；原生选项依照后台支持范围，另提供别名与固定长度数组的手动声明入口，既有声明在编辑和查看时保留原值。前端构建、类型检查及当前 Docker 浏览器的选择、保存、重开验证通过，见 [`类型选择验证证据`](docs/reviews/2026-10-13-point-type-selector-evidence.json)；模拟接口页面流程入口为 [`protocol-contract-ui.mjs`](frontend/tests/protocol-contract-ui.mjs)。
 
-读写依照方向、用途和驱动流程处理，协议点位无需维护独立物理访问权限。对外请求用于参数写入，响应用于反馈采集；内部任务号读回、心跳、确认和清零由驱动显式执行。管理读取只开放业务响应，管理写入只开放业务请求且要求维护模式和设备空闲；应用授权、版本及类型校验继续生效。数据库 [`V20`](backend/src/main/java/db/migration/V20__remove_point_rw.java) 删除旧字段和废弃字典，清理发布快照时保留版本编号、历史指纹、绑定、任务和时间。对应验证见 [`PointRwRemovalMigrationTest`](backend/src/test/java/com/cayleywcs/protocol/PointRwRemovalMigrationTest.java)、[`AdapterPointDirectionTest`](backend/src/test/java/com/cayleywcs/adapter/AdapterPointDirectionTest.java) 与 [`本次部署联调证据`](docs/reviews/2026-10-13-rw-removal-evidence.json)。
+读写依照方向、用途和驱动流程处理，协议点位无需维护独立物理访问权限。对外请求用于参数写入，响应用于反馈采集；内部任务号读回、心跳、确认和清零由驱动显式执行。管理读取只开放业务响应，管理写入只开放业务请求且要求维护模式和设备空闲；应用授权、版本及类型校验继续生效。数据库 `V20`（旧版历史） 删除旧字段和废弃字典，清理发布快照时保留版本编号、历史指纹、绑定、任务和时间。对应验证见 [`PointRwRemovalMigrationTest`](backend/src/test/java/com/cayleywcs/protocol/PointRwRemovalMigrationTest.java)、[`AdapterPointDirectionTest`](backend/src/test/java/com/cayleywcs/adapter/AdapterPointDirectionTest.java) 与 [`本次部署联调证据`](docs/reviews/2026-10-13-rw-removal-evidence.json)。
 
-协议点位已取消分组配置，新增、编辑、查看和管理接口不再携带分组字段；方向和用途继续用于匹配与驱动读写。数据库 [`V21`](backend/src/main/java/db/migration/V21__remove_point_group.java) 删除分组列、废弃字典及发布快照中的分组属性，保留原生地址中的 `From_WCS` / `To_WCS` 路径、版本身份、历史指纹和业务数据。验证入口为 [`PointGroupRemovalMigrationTest`](backend/src/test/java/com/cayleywcs/protocol/PointGroupRemovalMigrationTest.java) 和支持明确目标版本的 [`升级演练脚本`](scripts/postgres_migration_rehearsal.py)。本次最近后台39项、前端16项流程、实际PG副本19项迁移检查通过；Docker中的13项浏览器流程与9项真实HTTP到OPC UA验证通过，堆垛机任务102052完成且结果采集有效。见 [`分组移除验收`](docs/reviews/2026-10-13-group-removal-evidence.json) 与 [`V20到V21升级演练`](docs/reviews/2026-10-13-group-removal-migration-evidence.json)。
+协议点位已取消分组配置，新增、编辑、查看和管理接口不再携带分组字段；方向和用途继续用于匹配与驱动读写。数据库 `V21`（旧版历史） 删除分组列、废弃字典及发布快照中的分组属性，保留原生地址中的 `From_WCS` / `To_WCS` 路径、版本身份、历史指纹和业务数据。验证入口为 [`PointGroupRemovalMigrationTest`](backend/src/test/java/com/cayleywcs/protocol/PointGroupRemovalMigrationTest.java) 和支持明确目标版本的 [`升级演练脚本`](scripts/postgres_migration_rehearsal.py)。本次最近后台39项、前端16项流程、实际PG副本19项迁移检查通过；Docker中的13项浏览器流程与9项真实HTTP到OPC UA验证通过，堆垛机任务102052完成且结果采集有效。见 [`分组移除验收`](docs/reviews/2026-10-13-group-removal-evidence.json) 与 [`V20到V21升级演练`](docs/reviews/2026-10-13-group-removal-migration-evidence.json)。
 
 V17/V18/V19 分别增加点位与发布快照、任务版本及原生号预约、旧任务和链段的审计迁移。原请求、业务时间和终态保留；未知来源和冲突历史记录暂停等待核对，旧协议不会自动发布。升级演练见 [`PostgreSQL 证据`](docs/reviews/2026-10-13-postgres-migration-evidence.json)。协议仿真入口见 [`PROTOCOL_SIMULATION.md`](scripts/PROTOCOL_SIMULATION.md)，六类真实网络及 UInt64 边界见 [`传输证据`](docs/reviews/2026-10-13-transport-test-evidence.json)；执行与恢复集成用例见 [`TaskPayloadExecutionIntegrationTest`](backend/src/test/java/com/cayleywcs/task/TaskPayloadExecutionIntegrationTest.java)。正式 HTTP 上位到 OPC UA 堆垛机合同见 [`开放 API 文档`](docs/礁盘工业WCS开放API接口文档.docx)。
 
@@ -463,14 +465,14 @@ HTTP上位到OPC UA堆垛机和WMS完整业务的可重跑脚本为 [`http_stack
 
 ## 文档
 
-- **仙工 AGV 只读状态与三传感器连续采集（2026-11-12）**：[接入说明](docs/agv-readonly-telemetry.md)、[实施与验证日志](.logs/2026-11-12-agv-readonly-telemetry-implementation.md)。使用 `tcp` 协议与独立的 `seer_agv` / `dr164_sensor` 应用适配器，1004/1005/1020 状态缓存；独立四读块连续采集、12 指标、供电预热、6 秒陈旧、每网关 60 轮存储队列与 30 天历史；[V22](backend/src/main/resources/db/migration/V22__agv_continuous_telemetry.sql) 新增网关/最新值/历史表。三外设默认 Unit ID 80/1/2，红外 0x0000、暂定 0–600℃，目标 2 秒轮询、请求间隔 ≥250 ms。导航与其他运动写入尚未开放，传感器不创建 WCS 任务。新 API、服务、字段和测试路径均见接入说明。
+- **仙工 AGV 只读状态与三传感器连续采集（2026-11-12）**：[接入说明](docs/agv-readonly-telemetry.md)、[实施与验证日志](.logs/2026-11-12-agv-readonly-telemetry-implementation.md)。使用 `tcp` 协议与独立的 `seer_agv` / `dr164_sensor` 应用适配器，1004/1005/1020 状态缓存；独立四读块连续采集、12 指标、供电预热、6 秒陈旧、每网关 60 轮存储队列与 30 天历史；V22（旧版历史） 新增网关/最新值/历史表。三外设默认 Unit ID 80/1/2，红外 0x0000、暂定 0–600℃，目标 2 秒轮询、请求间隔 ≥250 ms。导航与其他运动写入尚未开放，传感器不创建 WCS 任务。新 API、服务、字段和测试路径均见接入说明。
 
 - **现有 Docker 部署（2026-11-12）**：后端 `agv-navigation-20261112`、前端 `agv-navigation-20261112-ui1`，数据库 V27，发布配置在仓库外 `20261112-agv-navigation` 目录。仙工应用已启用 V3 状态与导航合同（协议 40、发布版本 18、45 个点位），IP 在应用界面维护，其他五个应用配置保留；见 [导航使用说明](docs/seer-agv-navigation.md) 和 [部署证据](docs/operations/2026-11-12-agv-navigation-evidence.json)。本次只替换前后端容器，PostgreSQL、Redis 容器和数据卷不变，沿用 Temurin 25.0.5+8 和完整 C2 编译。AGV 及三传感器仍分别使用通用 TCP 的 `seer_agv`、`dr164_sensor` 应用适配器；DR164 未配置时显示“待配置采集端点”。原有 [安全删除规则](docs/application-protocol-deletion.md) 继续生效。21:04 JST 曾再次发生 C2 编译线程崩溃，当时尚未关闭；故障在 2026-11-13 WSL 升级及用户确认后按已解决关闭，历史证据见 [复发证据](docs/deployments/2026-11-12-jvm-c2-recurrence-evidence.json) 与 [JVM 事故处理](docs/deployments/2026-11-12-jvm-c2.md)。初次接入见 [AGV 部署记录](docs/deployments/2026-11-12-agv-readonly.md)。
 - **JVM 编译验证**：[后台 Dockerfile](backend/Dockerfile) 固定 JRE 版本和摘要，并使用 Node 检查 `/health`；[MyBatis C2 探针](scripts/jvm_c2_probe.py) 校验实际打包依赖的第 4 层编译和结果；[OpenJ9 探针](scripts/jvm_openj9_probe.py) 配合 [通用 JIT 参数/SQL 用例](scripts/jvm/MyBatisJitProbe.java) 验证另一套优化编译器。两者均不是事故的确定性复现器，不能用短期通过替代根因证明；OpenJ9 正式部署失败后，源码默认仍保留 Temurin，最新调查见 [跨运行时记录](docs/deployments/2026-11-13-jvm-cross-runtime.md)。
 - **当前应用数据清理（2026-11-12）**：[清理与验证记录](docs/operations/2026-11-12-application-cleanup.md)。按用户要求保留 `PALLET_SIM`、`WMS-MAIN`、`SEER_AGV_01` 和振动/噪声/红外温度三个传感器，共 6 个应用；其余 19 个应用及关联任务、链、授权、独占协议、旧令牌和占用计数已在同一事务中删除。正式备份已完整恢复到 PG17 副本复验，28 项保留数据校验通过；WCS Redis 缓存已清空，后台已重启清除内存缓存。原发布镜像、现场端点与 V24 结构沿用。
 
 - **统一应用与状态设置**：AGV v2 的 40 个业务状态点位与 3 个诊断报文点位，以及振动/噪声/红外温度三个独立应用的 10/1/1 个测量点位，统一在 [连接监控](frontend/src/views/ConnectionView.vue) 查看。三个传感器共用一个 DR164 TCP 采集器，独立启停。业务反馈只读，业务命令按维护模式、物理空闲、任务占用、当前协议及配置是否已变化判定是否允许设置；所有条件后台复验。实现、V23、接口与测试入口见 [接入说明](docs/agv-readonly-telemetry.md#应用点位与状态设置)。
-- **实时看板与应用适配器（2026-11-12）**：[DashboardDeviceCard](frontend/src/components/DashboardDeviceCard.vue) 根据实际点位显示两列有边框网格，长数组/文字自动换行，400px 高卡片内滚动；右上“看板展示编辑”支持中文点位复选，选择按账号和应用保存，状态移至应用名称同一行。[pointLabels](frontend/src/utils/pointLabels.ts) 保留人工维护的中文名，并为旧 PLC 自动别名提供中文说明。[V24](backend/src/main/resources/db/migration/V24__application_adapters_and_dashboard.sql) 将 `seer_tcp` / `sensor_gateway` 归并为通用 TCP，应用管理独立选择报文适配器；[应用适配器目录](backend/src/main/java/com/cayleywcs/adapter/ApplicationAdapterCatalog.java) 校验协议、设备类型和方向。API、结构、迁移与测试见 [实现说明](docs/dashboard-and-application-adapters.md)，执行及验收见 [本次日志](.logs/2026-11-12-dashboard-adapters.md)。
+- **实时看板与应用适配器（2026-11-12）**：[DashboardDeviceCard](frontend/src/components/DashboardDeviceCard.vue) 根据实际点位显示两列有边框网格，长数组/文字自动换行，400px 高卡片内滚动；右上“看板展示编辑”支持中文点位复选，选择按账号和应用保存，状态移至应用名称同一行。[pointLabels](frontend/src/utils/pointLabels.ts) 保留人工维护的中文名，并为旧 PLC 自动别名提供中文说明。V24（旧版历史） 将 `seer_tcp` / `sensor_gateway` 归并为通用 TCP，应用管理独立选择报文适配器；[应用适配器目录](backend/src/main/java/com/cayleywcs/adapter/ApplicationAdapterCatalog.java) 校验协议、设备类型和方向。API、结构、迁移与测试见 [实现说明](docs/dashboard-and-application-adapters.md)，执行及验收见 [本次日志](.logs/2026-11-12-dashboard-adapters.md)。
 - **点位状态面板与逐点设置**：[`PointStatePanels`](frontend/src/components/PointStatePanels.vue) 将 AGV 状态按定位/运动/导航展示为卡片，传感器按测量项目分区；界面分区不引入协议点位分组字段。可写卡片旁提供“设置”，[`PointValueEditor`](frontend/src/components/PointValueEditor.vue) 按数值、布尔、枚举、文字、数组类型打开编辑窗口；只读项展示权限，暂不允许设置时说明原因。命令值不冒充设备反馈。[`statePoints`](frontend/src/utils/statePoints.ts) 负责类型校验、无损 64 位整数、数据过期和自动门互斥联动；断线或撤权禁用提交，协议或应用配置变化取消旧编辑。验证入口：[`8 组纯函数测试`](frontend/tests/state-points.test.mjs)、[`独立页面夹具`](frontend/tests/state-panels-fixture.mjs)（仅回环监听，无设备转发）及 [`本次日志`](.logs/2026-11-12-state-panels.md)。
 - **状态窗口显示密度**：[状态窗口](frontend/src/views/ConnectionView.vue) 随视口铺开、四周保留 8px，点位区域占满剩余高度；[卡片](frontend/src/components/PointStatePanels.vue) 保持分组与内容顺序，最小宽度 220px、内边距 6/10px、间距 6px，数值字号 19px。实际 1280×720 页面为每行 5 个点位，同屏完整卡片由前版 12 个增至 19 个，首卡高度约 155→113px；数据、权限及设置入口保留。构建、类型检查与当前 Docker 页面验收见 [进一步紧凑布局日志](.logs/2026-11-12-state-panels-dense.md)；前次扩大窗口记录见 [紧凑布局日志](.logs/2026-11-12-state-panels-compact.md)。
 - **AGV 看板中文术语**：[`agvLabels.ts`](frontend/src/utils/agvLabels.ts) 集中维护设备枚举及连接、采集、存储状态的中文说明；[状态设置](frontend/src/views/ConnectionView.vue) 使用协议点位中文名称并显示原字段编码。实时看板的 AGV 状态同步使用“状态采集中”等术语；解释边界见 [接入说明](docs/agv-readonly-telemetry.md#看板中文术语)。
@@ -481,13 +483,13 @@ HTTP上位到OPC UA堆垛机和WMS完整业务的可重跑脚本为 [`http_stack
 - **堆垛机任务执行时序**：[`时序说明`](docs/architecture/stacker-task-sequence.md)、[`PNG原图`](docs/architecture/stacker-task-sequence.png)、[`SVG原图`](docs/architecture/stacker-task-sequence.svg)。依据当前HTTP到OPC UA堆垛机实现说明异步受理、调度、参数写入、执行及完成确认、结果先保存、清零空闲和终态通知；图嵌入正式开放API文档的下发单任务一节，核验见 [`时序图文档验证`](docs/reviews/2026-10-13-stacker-sequence-document-evidence.json)。
 - **堆垛机故障回传与原始OPC UA核查**：[`实际实验报告`](docs/reviews/2026-10-13-wms-stacker-fault-report.md)、[`机器证据`](docs/reviews/2026-10-13-wms-stacker-fault-evidence.json)及[`原始协议对照`](docs/reviews/2026-10-13-stacker-opcua-conformance.md)。当前Docker WMS到真正Milo OPC UA的48项号码逐项传递通过，补测多故障、数组末槽、执行中故障和恢复过账；WMS只接收首个任务故障码并跳过实时报警。实测确认正常复位48被判失败、PLC心跳冻结不告警，任务号原生类型与反馈枚举仍有协议差异，当前不能认定完全符合原始资料。原连接已恢复，测试业务数据保留。
 - **《礁盘工业WCS开放API接口文档》**：[`docs/礁盘工业WCS开放API接口文档.docx`](docs/礁盘工业WCS开放API接口文档.docx)。按当前 WMS API 文档版式编写，依据当前代码和联调数据说明令牌获取、六个开放业务接口、回调、数据模型、相关枚举和错误码。说明文字中的字段采用中文在前、空格后接英文标识的形式；字段表、接口路径和调用实例保留原始标识。下发单任务一节新增当前堆垛机时序图，文字、真实目录页码及逐页排版验证见 [`最新文档验证`](docs/reviews/2026-10-13-stacker-sequence-document-evidence.json)。
-- 应用令牌实现：[`ApplicationTokenService`](backend/src/main/java/com/cayleywcs/openapi/ApplicationTokenService.java)、[`ApplicationTokenFilter`](backend/src/main/java/com/cayleywcs/openapi/ApplicationTokenFilter.java)，迁移 [`V16__open_application_token.sql`](backend/src/main/resources/db/migration/V16__open_application_token.sql)。原逐请求 AppKey 签名不再作为开放接口认证入口。
+- 应用令牌实现：[`ApplicationTokenService`](backend/src/main/java/com/cayleywcs/openapi/ApplicationTokenService.java)、[`ApplicationTokenFilter`](backend/src/main/java/com/cayleywcs/openapi/ApplicationTokenFilter.java)，迁移 `V16__open_application_token.sql`（旧版历史）。原逐请求 AppKey 签名不再作为开放接口认证入口。
 - 定向验证：[`ApplicationTokenIntegrationTest`](backend/src/test/java/com/cayleywcs/openapi/ApplicationTokenIntegrationTest.java) 与既有 `ReconcileAuthTest` 验证真实 HTTP 令牌生命周期、身份不匹配和设备授权边界。
 - Docker 部署、WMS 联调、令牌重启持久性及文档字段验证见 [`2026-10-12-open-api-token-integration-evidence.json`](docs/reviews/2026-10-12-open-api-token-integration-evidence.json)，执行记录见 [当日联调日志](.logs/2026-10-12-wcs-application-token-integration.md)。
 
 - **WCS 优化方案（审核修订版，2026-09-29）**：[`docs/optimization-proposal-2026-09-29.md`](docs/optimization-proposal-2026-09-29.md)（分页/索引/统计/监控优化边界；补齐活动报警 WS 帧、WS 握手访问控制、调度池绑定、停机中断和统计快照约束；实施与验收记录见同日 `.logs/2026-09-29_wcs-optimization-implementation.md`）。
 
-优化实施进度：A 的任务/报警/链列表改为数据库 COUNT + LIMIT/OFFSET，入口使用只读 `REPEATABLE_READ`；[`DatabasePaginationTest`](backend/src/test/java/com/cayleywcs/common/api/DatabasePaginationTest.java) 与 [`PageSnapshotPostgresTest`](backend/src/test/java/com/cayleywcs/common/api/PageSnapshotPostgresTest.java) 分别验证固定分页和 PG 并发快照。B 的 [`V15__optimization_indexes`](backend/src/main/java/db/migration/V15__optimization_indexes.java) 根据隔离库 10 万行执行计划添加派工及单应用连接日志索引，PG 并发建索引使用会话级 Flyway 锁，H2 使用等效普通索引。C 的统计按 SQL 聚合和流式读取，由 [`StatsWindowEquivalenceTest`](backend/src/test/java/com/cayleywcs/stats/StatsWindowEquivalenceTest.java) 及可选真实 PG 快照、游标测试覆盖。D 的看板采用单飞轮询、WS 完整帧/seq/过期检测、12 秒无帧主动重连、票据握手及断线恢复；真实握手与报警生命周期由 [`MonitorWebSocketIntegrationTest`](backend/src/test/java/com/cayleywcs/monitor/MonitorWebSocketIntegrationTest.java) 验证。E/F 的调度分池、Webhook 中断处理、连接点位名称索引由定向测试覆盖。G 的指标通过需 JWT 的 `/actuator/metrics` 查询，积压每分钟采样；[`WcsMetricsIntegrationTest`](backend/src/test/java/com/cayleywcs/config/WcsMetricsIntegrationTest.java) 覆盖端点权限与指标生成。后端全套测试、前端构建、真实 PG/Redis 冒烟与 OPC UA 仿真联调通过；生产数据规模、深页和长游标负载仍需在部署前评估。
+优化实施进度：A 的任务/报警/链列表改为数据库 COUNT + LIMIT/OFFSET，入口使用只读 `REPEATABLE_READ`；[`DatabasePaginationTest`](backend/src/test/java/com/cayleywcs/common/api/DatabasePaginationTest.java) 与 [`PageSnapshotPostgresTest`](backend/src/test/java/com/cayleywcs/common/api/PageSnapshotPostgresTest.java) 分别验证固定分页和 PG 并发快照。B 的 `V15__optimization_indexes`（旧版历史） 根据隔离库 10 万行执行计划添加派工及单应用连接日志索引，PG 并发建索引使用会话级 Flyway 锁，H2 使用等效普通索引。C 的统计按 SQL 聚合和流式读取，由 [`StatsWindowEquivalenceTest`](backend/src/test/java/com/cayleywcs/stats/StatsWindowEquivalenceTest.java) 及可选真实 PG 快照、游标测试覆盖。D 的看板采用单飞轮询、WS 完整帧/seq/过期检测、12 秒无帧主动重连、票据握手及断线恢复；真实握手与报警生命周期由 [`MonitorWebSocketIntegrationTest`](backend/src/test/java/com/cayleywcs/monitor/MonitorWebSocketIntegrationTest.java) 验证。E/F 的调度分池、Webhook 中断处理、连接点位名称索引由定向测试覆盖。G 的指标通过需 JWT 的 `/actuator/metrics` 查询，积压每分钟采样；[`WcsMetricsIntegrationTest`](backend/src/test/java/com/cayleywcs/config/WcsMetricsIntegrationTest.java) 覆盖端点权限与指标生成。后端全套测试、前端构建、真实 PG/Redis 冒烟与 OPC UA 仿真联调通过；生产数据规模、深页和长游标负载仍需在部署前评估。
 - **Postman 联调集合**：`docs/CayleyWCS-WMS-Loop.postman_collection.json`（包含应用令牌获取、公共 JSON 封装、独立任务号与状态查询）。
 - **《礁盘工业WCS使用功能说明书》**：`docs/礁盘工业WCS使用功能说明书.docx`（参考 WMS 说明书结构，按代码梳理全部模块/接口/数据表 + 业务逻辑图/握手时序/连接状态机）。
 - 生成器（python-docx + PIL，同 WMS 套路）：`docs/manual_assets/build_wcs_manual.py`，运行即重建文档与图（`docs/manual_assets/rendered/*.png`）；点位表字段已同步V20，移除旧读写字段。
@@ -513,11 +515,11 @@ Flyway 迁移位于 `backend/src/main/resources/db/migration/`：
 | `V13__desired_state.sql` | **M12**：`wcs_application` 加 `desired_state`（open/closed，用户连接意图，重启后 `ConnectionRecoveryRunner` 据此自动恢复）+ 字典 |
 | `V14__webhook_and_sign_v2.sql` | **M13**：`wcs_webhook`（订阅：url/secret/event_types/scope_app_ids）+ `wcs_webhook_cursor`（每源独立 keyset 游标）+ `wcs_webhook_delivery`（投递记录，唯一键 webhook×event×biz 幂等）+ `wcs_application.min_sign_version`（签名 v2 灰度强制） |
 | `V15__optimization_indexes.java` | **优化**：PostgreSQL `CREATE INDEX CONCURRENTLY` 部分/覆盖索引（待派工优先级、单应用状态变更日志）；H2 等效前缀索引。PG 失败遗留的无效同名索引可在重试时重建，Flyway 使用 `spring.flyway.postgresql.transactional-lock=false` |
-| [`V20__remove_point_rw.java`](backend/src/main/java/db/migration/V20__remove_point_rw.java) | 删除点位旧读写字段和对应字典，清理已发布点位快照，保留发布身份及所有其他定义；读写由方向、用途及驱动决定 |
-| [`V24__application_adapters_and_dashboard.sql`](backend/src/main/resources/db/migration/V24__application_adapters_and_dashboard.sql) | 设备专用协议分类归并为 TCP，应用保存独立报文适配器；新增按租户/账号/应用隔离的看板点位选择表，点位、发布身份和业务记录保留 |
-| [`V25__application_owned_protocols.java`](backend/src/main/java/db/migration/V25__application_owned_protocols.java) | 应用拥有协议；新增复合外键约束，拆分共享旧协议并保留业务引用，无引用旧协议作为只读历史模板保留 |
-| [`V36__h5u_stacker_simulator_contract.java`](backend/src/main/java/db/migration/V36__h5u_stacker_simulator_contract.java) | 将内置回环 `PALLET_SIM` 升级为西安理工汇川 H5U 协议。保留点位 ID 和历史发布快照。有在飞任务、占用或固定授权的应用保留原发布版本。 |
-| [`V36_1__explicit_h5u_application_adapter.java`](backend/src/main/java/db/migration/V36_1__explicit_h5u_application_adapter.java) | 为已选用汇川 OPC UA 快照的堆垛机应用显式选择 `h5u_stacker`，推进应用配置代次。复用原协议、快照、点位和故障表。 |
+| `V20__remove_point_rw.java`（旧版历史） | 删除点位旧读写字段和对应字典，清理已发布点位快照，保留发布身份及所有其他定义；读写由方向、用途及驱动决定 |
+| `V24__application_adapters_and_dashboard.sql`（旧版历史） | 设备专用协议分类归并为 TCP，应用保存独立报文适配器；新增按租户/账号/应用隔离的看板点位选择表，点位、发布身份和业务记录保留 |
+| `V25__application_owned_protocols.java`（旧版历史） | 应用拥有协议；新增复合外键约束，拆分共享旧协议并保留业务引用，无引用旧协议作为只读历史模板保留 |
+| `V36__h5u_stacker_simulator_contract.java`（旧版历史） | 将内置回环 `PALLET_SIM` 升级为西安理工汇川 H5U 协议。保留点位 ID 和历史发布快照。有在飞任务、占用或固定授权的应用保留原发布版本。 |
+| `V36_1__explicit_h5u_application_adapter.java`（旧版历史） | 为已选用汇川 OPC UA 快照的堆垛机应用显式选择 `h5u_stacker`，推进应用配置代次。复用原协议、快照、点位和故障表。 |
 
 ## 西安理工汇川 H5U 堆垛机
 

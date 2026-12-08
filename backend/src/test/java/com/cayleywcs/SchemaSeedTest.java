@@ -23,4 +23,17 @@ class SchemaSeedTest {
             assertThat(db.queryForObject("select count(*) from " + table, Integer.class)).as(table).isZero();
         }
     }
+
+    @Test
+    void syntheticProfileLoadsFixturesOnce() {
+        var data = new DriverManagerDataSource(
+                "jdbc:h2:mem:wcs_v1_fixture;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
+        var flyway = Flyway.configure().dataSource(data)
+                .locations("classpath:db/h2", "classpath:db/fixtures").load();
+        flyway.migrate();
+        flyway.migrate();
+        var db = new JdbcTemplate(data);
+        assertThat(db.queryForObject("select count(*) from wcs_application", Integer.class)).isEqualTo(7);
+        assertThat(db.queryForObject("select count(*) from wcs_app_binding", Integer.class)).isEqualTo(6);
+    }
 }

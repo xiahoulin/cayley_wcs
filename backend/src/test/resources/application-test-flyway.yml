@@ -2,4 +2,4 @@ spring:
   flyway:
     enabled: true
     clean-disabled: true
-    locations: classpath:db/h2
+    locations: classpath:db/h2,classpath:db/fixtures
