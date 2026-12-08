@@ -16,8 +16,14 @@ public final class ProgramProjectCodec {
     private ProgramProjectCodec() { }
     public static String javascript(Map<String,Object> definition) {
         validate(definition);
-        var out=new StringBuilder("'use strict';\n// Generated from steps.xml. Edit SCRIPT nodes in the program editor.\nmodule.exports = async function program(wcs) {\n");
-        emit(nodes(definition.get("nodes")),out,1);return out.append("};\n").toString();
+        var out=new StringBuilder("'use strict';\n// Generated from steps.xml. Edit SCRIPT nodes in the program editor.\n");
+        var root=taskRoot(definition);
+        if(root!=null) {
+            var fields=encode(rootFields(root)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            out.append("// TASK ").append(Base64.getEncoder().encodeToString(fields)).append('\n');
+        }
+        out.append("module.exports = async function program(wcs) {\n");
+        emit(executableNodes(definition),out,1);return out.append("};\n").toString();
     }
     private static void emit(List<Map<String,Object>> list,StringBuilder out,int depth) {
         for(var node:list) {
@@ -38,7 +44,8 @@ public final class ProgramProjectCodec {
     public static String xml(String main,List<Map<String,Object>> programs) {
         try {
             var doc=factory().newDocumentBuilder().newDocument();var root=doc.createElement("WcsProject");doc.appendChild(root);
-            root.setAttribute("schema","1");root.setAttribute("main",main);
+            boolean hasTask=programs.stream().anyMatch(p->taskRoot(object(p.get("definition")))!=null);
+            root.setAttribute("schema",hasTask?"2":"1");root.setAttribute("main",main);
             for(var p:programs) {
                 var program=doc.createElement("Program");root.appendChild(program);
                 program.setAttribute("id",text(p,"id"));program.setAttribute("name",text(p,"name"));
@@ -79,32 +86,35 @@ public final class ProgramProjectCodec {
         try {
             var builder=factory().newDocumentBuilder();builder.setErrorHandler(new org.xml.sax.helpers.DefaultHandler(){@Override public void fatalError(org.xml.sax.SAXParseException e)throws org.xml.sax.SAXException{throw e;}});
             var root=builder.parse(new org.xml.sax.InputSource(new StringReader(source))).getDocumentElement();
-            if(!root.getTagName().equals("WcsProject") || !root.getAttribute("schema").equals("1"))throw new IllegalArgumentException("不支持的工程格式");
+            boolean legacy="1".equals(root.getAttribute("schema"));
+            if(!root.getTagName().equals("WcsProject") || !legacy && !"2".equals(root.getAttribute("schema")))throw new IllegalArgumentException("不支持的工程格式");
             var programs=new ArrayList<Map<String,Object>>();var ids=new HashSet<String>();
             for(var p:elements(root)) {
                 if(!p.getTagName().equals("Program") || !ids.add(p.getAttribute("id")) || p.getAttribute("id").isBlank())throw new IllegalArgumentException("程序标识重复或缺失");
                 var parameters=new ArrayList<Map<String,Object>>();var def=new LinkedHashMap<String,Object>();
                 for(var section:elements(p))switch(section.getTagName()) {
-                    case "Steps" -> {if(def.containsKey("nodes"))throw new IllegalArgumentException("重复步骤区");def.put("nodes",readNodes(section,0));}
+                    case "Steps" -> {if(def.containsKey("nodes"))throw new IllegalArgumentException("重复步骤区");def.put("nodes",readNodes(section,0,legacy?32:33));}
                     case "Parameters" -> {for(var field:elements(section)){if(!field.getTagName().equals("Parameter"))throw new IllegalArgumentException("参数格式无效");var item=new LinkedHashMap<String,Object>();item.put("name",field.getAttribute("name"));item.put("value_type",field.getAttribute("type"));item.put("value",ProgramJson.parse(field.getTextContent()));parameters.add(item);}}
                     default -> throw new IllegalArgumentException("未知程序内容");
                 }
-                validate(def);programs.add(new LinkedHashMap<>(Map.of("id",p.getAttribute("id"),"name",p.getAttribute("name"),"definition",def,"parameters",parameters)));
+                validate(def);
+                if(legacy && taskRoot(def)!=null)throw new IllegalArgumentException("旧格式不能包含 TASK 根节点");
+                programs.add(new LinkedHashMap<>(Map.of("id",p.getAttribute("id"),"name",p.getAttribute("name"),"definition",def,"parameters",parameters)));
                 if(programs.size()>64)throw new IllegalArgumentException("子程序超过64个");
             }
             if(!ids.contains(root.getAttribute("main")))throw new IllegalArgumentException("主程序缺失");
             return new Bundle(root.getAttribute("main"),programs);
         } catch(WcsException e){throw e;}catch(Exception e){throw new WcsException(4223,"工程 XML 无效: "+e.getMessage());}
     }
-    private static List<Map<String,Object>> readNodes(Element parent,int depth) {
-        if(depth>32)throw new WcsException(4223,"XML 节点嵌套过深");var result=new ArrayList<Map<String,Object>>();
+    private static List<Map<String,Object>> readNodes(Element parent,int depth,int maxDepth) {
+        if(depth>maxDepth)throw new WcsException(4223,"XML 节点嵌套过深");var result=new ArrayList<Map<String,Object>>();
         for(var item:elements(parent)) {
             if(!item.getTagName().equals("Node"))throw new WcsException(4223,"未知步骤元素");
             var node=new LinkedHashMap<String,Object>();node.put("id",item.getAttribute("id"));node.put("type",item.getAttribute("type"));if(item.hasAttribute("label"))node.put("label",item.getAttribute("label"));
             for(var field:elements(item)) {
                 String key=switch(field.getTagName()){case "Children" -> "children";case "Branches" -> "branches";case "Field" -> field.getAttribute("name");default -> throw new WcsException(4223,"未知步骤字段");};
                 if(node.containsKey(key)||key.isBlank()||Set.of("children","branches").contains(key)&&field.getTagName().equals("Field"))throw new WcsException(4223,"重复或无效步骤字段");
-                node.put(key,field.getTagName().equals("Field")?ProgramJson.parse(field.getTextContent()):readNodes(field,depth+1));
+                node.put(key,field.getTagName().equals("Field")?ProgramJson.parse(field.getTextContent()):readNodes(field,depth+1,maxDepth));
             }
             result.add(node);
         }

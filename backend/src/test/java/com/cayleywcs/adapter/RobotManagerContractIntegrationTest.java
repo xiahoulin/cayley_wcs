@@ -36,21 +36,21 @@ class RobotManagerContractIntegrationTest {
     @AfterEach void logout(){SecurityContextHolder.clearContext();}
     ApplicationEntity register(){var a=new ApplicationEntity();a.setApp_code("RM_TEST_"+UUID.randomUUID());a.setApp_name("RM契约测试");a.setDirection("downstream");a.setDevice_type("agv");a.setAdapter_type("robot_manager");a.setConn_params(Map.of("rm_ip","127.0.0.1","rm_http_port",20041,"client_id","test","client_secret","test-only-not-a-secret","robot_id",1));return apps.create(a);}
     @Test void createsThreeIndependentReadyContractsWithoutChangingOriginalSeerApplications(){
-        var before=apps.listAll().stream().filter(a->"seer_agv".equals(a.getAdapter_type())).map(a->List.of(a.getId(),a.getProtocol_id(),a.getProtocol_revision_id())).toList();
+        var before=apps.listAll().stream().filter(a->"seer_agv".equals(a.getAdapter_type())).map(a->List.of(a.getId(),a.getProtocol_id())).toList();
         var a=apps.getById(register().getId());assertThat(a.getConfiguration_state()).isEqualTo("active");assertThat(a.getConfiguration_epoch()).isPositive();
         assertThat(RmProtocolCatalog.operation(contracts.resolve(a).points())).isEqualTo("collect");
         var catalog=executor.catalog(1).stream().filter(row->Objects.equals(row.get("app_id"),a.getId())).toList();
         assertThat(catalog).hasSize(3);assertThat(catalog).allSatisfy(row->assertThat(row.get("available")).as("%s",row.get("reason")).isEqualTo(true));
-        assertThat(apps.listAll().stream().filter(x->"seer_agv".equals(x.getAdapter_type())).map(x->List.of(x.getId(),x.getProtocol_id(),x.getProtocol_revision_id())).toList()).isEqualTo(before);
+        assertThat(apps.listAll().stream().filter(x->"seer_agv".equals(x.getAdapter_type())).map(x->List.of(x.getId(),x.getProtocol_id())).toList()).isEqualTo(before);
     }
     @Test void navigationMetadataEditKeepsCollectionAnchorAndSavedNodeIdentity(){
         var a=register();var primary=a.getProtocol_id();var nav=protocols.listAll().stream().filter(p->Objects.equals(p.getApp_id(),a.getId())&&p.getProtocol_code().endsWith("_NAVIGATE")).findFirst().orElseThrow();
-        var old=nav.getPublished_revision_id();var point=protocols.listPoints(nav.getId()).stream().filter(p->"station".equals(p.getField_name())).findFirst().orElseThrow();point.setSymbol_name("新的站点名称标签");protocols.updatePoint(point);
+        var old=nav.getId();var point=protocols.listPoints(nav.getId()).stream().filter(p->"station".equals(p.getField_name())).findFirst().orElseThrow();point.setSymbol_name("新的站点名称标签");protocols.updatePoint(point);
         assertThat(apps.getById(a.getId()).getProtocol_id()).isEqualTo(primary);
-        executor.validateNode(Map.of("appId",a.getId(),"revisionId",old,"operation","execute","inputs",Map.of("station","AP0"),"outputs",Map.of("arrived","task.arrived")),1);
+        executor.validateNode(Map.of("appId",a.getId(),"protocolId",old,"operation","execute","inputs",Map.of("station","AP0"),"outputs",Map.of("arrived","task.arrived")),1);
     }
     @Test void heightValidationUsesUserConfirmedNativeMaximumAndDoesNotMixActionsIntoCollection(){
-        var a=register();var lift=protocols.listAll().stream().filter(p->Objects.equals(p.getApp_id(),a.getId())&&p.getProtocol_code().endsWith("_LIFT")).findFirst().orElseThrow();var snap=contracts.resolveRevision(lift.getPublished_revision_id(),"agv");
+        var a=register();var lift=protocols.listAll().stream().filter(p->Objects.equals(p.getApp_id(),a.getId())&&p.getProtocol_code().endsWith("_LIFT")).findFirst().orElseThrow();var snap=contracts.resolveRevision(lift.getId(),"agv");
         assertThat(contracts.validatePayload(snap,Map.of("height",0.06))).containsEntry("height",0.06);
         assertThatThrownBy(()->contracts.validatePayload(snap,Map.of("height",0.061))).hasMessageContaining("最大");
         var adapter=new RobotManagerAdapter();assertThat(adapter.collectionCapability(new AdapterContext(a,lift,snap.points())).supported()).isFalse();

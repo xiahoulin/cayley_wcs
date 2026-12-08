@@ -30,8 +30,10 @@ const secret=ref('')
 const secretAppName=ref('')
 const connText = ref('{}')
 const seerIp = ref('')
+const physicalDeviceKey=ref('')
+const recoverySiteAccepted=ref(false), recoverySiteEvidence=ref('')
 const h5uAdapter = 'h5u_stacker'
-const h5uKeys = ['endpoint', 'requestTimeoutMs', 'opcuaSecurity', 'taskNumberEncoding', 'opcuaKeyStore',
+const h5uKeys = ['endpoint', 'opcuaSecurity', 'taskNumberEncoding', 'opcuaKeyStore',
   'opcuaKeyStorePasswordEnv', 'opcuaKeyAlias', 'opcuaApplicationUri', 'opcuaTrustDirectory']
 const h5uConnection = ref<Record<string, string>>({})
 function loadH5uConnection(parameters?: Record<string, unknown>) {
@@ -71,7 +73,7 @@ function openNew() {
     direction: 'downstream', device_type: 'stacker', adapter_type: 'standard', heartbeat_interval_ms: 5000, enabled: true,
   }
   connText.value = '{}'
-  seerIp.value = ''
+  seerIp.value = ''; physicalDeviceKey.value=''; recoverySiteAccepted.value=false; recoverySiteEvidence.value=''
   loadH5uConnection()
   rmConnection.value = emptyRmConnection()
   loadTemplates()
@@ -81,6 +83,9 @@ function openEdit(a: Application) {
   connText.value = JSON.stringify(a.conn_params ?? {}, null, 2)
   seerIp.value = String((a.conn_params as Record<string, unknown> | undefined)?.ip ?? '')
   const old = a.conn_params as Record<string,any> || {}
+  physicalDeviceKey.value=String(old.physicalDeviceKey ?? '')
+  recoverySiteAccepted.value=old.recoverySiteAccepted===true
+  recoverySiteEvidence.value=String(old.recoverySiteEvidence ?? '')
   loadH5uConnection(old)
   rmConnection.value = {...emptyRmConnection(),...old}
   if (!old.rm_ip && old.rm_tcp_host) rmConnection.value.rm_ip=String(old.rm_tcp_host)
@@ -98,7 +103,7 @@ async function loadTemplates() {
 }
 function changeProtocol() {
   if (!editing.value) return
-  editing.value.protocol_revision_id = protocols.value.find(p => p.id === editing.value?.protocol_id)?.published_revision_id
+
   loadTemplates()
 }
 async function save() {
@@ -115,7 +120,7 @@ async function save() {
       const params = { ...(editing.value.conn_params as Record<string, unknown>) }
       for (const key of h5uKeys) {
         const value = String(h5uConnection.value[key] ?? '').trim()
-        if (value) params[key] = key === 'requestTimeoutMs' ? Number(value) : value
+        if (value) params[key] = value
         else delete params[key]
       }
       editing.value.conn_params = params
@@ -126,6 +131,17 @@ async function save() {
         error.value = '请输入有效的 AGV IPv4 地址'; return
       }
       editing.value.conn_params = { ...(editing.value.conn_params as Record<string, unknown>), ip }
+    }
+    if(editing.value.direction==='downstream' && editing.value.adapter_type!=='robot_manager'){
+      const params=editing.value.conn_params as Record<string,unknown>
+      if(recoverySiteAccepted.value && !recoverySiteEvidence.value.trim()){error.value='请填写现场签收记录编号';return}
+      params.recoverySiteAccepted=recoverySiteAccepted.value
+      params.recoverySiteEvidence=recoverySiteEvidence.value.trim()
+    }
+    if(['seer_agv','robot_manager'].includes(editing.value.adapter_type || '')) {
+      const params=editing.value.conn_params as Record<string,unknown>
+      if(physicalDeviceKey.value.trim()) params.physicalDeviceKey=physicalDeviceKey.value.trim()
+      else delete params.physicalDeviceKey
     }
   } catch {
     error.value = 'conn_params 不是合法 JSON'
@@ -227,6 +243,8 @@ onMounted(async () => { await load(); const requested = rows.value.find(a => a.i
           <input id="seer-ip" v-model="seerIp" inputmode="decimal" autocomplete="off" placeholder="请输入车辆 IP 地址" />
           <small style="color:var(--muted)">状态采集与站点导航共用此地址。保存后按原连接状态重新连接。</small>
         </div>
+        <div v-if="['seer_agv','robot_manager'].includes(editing.adapter_type || '')" class="field"><label>物理设备编码</label><input v-model="physicalDeviceKey" maxlength="128" aria-label="物理设备编码" /><small>同一台 AGV 的直连与 RM 配置应使用相同编码，并且只启用一条写入路径。</small></div>
+        <template v-if="editing.direction==='downstream' && editing.adapter_type!=='robot_manager'"><label class="field"><span>异常恢复现场签收</span><span><input type="checkbox" v-model="recoverySiteAccepted" />已确认本设备可以跟踪原动作并验证完成</span></label><label v-if="recoverySiteAccepted" class="field">签收记录编号<input v-model="recoverySiteEvidence" maxlength="160" /><small>未签收设备发生异常后只允许核对。经 RM 执行的机器人在 RM 维护签收。</small></label></template>
         <H5uConnectionFields v-if="editing.adapter_type === h5uAdapter" v-model="h5uConnection" />
         <div v-else-if="editing.adapter_type==='robot_manager'" class="grid2">
           <div class="field"><label>RM 平台 IP</label><input aria-label="RM平台IP" v-model="rmConnection.rm_ip" placeholder="填写RM服务所在主机的IPv4地址" /><small>HTTP与TCP共用此IP，通过主机发布端口访问，不依赖容器名称。</small></div>

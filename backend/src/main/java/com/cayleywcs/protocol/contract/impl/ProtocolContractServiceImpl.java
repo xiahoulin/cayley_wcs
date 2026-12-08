@@ -6,11 +6,12 @@ import com.cayleywcs.common.exception.WcsException;
 import com.cayleywcs.protocol.contract.DevicePointTemplates;
 import com.cayleywcs.protocol.contract.PointContractValidator;
 import com.cayleywcs.protocol.contract.ProtocolContractService;
+import com.cayleywcs.protocol.contract.CurrentPointFingerprint;
 import com.cayleywcs.protocol.entity.ProtocolEntity;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
-import com.cayleywcs.protocol.entity.ProtocolRevisionEntity;
 import com.cayleywcs.protocol.mapper.ProtocolMapper;
-import com.cayleywcs.protocol.mapper.ProtocolRevisionMapper;
+import com.cayleywcs.protocol.mapper.ProtocolPointMapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -28,9 +29,9 @@ import org.springframework.stereotype.Service;
 @Service
 public class ProtocolContractServiceImpl implements ProtocolContractService {
     private final ProtocolMapper protocols;
-    private final ProtocolRevisionMapper revisions;
+    private final ProtocolPointMapper pointMapper;
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
-    public ProtocolContractServiceImpl(ProtocolMapper protocols, ProtocolRevisionMapper revisions) { this.protocols = protocols; this.revisions = revisions; }
+    public ProtocolContractServiceImpl(ProtocolMapper protocols, ProtocolPointMapper pointMapper) { this.protocols = protocols; this.pointMapper = pointMapper; }
 
     @Override public Snapshot resolve(ApplicationEntity app) {
         if (app == null) throw new WcsException(4223, "应用不存在");
@@ -42,23 +43,25 @@ public class ProtocolContractServiceImpl implements ProtocolContractService {
         ProtocolEntity protocol = protocols.selectById(app.getProtocol_id());
         if(protocol!=null && Boolean.TRUE.equals(protocol.getSuperseded()))throw new WcsException(4223,"旧组合协议已迁移，请选择独立功能协议");
         if (protocol == null || !Boolean.TRUE.equals(protocol.getIs_valid()) || !Objects.equals(protocol.getApp_id(),app.getId()) || Boolean.TRUE.equals(protocol.getLegacy_template()) || !Objects.equals(protocol.getTenant_id(), app.getTenant_id()) || !"published".equals(protocol.getLifecycle_state()) || !"enabled".equals(protocol.getStatus())) throw new WcsException(4223, "应用协议未发布、已退役或所属应用不匹配（归属校验失败）");
-        if (app.getId()!=null && app.getProtocol_revision_id()==null) throw new WcsException(4223,"现有应用尚未显式选择已发布协议版本");
-        Long revisionId = app.getProtocol_revision_id() != null ? app.getProtocol_revision_id() : protocol.getPublished_revision_id();
-        Snapshot snapshot = resolveRevision(revisionId, templateCode);
-        ProtocolRevisionEntity revision = revisions.selectById(revisionId);
-        if (!Objects.equals(snapshot.protocolId(), app.getProtocol_id()) || !Objects.equals(revision.getTenant_id(), app.getTenant_id())) throw new WcsException(4223, "应用选定版本与协议或归属不匹配");
+        Snapshot snapshot = resolveProtocol(protocol.getId(), templateCode);
         com.cayleywcs.adapter.ApplicationAdapterCatalog.validateContract(app, snapshot.protocolType(), snapshot.points());
         return snapshot;
     }
-    @Override public Snapshot resolveRevision(Long revisionId, String templateCode) {
-        if (revisionId == null) throw new WcsException(4223, "应用没有选定已发布协议版本");
-        ProtocolRevisionEntity revision = revisions.selectById(revisionId);
-        if (revision == null || !Boolean.TRUE.equals(revision.getIs_valid())) throw new WcsException(4223, "已发布协议版本不存在");
+    @Override public Snapshot resolveProtocol(Long protocolId, String templateCode) {
+        ProtocolEntity protocol = protocolId == null ? null : protocols.selectById(protocolId);
+        if (protocol == null || !Boolean.TRUE.equals(protocol.getIs_valid()) || !"published".equals(protocol.getLifecycle_state())
+                || Boolean.TRUE.equals(protocol.getSuperseded()) || !"enabled".equals(protocol.getStatus()))
+            throw new WcsException(4223, "协议不可用或点位尚未配置完整");
         String code = DevicePointTemplates.template(templateCode);
-        List<ProtocolPointEntity> points = revision.getPoints().stream().filter(point -> "*".equals(code) || code.equals(point.getTemplate_code())).map(this::copy).toList();
-        if (points.isEmpty()) throw new WcsException(4223, "协议版本不支持设备模板: " + code);
-        com.cayleywcs.protocol.impl.ProtocolServiceImpl.validatePublication(revision.getProtocol_type(),points);
-        return new Snapshot(revision.getId(), revision.getProtocol_id(), revision.getRevision(), revision.getProtocol_type(), code, List.copyOf(points), revision.getFingerprint());
+        var query = new QueryWrapper<ProtocolPointEntity>().eq("protocol_id", protocolId)
+                .eq("tenant_id",protocol.getTenant_id()).eq("is_valid",true);
+        if (!"*".equals(code))query.eq("template_code",code);
+        List<ProtocolPointEntity> points = pointMapper.selectList(query.orderByAsc("active_identity","id"));
+        if (points.isEmpty()) throw new WcsException(4223, "协议不支持设备模板: " + code);
+        com.cayleywcs.protocol.impl.ProtocolServiceImpl.validatePublication(protocol.getProtocol_type(),points);
+        // Used solely for optimistic request validation. No point history is stored.
+        String signature = CurrentPointFingerprint.compute(protocolId, protocol.getProtocol_type(), json.valueToTree(points));
+        return new Snapshot(protocolId, protocolId, protocol.getRow_version(), protocol.getProtocol_type(), code, List.copyOf(points), signature);
     }
     @Override public Map<String, Object> validatePayload(ApplicationEntity app, Map<String, Object> payload) { return validatePayload(resolve(app), payload); }
     @Override public Map<String, Object> validatePayload(Snapshot snapshot, Map<String, Object> payload) { return PointContractValidator.payload(snapshot.protocolType(), snapshot.templateCode(), snapshot.points(), payload, "request"); }

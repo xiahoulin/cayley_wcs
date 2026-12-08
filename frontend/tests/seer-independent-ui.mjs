@@ -17,7 +17,7 @@ const page=await browser.newPage({viewport:{width:1440,height:1100}})
 page.on('pageerror',e=>errors.push(e.message))
 // This verification edits an unsaved node only; reject all save/start/device-control requests.
 const reads=new Set(['/login','/program/list','/program/protocols','/program/runs','/program/detail',
-  '/protocol/all','/protocol/list','/protocol/templates','/protocol/revisions','/protocol/point/list',
+  '/protocol/all','/protocol/list','/protocol/templates','/protocol/detail','/protocol/point/list',
   '/application/all','/dict/item/list-by-type','/dict/type/list','/protocol/type/options','/application/adapter/options',
   '/connection/status','/alarm/active','/dashboard/devices','/monitor/ws-ticket'])
 await page.route('**/api/**',async route=>{

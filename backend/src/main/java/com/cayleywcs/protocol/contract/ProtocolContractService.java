@@ -13,7 +13,8 @@ public interface ProtocolContractService {
                  List<Difference> differences) { }
     Snapshot resolve(ApplicationEntity app);
     Snapshot resolve(ApplicationEntity app, String templateCode);
-    Snapshot resolveRevision(Long revisionId, String templateCode);
+    Snapshot resolveProtocol(Long protocolId, String templateCode);
+    @Deprecated default Snapshot resolveRevision(Long protocolId, String templateCode) {return resolveProtocol(protocolId,templateCode);}
     Map<String, Object> validatePayload(ApplicationEntity app, Map<String, Object> payload);
     Map<String, Object> validatePayload(Snapshot snapshot, Map<String, Object> payload);
     Map<String, Object> validateResponse(ApplicationEntity app, Map<String, Object> payload);

@@ -7,6 +7,7 @@ public final class SeerNavigationTracker {
     public record Feedback(Object connection,Map<String,Object> before,Map<String,Object> location,
             Map<String,Object> speed,Map<String,Object> alarms,Map<String,Object> navigation,long sampledAt) {
         public boolean consistent(){return Objects.equals(before.get("task_status"),navigation.get("task_status"))
+                && Objects.equals(before.get("task_id"),navigation.get("task_id"))
                 && Objects.equals(before.get("target_id"),navigation.get("target_id"))
                 && Objects.equals(before.get("task_type"),navigation.get("task_type"))
                 && Objects.equals(before.get("unfinished_path"),navigation.get("unfinished_path"))
@@ -27,11 +28,20 @@ public final class SeerNavigationTracker {
     private final Feedback baseline;
     private boolean observed;
     private boolean routed;
+    private Object generation;
     private long stationarySince=-1;
     private final Set<String> oldFaults;
-    public SeerNavigationTracker(String station,Feedback baseline){this.station=station;this.baseline=baseline;oldFaults=new HashSet<>(faults(baseline.alarms()));}
+    public SeerNavigationTracker(String station,Feedback baseline){this.station=station;this.baseline=baseline;generation=baseline.connection();oldFaults=new HashSet<>(faults(baseline.alarms()));}
+    public boolean recognizesGeneration(Feedback f,String originalId){
+        if(f.connection()==generation)return true;
+        if(observed && f.matchesRoute(station) && originalId!=null && !originalId.isBlank() && !Set.of("0","-1").contains(originalId)
+                && originalId.equals(f.navigation().get("task_id"))){
+            generation=f.connection();stationarySince=-1;return true;
+        }
+        return false;
+    }
     public Outcome observe(Feedback f,long now) {
-        if(f.connection()!=baseline.connection())return fail("AGV_CONNECTION_CHANGED","engine","导航期间状态连接已更换，结果待核对，禁止自动重发");
+        if(f.connection()!=generation)return fail("AGV_CONNECTION_CHANGED","engine","导航期间状态连接已更换，结果待核对，禁止自动重发");
         if(!f.consistent()){stationarySince=-1;return waitFor("sampling");}
         var n=f.navigation();int status=integer(n.get("task_status"));boolean target=station.equals(n.get("target_id"));
         boolean fixed=integer(n.get("task_type"))==3;
@@ -75,21 +85,65 @@ public final class SeerNavigationTracker {
     public boolean observed(){return observed;}
     /** Fresh idle evidence permits retiring an old command, never marking its run successful. */
     public static boolean canReconcile(Feedback feedback) {
-        if(!feedback.consistent() || !(feedback.location().get("confidence") instanceof Number confidence)
-                || !Double.isFinite(confidence.doubleValue()) || confidence.doubleValue()<=0 || confidence.doubleValue()>1
-                || Objects.toString(feedback.location().get("current_station"),"").isBlank()
-                || !Boolean.TRUE.equals(feedback.speed().get("is_stop"))
-                || !zero(feedback.speed().get("vx")) || !zero(feedback.speed().get("vy")) || !zero(feedback.speed().get("w")))return false;
-        String target=Objects.toString(feedback.navigation().get("target_id"),"");
-        return switch(integer(feedback.navigation().get("task_status"))) {
-            case 0,5,6 -> true;
-            case 4 -> !target.isBlank() && target.equals(feedback.location().get("current_station"));
-            default -> false;
-        };
+        return idleRejection(feedback)==null;
+    }
+    static String idleRejection(Feedback feedback) {
+        if(!feedback.consistent())return "导航状态或路径在采样期间发生变化";
+        if(!localized(feedback.location()))return "车辆定位未确认（1004）";
+        int status=feedback.status();
+        if(!Set.of(0,4,5,6).contains(status))return "导航尚未结束（1020 task_status="+status+"）";
+        if(!feedback.chassisStopped())return "车辆底盘尚未确认停稳（1005）";
+        if("".equals(feedback.location().get("current_station"))
+                && !(feedback.navigation().get("unfinished_path") instanceof List<?> path && path.isEmpty()))
+            return "车辆停在站点之间，未确认待通过路径为空（1020 unfinished_path）";
+        if(status==4) {
+            Object target=feedback.navigation().get("target_id");
+            if(!(target instanceof String station) || station.isBlank() || !station.equals(feedback.location().get("current_station")))
+                return "导航报告已到站，但当前站点与目标站点不一致";
+        }
+        return null;
+    }
+    static boolean localized(Map<String,Object> location) {
+        if(!(location.get("confidence") instanceof Number confidence) || !Double.isFinite(confidence.doubleValue())
+                || confidence.doubleValue()<=0 || confidence.doubleValue()>1)return false;
+        // SRC can clear current_station between stations while still providing a valid map pose.
+        if(!(location.get("current_station") instanceof String station))return false;
+        if(!station.isEmpty())return !station.isBlank();
+        return location.get("x") instanceof Number x && Double.isFinite(x.doubleValue())
+                && location.get("y") instanceof Number y && Double.isFinite(y.doubleValue());
+    }
+    static String restartOwnerRejection(String station,Map<String,Object> previous,Feedback current) {
+        if(!current.consistent())return "车辆导航在采样期间发生变化，无法确认应取消的任务";
+        if(!activeRoute(station,current.navigation()))return "车辆正在执行其他导航或路径未经确认，保留当前任务";
+        if(!activeRoute(station,previous))return "原程序缺少该站点的活动导航反馈，无法确认车辆任务归属";
+        if(bothUnnumbered(previous,current.navigation())) {
+            if(!(previous.get("unfinished_path") instanceof List<?> path) || path.isEmpty()
+                    || !path.equals(current.navigation().get("unfinished_path"))
+                    || !Objects.equals(previous.get("finished_path"),current.navigation().get("finished_path"))
+                    || !Objects.equals(previous.get("target_id"),current.navigation().get("target_id")))
+                return "车辆未提供原生任务编号，旧导航与当前路径未能逐站匹配";
+            return current.chassisStopped()?null:"车辆未提供原生任务编号且底盘尚未停稳，禁止取消";
+        }
+        Object id=previous.get("task_id");
+        if(!(id instanceof String value) || value.isBlank() || !value.equals(value.strip())
+                || Set.of("0","-1").contains(value) || !id.equals(current.navigation().get("task_id")))
+            return "无法核实活动导航的原生任务编号，保留当前导航";
+        return null;
+    }
+    static boolean bothUnnumbered(Map<String,Object> previous,Map<String,Object> current) {
+        return missingTaskId(previous.get("task_id")) && missingTaskId(current.get("task_id"));
+    }
+    private static boolean missingTaskId(Object id) { return id==null || "".equals(id); }
+    private static boolean activeRoute(String station,Map<String,Object> nav) {
+        if(integer(nav.get("task_type"))!=3 || !Set.of(1,2,3).contains(integer(nav.get("task_status"))))return false;
+        Object path=nav.get("unfinished_path");
+        if(path!=null && !(path instanceof List<?>))return false;
+        if(path instanceof List<?> points && !points.isEmpty())return station.equals(routeGoal(nav));
+        return station.equals(nav.get("target_id"));
     }
     public boolean confirmedFailure(Feedback feedback) {
         String target=Objects.toString(feedback.navigation().get("target_id"),"");
-        return observed && feedback.connection()==baseline.connection() && feedback.consistent()
+        return observed && feedback.connection()==generation && feedback.consistent()
                 && Set.of(5,6).contains(integer(feedback.navigation().get("task_status")))
                 && (routeGoal(feedback.navigation())==null || station.equals(routeGoal(feedback.navigation())))
                 && (station.equals(target) || target.isBlank() || station.equals(routeGoal(feedback.navigation()))
@@ -113,6 +167,11 @@ public final class SeerNavigationTracker {
         var keys=map.keySet().stream().filter(k->k instanceof String text&&text.matches("[1-9][0-9]{0,8}")).map(Object::toString).toList();
         if(!map.containsKey("code"))return keys;
         try {long code=new java.math.BigDecimal(map.get("code").toString()).longValueExact();if(code<=0||code>999999999)return List.of();String value=Long.toString(code);return keys.isEmpty()||keys.size()==1&&keys.contains(value)?List.of(value):List.of();}catch(RuntimeException ex){return List.of();}
+    }
+    public static List<com.cayleywcs.adapter.FaultFeedback.Signal> activeSignals(Map<String,Object> alarms){
+        var out=new ArrayList<com.cayleywcs.adapter.FaultFeedback.Signal>();
+        for(String level:List.of("fatals","errors","warnings"))if(alarms.get(level) instanceof List<?> entries)for(Object entry:entries)if(entry instanceof Map<?,?> m)for(var code:alarmCodes(m))out.add(new com.cayleywcs.adapter.FaultFeedback.Signal(Long.parseLong(code),level.equals("fatals")?"fatal":level.equals("errors")?"error":"warn"));
+        return out;
     }
     public static List<String> faults(Map<String,Object> alarms) {
         var codes=new LinkedHashSet<String>();

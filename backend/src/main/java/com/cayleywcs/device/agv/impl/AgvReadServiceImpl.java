@@ -52,7 +52,7 @@ public class AgvReadServiceImpl implements AgvReadService {
         if(seerProtocols.independent(app))return state(appId);
         var anchor=seerProtocols.initialize(app);
         boolean reopen="open".equals(app.getDesired_state());
-        app.setProtocol_id(anchor.protocolId());app.setProtocol_revision_id(anchor.id());applications.update(app);
+        app.setProtocol_id(anchor.protocolId());applications.update(app);
         if(reopen) {
             applications.updateDesiredState(appId,"open");
             com.cayleywcs.common.support.ResourceLifecycleGuard.afterCommit(()->connections.open(appId));
@@ -68,8 +68,7 @@ public class AgvReadServiceImpl implements AgvReadService {
         Map<String,Object> result = cachedState(appId);
         result.put("appId",appId); result.put("appCode",app.getApp_code()); result.put("appName",app.getApp_name());
         result.put("endpointRef",app.getConn_params().getOrDefault("endpointRef",""));
-        result.put("motionEnabled",seerProtocols.independent(app)?seerProtocols.navigationEnabled(app):app.getProtocol_revision_id()!=null && protocols.revisions(app.getProtocol_id()).stream()
-                .filter(r->r.getId().equals(app.getProtocol_revision_id())).flatMap(r->r.getPoints().stream())
+        result.put("motionEnabled",seerProtocols.independent(app)?seerProtocols.navigationEnabled(app):app.getProtocol_id()!=null && protocols.listPoints(app.getProtocol_id()).stream()
                 .anyMatch(p->SeerPointCatalog.NAV_STATION.equals(p.getField_name())));
         return result;
     }

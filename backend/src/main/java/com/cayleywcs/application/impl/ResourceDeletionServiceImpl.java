@@ -59,7 +59,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
                 "应用仍被授权记录引用（包含停用或撤销记录），不能删除");
         programReferences.assertUnreferenced(Set.of(id),Set.of());
         var owned=jdbc.queryForList("select id from wcs_protocol where app_id=? order by id",Long.class,id);
-        var revisions=revisionIds(owned);
+        var revisions=owned;
         assertChains(Set.of(id),new HashSet<>(revisions));
         assertVersionReferences(revisions);
         reject("open".equals(app.getDesired_state()) || connections.getObject().cachedSnapshot(id)!=null,
@@ -92,7 +92,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
         }
         // Clear only this application's selection to break the ownership/publication FK cycle.
         jdbc.update("delete from wcs_collection_binding where app_id=?",id);
-        jdbc.update("update wcs_application set protocol_id=null,protocol_revision_id=null where id=?",id);
+        jdbc.update("update wcs_application set protocol_id=null where id=?",id);
         jdbc.update("delete from wcs_seer_function_binding where app_id=?",id);
         removeProtocols(owned);
         deleteIds("wcs_webhook_delivery",deliveries);
@@ -125,7 +125,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
                     "协议仍被应用选用，请先切换应用协议，不能直接删除");
             reject(count("select count(*) from wcs_seer_function_binding where protocol_id=?",id)>0,"协议仍被仙工应用的功能连接选用，不能删除");
             reject(count("select count(*) from wcs_collection_binding where protocol_id=?",id)>0,"协议仍被采集配置引用，请先移出采集并保存");
-            var revisions=revisionIds(List.of(id));
+            var revisions=List.of(id);
             assertVersionReferences(revisions);
             assertChains(Set.of(),new HashSet<>(revisions));
             removeProtocols(List.of(id));
@@ -136,12 +136,12 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
 
     private void assertVersionReferences(List<Long> revisions) {
         programReferences.assertUnreferenced(Set.of(),new HashSet<>(revisions));
-        for(Long revision:revisions) reject(count("select count(*) from wcs_agv_navigation_command where protocol_revision_id=?",revision)>0,
+        for(Long revision:revisions) reject(count("select count(*) from wcs_agv_navigation_command where protocol_id=?",revision)>0,
                 "导航下发记录仍引用该协议版本，禁止删除");
         for (Long revision:revisions) {
-            reject(count("select count(*) from wcs_task where protocol_revision_id=?",revision)>0,
+            reject(count("select count(*) from wcs_task where protocol_id=?",revision)>0,
                     "协议发布版本仍被任务引用（包含历史任务），不能删除");
-            reject(count("select count(*) from wcs_app_binding where upstream_revision_id=? or downstream_revision_id=?",revision,revision)>0,
+            reject(count("select count(*) from wcs_app_binding where upstream_protocol_id=? or downstream_protocol_id=?",revision,revision)>0,
                     "协议发布版本仍被授权记录引用，不能删除");
         }
     }
@@ -160,7 +160,7 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
         if (node.isObject()) {
             if (apps.contains(node.path("appId").asLong(-1))) return true;
             for (var candidate:node.path("candidateAppIds")) if(apps.contains(candidate.asLong(-1))) return true;
-            var pinned=node.path("pinnedRevisionIds");
+            var pinned=node.path("pinnedProtocolIds");
             var entries=pinned.fields();
             while(entries.hasNext()) {
                 var entry=entries.next();
@@ -181,20 +181,13 @@ public class ResourceDeletionServiceImpl implements ResourceDeletionService {
     private Long tenant(){return users.currentUser().tenantId();}
     private long count(String sql,Object...args){return jdbc.queryForObject(sql,Long.class,args);}
     private static void reject(boolean condition,String message){if(condition)throw new WcsException(409,message);}
-    private List<Long> revisionIds(List<Long> ids) {
-        List<Long> result=new ArrayList<>();
-        for(Long id:ids) result.addAll(jdbc.queryForList("select id from wcs_protocol_revision where protocol_id=?",Long.class,id));
-        return result;
-    }
     private void deleteIds(String table,List<Long> ids){for(Long id:ids)jdbc.update("delete from "+table+" where id=?",id);}
     private void removeProtocols(List<Long> ids) {
         for (Long id:ids) {
-            jdbc.update("delete from wcs_contract_migration_audit where (entity_type='protocol' and entity_id=?) or (entity_type in ('point','protocol_point') and entity_id in (select id from wcs_protocol_point where protocol_id=?)) or (entity_type in ('revision','protocol_revision') and entity_id in (select id from wcs_protocol_revision where protocol_id=?))",id,id,id);
-            jdbc.update("update wcs_protocol set published_revision_id=null where id=?",id);
+            jdbc.update("delete from wcs_contract_migration_audit where (entity_type='protocol' and entity_id=?) or (entity_type in ('point','protocol_point') and entity_id in (select id from wcs_protocol_point where protocol_id=?))",id,id);
             jdbc.update("delete from wcs_fault_code where protocol_id=? and app_id is null",id);
             jdbc.update("update wcs_fault_code set protocol_id=null where protocol_id=?",id);
             jdbc.update("delete from wcs_protocol_point where protocol_id=?",id);
-            jdbc.update("delete from wcs_protocol_revision where protocol_id=?",id);
             jdbc.update("delete from wcs_protocol where id=?",id);
         }
     }

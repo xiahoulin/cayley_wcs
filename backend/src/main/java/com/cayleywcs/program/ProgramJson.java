@@ -32,8 +32,75 @@ public final class ProgramJson {
         return (List<Map<String,Object>>)value;
     }
     public static void validate(Map<String,Object> definition) {
-        if(encode(definition).length()>262144)throw new WcsException(4223,"程序定义超过256KiB");
-        walk(nodes(definition.get("nodes")),0,new HashSet<>(),false);
+        var list=nodes(definition.get("nodes"));
+        var root=taskRoot(definition);
+        if(root!=null) {
+            if(list.size()!=1 || root.containsKey("branches"))throw new WcsException(4223,"工程只能有一个 TASK 根节点");
+            validateTaskRoot(root);
+            String id=text(root,"id");
+            if(encode(Map.of("nodes", executableNodes(definition))).length()>262144)throw new WcsException(4223,"程序定义超过256KiB");
+            if(encode(rootFields(root)).length()>16384)throw new WcsException(4223,"TASK 设置超过16KiB");
+            var ids=new HashSet<String>();
+            walk(executableNodes(definition),0,ids,false);
+            if(ids.contains(id))throw new WcsException(4223,"TASK 根节点 ID 与子步骤重复");
+        } else {
+            if(encode(definition).length()>262144)throw new WcsException(4223,"程序定义超过256KiB");
+            walk(list,0,new HashSet<>(),false);
+        }
+    }
+    private static void validateTaskRoot(Map<String,Object> root) {
+        if(!text(root,"id").matches("[A-Za-z0-9_-]{1,64}"))throw new WcsException(4223,"TASK 根节点 ID 无效");
+        if(root.containsKey("protocolRevision"))throw new WcsException(409,"旧工程仍含协议快照，请重新打开当前工程并选择协议");
+        for(String field:List.of("ownerAppId","protocolAppId","protocolId")) {
+            if(root.get(field)!=null && number(root.get(field))<1)throw new WcsException(4223,"TASK 引用必须为正整数: "+field);
+        }
+        if(root.get("protocolMode")!=null && !Set.of("stacker","task").contains(root.get("protocolMode")))
+            throw new WcsException(4223,"TASK 协议类型无效");
+        for(String field:List.of("inputMappings","outputMappings")) {
+            for(var entry:object(root.get(field)).entrySet()) {
+                name(entry.getKey());
+                String destination=Objects.toString(entry.getValue(),"");
+                if(!destination.startsWith("task."))throw new WcsException(4223,"TASK 点位须映射到本次运行变量");
+                name(destination.substring(5));
+            }
+        }
+    }
+    public static Map<String,Object> taskRoot(Map<String,Object> definition) {
+        var list=nodes(definition.get("nodes"));
+        return !list.isEmpty() && "TASK".equals(list.getFirst().get("type")) ? list.getFirst() : null;
+    }
+    public static Map<String,Object> rootFields(Map<String,Object> root) {
+        var fields=new TreeMap<>(root);
+        fields.remove("children");
+        return fields;
+    }
+    public static List<Map<String,Object>> executableNodes(Map<String,Object> definition) {
+        var root=taskRoot(definition);
+        return root==null ? nodes(definition.get("nodes")) : nodes(root.get("children"));
+    }
+    public static Map<String,Object> withTaskRoot(Map<String,Object> definition) {
+        validate(definition);
+        var existingRoot=taskRoot(definition);
+        if(existingRoot!=null) {
+            if(!existingRoot.containsKey("deviceAppId"))return definition;
+            var task=new LinkedHashMap<>(existingRoot);
+            task.remove("deviceAppId");
+            var normalized=new LinkedHashMap<>(definition);
+            normalized.put("nodes",List.of(task));
+            return normalized;
+        }
+        var existing=new HashSet<String>();
+        for(var child:flatten(definition))existing.add(text(child,"id"));
+        String id="task-root";
+        for(int i=2;existing.contains(id);i++)id="task-root-"+i;
+        var root=new LinkedHashMap<String,Object>();
+        root.put("id",id);
+        root.put("type","TASK");
+        root.put("label","任务");
+        root.put("children",nodes(definition.get("nodes")));
+        var rooted=new LinkedHashMap<>(definition);
+        rooted.put("nodes",List.of(root));
+        return rooted;
     }
     private static void walk(List<Map<String,Object>> nodes,int depth,Set<String> ids,boolean branch) {
         if(depth>32)throw new WcsException(4223,"节点嵌套超过32层");
@@ -61,10 +128,14 @@ public final class ProgramJson {
             if((Set.of("SET","WAIT","PROTOCOL").contains(type) || (type.equals("CALL") && !text(n,"programId").isBlank()))
                     && n.containsKey("children") && !nodes(n.get("children")).isEmpty())throw new WcsException(4223,"该节点不能包含被忽略的子节点");
             if(type.equals("PROTOCOL")) {
-                if(number(n.get("appId"))<1 || number(n.get("revisionId"))<1)throw new WcsException(4223,"请选择应用协议");
+                if(n.containsKey("revisionId"))throw new WcsException(409,"工程含旧式设备协议引用，请从已迁移工程重新导出");
+                if(number(n.get("appId"))<1 || number(n.get("protocolId"))<1)throw new WcsException(4223,"请选择应用协议");
                 if(!Set.of("execute","read").contains(text(n,"operation")))throw new WcsException(4223,"请选择协议执行/读取");
-                long timeout=number(n.getOrDefault("timeoutMs",60000));
-                if(timeout<100 || timeout>3600000)throw new WcsException(4223,"协议超时必须在100..3600000ms");
+                if(n.get("timeoutMs")!=null){
+                    Object v=n.get("timeoutMs");
+                    try{if(!(v instanceof Number))throw new NumberFormatException();com.cayleywcs.adapter.ProtocolTimeout.check(new java.math.BigDecimal(v.toString()).intValueExact());}
+                    catch(ArithmeticException | NumberFormatException e){throw new WcsException(4223,"协议超时必须为100..3600000范围内的整数毫秒");}
+                }
                 if(n.containsKey("navigationTimeoutMs") && (!(n.get("navigationTimeoutMs") instanceof Number)
                         || number(n.get("navigationTimeoutMs"))<0 || number(n.get("navigationTimeoutMs"))>86400000))
                     throw new WcsException(4223,"到站等待上限必须是0..86400000毫秒的整数，0表示持续等待");

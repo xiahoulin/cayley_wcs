@@ -28,10 +28,14 @@ public class TaskEntity extends BaseEntity {
     private Long error_code;
     private Long caller_app_id;
     private Long binding_id;
-    private Long protocol_revision_id;
+    private Long protocol_id;
     private Long execution_epoch;
     private Long native_task_num;
     private Boolean physical_started;
+    @TableField(insertStrategy=com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER,updateStrategy=com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER)
+    private Boolean effect_scope_verified;
+    public Boolean getEffect_scope_verified(){return effect_scope_verified;}
+    public void setEffect_scope_verified(Boolean value){effect_scope_verified=value;}
     private String contract_fingerprint;
     private String request_fingerprint;
     private String idempotency_scope;
@@ -45,8 +49,10 @@ public class TaskEntity extends BaseEntity {
     public void setCaller_app_id(Long value) { caller_app_id = value; }
     public Long getBinding_id() { return binding_id; }
     public void setBinding_id(Long value) { binding_id = value; }
-    public Long getProtocol_revision_id() { return protocol_revision_id; }
-    public void setProtocol_revision_id(Long value) { protocol_revision_id = value; }
+    @com.fasterxml.jackson.annotation.JsonIgnore @Deprecated public Long getProtocol_revision_id() { return protocol_id; }
+    @com.fasterxml.jackson.annotation.JsonIgnore @Deprecated public void setProtocol_revision_id(Long value) { protocol_id=value; }
+    public Long getProtocol_id() { return protocol_id; }
+    public void setProtocol_id(Long value) { protocol_id = value; }
     public Long getExecution_epoch() { return execution_epoch; }
     public void setExecution_epoch(Long value) { execution_epoch = value; }
     public Long getNative_task_num() { return native_task_num; }

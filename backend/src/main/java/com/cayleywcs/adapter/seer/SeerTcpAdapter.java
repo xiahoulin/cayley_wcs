@@ -9,6 +9,8 @@ import com.cayleywcs.adapter.ExecutionStop;
 import com.cayleywcs.adapter.FaultFeedback;
 import com.cayleywcs.adapter.ProtocolException;
 import com.cayleywcs.adapter.readonly.DeviceEndpoints;
+import com.cayleywcs.common.exception.WcsException;
+import com.cayleywcs.common.support.CryptoSupport;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
@@ -23,7 +25,7 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
     public SeerTcpAdapter(DeviceEndpoints endpoints) { this.endpoints = endpoints; }
     @Override public String protocolType() { return "tcp"; }
     @Override protected void doConnect(AdapterContext ctx) throws Exception {
-        session = new SeerQuerySession(SeerConnectionSettings.endpoint(ctx.application(),endpoints,false));
+        session = new SeerQuerySession(SeerConnectionSettings.endpoint(ctx.application(),endpoints,false,ctx.timeoutMs()));
         session.connect();
     }
     @Override protected void doDisconnect() { SeerQuerySession active = session; session = null; if (active != null) active.close(); }
@@ -116,15 +118,70 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
                 throw new com.cayleywcs.common.exception.WcsException(409,"车辆正在执行任务或尚未停稳，禁止覆盖导航");
         } catch(java.io.IOException ex) { doDisconnect();throw failure("导航前状态确认",ex); }
     }
-    @Override public com.cayleywcs.adapter.ExecutionIdleFeedback executionIdle() {
-        var feedback=navigationFeedback();Map<?,?> jack;
+    @Override public ExecutionIdleFeedback executionIdle() {
+        return executionIdle(navigationFeedback());
+    }
+    private ExecutionIdleFeedback executionIdle(SeerNavigationTracker.Feedback feedback) {
+        Map<?,?> jack;
         try{jack=(Map<?,?>)session.query(1027).get("payload");}catch(java.io.IOException ex){doDisconnect();throw failure("机构空闲状态采样",ex);}
-        boolean idle=mechanismIdle(jack) && SeerNavigationTracker.canReconcile(feedback) && SeerNavigationTracker.faultsKnown(feedback.alarms())
-                && SeerNavigationTracker.faults(feedback.alarms()).isEmpty();
+        String reason=restartInterlock(feedback,jack);
+        if(reason==null)reason=SeerNavigationTracker.idleRejection(feedback);
         var state=new LinkedHashMap<String,Object>();state.put("connection",feedback.connection());state.put("navigation",Map.of("status",Objects.toString(feedback.navigation().get("task_status"),"UNKNOWN"),"target",Objects.toString(feedback.navigation().get("target_id"),""),"type",Objects.toString(feedback.navigation().get("task_type"),"UNKNOWN")));
         state.put("station",Objects.toString(feedback.location().get("current_station"),""));state.put("faults",SeerNavigationTracker.faults(feedback.alarms()));
         var evidence=new LinkedHashMap<String,Object>(feedback.evidence());evidence.put("mechanism",jack);
-        return new com.cayleywcs.adapter.ExecutionIdleFeedback(true,idle,feedback.sampledAt(),state,evidence);
+        if(reason!=null)evidence.put("reason",reason);
+        return new ExecutionIdleFeedback(true,reason==null,feedback.sampledAt(),state,evidence);
+    }
+    private static String restartInterlock(SeerNavigationTracker.Feedback feedback,Map<?,?> jack) {
+        if(!SeerNavigationTracker.faultsKnown(feedback.alarms()))return "车辆实时故障反馈不完整（1050）";
+        var faults=SeerNavigationTracker.faults(feedback.alarms());
+        if(!faults.isEmpty())return "车辆仍有故障（1050）："+String.join("、",faults);
+        if(!mechanismIdle(jack))return "顶升机构仍在动作、故障或状态未知（1027）";
+        return null;
+    }
+    public ExecutionIdleFeedback restartIdle() {
+        return executionIdle(navigationPreflight());
+    }
+    /** Names and suggestions belong to the application dictionary; this layer reports only live device evidence. */
+    public static final class NavigationSafetyFailure extends WcsException {
+        public final String code;
+        public final List<String> nativeCodes;
+        public final Map<String,Object> evidence;
+        private NavigationSafetyFailure(String code,String message,List<String> nativeCodes,Map<String,Object> evidence) {
+            super(409,message);
+            this.code=code;
+            this.nativeCodes=List.copyOf(nativeCodes);
+            this.evidence=Map.copyOf(evidence);
+        }
+    }
+    public SeerNavigationTracker.Feedback navigationPreflight() {
+        var feedback=navigationFeedback();
+        var activity=SeerNavigationTracker.activeSignals(feedback.alarms());
+        if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.assessFatal(activity);
+        try {
+            var emergency=(Map<?,?>)session.query(1012).get("payload");
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed() && List.of("emergency","driver_emc","soft_emc").stream().anyMatch(k->Boolean.TRUE.equals(emergency.get(k))))
+                throw new com.cayleywcs.adapter.ProtocolRecovery.Abnormal(new com.cayleywcs.adapter.ProtocolRecovery.Observation("AGV_EMERGENCY_STOP","fatal","车辆急停信号尚未解除"));
+            var obstacle=(Map<?,?>)session.query(1006).get("payload");
+            Map<String,Object> evidence=Map.of("feedback",feedback.evidence(),"obstacle",obstacle,"emergency",emergency);
+            boolean validEmergency=emergency.get("emergency") instanceof Boolean;
+            boolean stoppedByEmergency=false;
+            for(String field:List.of("emergency","driver_emc","soft_emc")) {
+                if(emergency.containsKey(field) && !(emergency.get(field) instanceof Boolean))validEmergency=false;
+                if(Boolean.TRUE.equals(emergency.get(field)))stoppedByEmergency=true;
+            }
+            var codes=SeerNavigationTracker.faults(feedback.alarms());
+            boolean blocked=Boolean.TRUE.equals(obstacle.get("blocked"));
+            if(stoppedByEmergency)throw new NavigationSafetyFailure("AGV_EMERGENCY_STOP","车辆急停信号尚未解除",codes,evidence);
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.assess(activity);
+            else if(!codes.isEmpty())throw new NavigationSafetyFailure(codes.getFirst(),blocked?"车辆检测到障碍阻挡":"车辆报告故障",codes,evidence);
+            if(!validEmergency || !(obstacle.get("blocked") instanceof Boolean))
+                throw new NavigationSafetyFailure("AGV_SAFETY_FEEDBACK_UNAVAILABLE","车辆障碍或急停反馈不完整",List.of(),evidence);
+            if(blocked)throw new NavigationSafetyFailure("AGV_OBSTACLE_BLOCKED","车辆检测到障碍阻挡",List.of(),evidence);
+            if(!SeerNavigationTracker.faultsKnown(feedback.alarms()))
+                throw new NavigationSafetyFailure("AGV_FAULT_FEEDBACK_UNAVAILABLE","车辆实时故障反馈不完整",List.of(),evidence);
+            return feedback;
+        } catch(java.io.IOException ex){throw failure("导航前障碍与急停状态采样",ex);}
     }
     private static boolean mechanismIdle(Map<?,?> jack) {
         if(Boolean.FALSE.equals(jack.get("jack_enable")))return true;
@@ -160,7 +217,7 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
     }
     public SeerNavigationSession.Result navigate(String station,ExecutionStop.Dispatch dispatch) {
         requireConnected();
-        var result=SeerNavigationSession.send(SeerConnectionSettings.endpoint(context.application(),endpoints,true),station,dispatch);
+        var result=SeerNavigationSession.send(SeerConnectionSettings.endpoint(context.application(),endpoints,true,context.timeoutMs()),station,dispatch);
         navigationSent=result.status().equals("unknown")?null:result.sent();
         return result;
     }
@@ -178,11 +235,11 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
     private ExecutionPause.Result changeNavigationPause(ExecutionPause.Request request,ExecutionStop.Dispatch dispatch,boolean pause) {
         if (!supportsPause(request.operation())) return ExecutionPause.Result.rejected("APPLICATION_PAUSE_UNSUPPORTED","protocol","当前动作不支持仙工导航暂停和恢复");
         requireConnected();
-        var configured=SeerConnectionSettings.endpoint(context.application(),endpoints,false);
+        var configured=SeerConnectionSettings.endpoint(context.application(),endpoints,false,context.timeoutMs());
         var stateEndpoint=new DeviceEndpoints.Endpoint(configured.host(),configured.port(),Math.min(configured.timeoutMs(),1000),configured.allowMissingRetCode());
         String label=pause?"暂停":"恢复";
         boolean dispatched=false;
-        try (var queries=new SeerQuerySession(stateEndpoint)) {
+        try (var queries=new SeerQuerySession(stateEndpoint,true)) {
             var before=readNavigationFeedback(queries);
             if (!before.matchesRoute(request.station())) return ExecutionPause.Result.rejected("AGV_NAV_CONTROL_MISMATCH","protocol","当前导航反馈与原目标不一致，无法"+label);
             if (Set.of(4,5,6).contains(before.status())) return ExecutionPause.Result.finished();
@@ -196,7 +253,7 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
             }
             // A suspended vehicle that is still decelerating needs confirmation, not another pause frame.
             if (!pause || before.status()!=3) {
-                var receipt=SeerNavigationSession.setPaused(SeerConnectionSettings.endpoint(context.application(),endpoints,true),pause,dispatch);
+                var receipt=SeerNavigationSession.setPaused(SeerConnectionSettings.endpoint(context.application(),endpoints,true,context.timeoutMs()),pause,dispatch);
                 if ("rejected".equals(receipt.status())) return ExecutionPause.Result.rejected(String.valueOf(receipt.retCode()),"application",receipt.message());
                 if ("failed".equals(receipt.status())) return ExecutionPause.Result.rejected("AGV_NAV_CONTROL_CONNECTION","protocol",receipt.message());
             }
@@ -227,17 +284,79 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
                         && SeerNavigationTracker.faults(feedback.alarms()).isEmpty();
     }
 
+    public static final class StationCancelConfirmationRequired extends WcsException {
+        private final String signature;
+        StationCancelConfirmationRequired(String station,String signature) {
+            super(409,"车辆仍有前往 "+station+" 的导航，未提供原生任务编号。请确认是否取消当前导航并重新运行");
+            this.signature=signature;
+        }
+        public String signature(){return signature;}
+    }
+    private SeerNavigationTracker.Feedback sampleForRestart() {
+        requireConnected();
+        Map<?,?> jack;
+        try {jack=(Map<?,?>)session.query(1027).get("payload");}
+        catch(java.io.IOException ex){throw failure("重跑前机构状态采样",ex);}
+        var current=navigationPreflight();
+        if(!current.consistent())throw new WcsException(409,"车辆导航在采样期间发生变化，请重新核对");
+        String reason=restartInterlock(current,jack);
+        if(reason!=null)throw new WcsException(409,reason);
+        if(!SeerNavigationTracker.localized(current.location()))throw new WcsException(409,"车辆定位未确认（1004）");
+        return current;
+    }
+    private String stationCancelSignature(String requestId,String station,SeerNavigationTracker.Feedback current) {
+        var nav=current.navigation();
+        try {
+            // Only compared on the server. Exclude the device clock, which changes with each frame.
+            return CryptoSupport.sha256Hex(json.writeValueAsBytes(Arrays.asList(requestId,station,current.connection(),current.status(),
+                    nav.get("task_type"),nav.get("target_id"),nav.get("finished_path"),nav.get("unfinished_path"),
+                    current.location().get("current_station"))));
+        } catch(com.fasterxml.jackson.core.JsonProcessingException ex){throw new WcsException(409,"无法核对车辆活动导航路径");}
+    }
+    /** Explicit program retry only. The caller owns the device lease and durably fences the 3003 write. */
+    public boolean prepareNavigationRestart(String station,String requestId,Map<String,Object> previousNavigation,
+            String confirmedSignature,ExecutionStop.Dispatch cancelDispatch) {
+        var current=sampleForRestart();
+        if(Set.of(0,4,5,6).contains(current.status()))return false;
+        String reason=SeerNavigationTracker.restartOwnerRejection(station,previousNavigation,current);
+        if(reason!=null)throw new WcsException(409,reason);
+        if(SeerNavigationTracker.bothUnnumbered(previousNavigation,current.navigation())) {
+            String signature=stationCancelSignature(requestId,station,current);
+            if(confirmedSignature!=null && !signature.equals(confirmedSignature))throw new WcsException(409,"车辆状态、路径或连接已变化，原确认已失效");
+            try {Thread.sleep(200);}
+            catch(InterruptedException ex){Thread.currentThread().interrupt();throw new WcsException(409,"车辆停稳核对已中断");}
+            var next=sampleForRestart();
+            if(Set.of(0,4,5,6).contains(next.status()))return false;
+            reason=SeerNavigationTracker.restartOwnerRejection(station,previousNavigation,next);
+            if(reason!=null)throw new WcsException(409,reason);
+            long elapsed=next.sampledAt()-current.sampledAt();
+            if(!signature.equals(stationCancelSignature(requestId,station,next)) || elapsed<=0 || elapsed>6000)
+                throw new WcsException(409,"车辆状态、路径或连接在停稳核对期间发生变化");
+            if(confirmedSignature==null)throw new StationCancelConfirmationRequired(station,signature);
+        }
+        var receipt=SeerNavigationSession.cancel(SeerConnectionSettings.endpoint(context.application(),endpoints,true,context.timeoutMs()),cancelDispatch);
+        if(!"accepted".equals(receipt.status()))throw new WcsException(409,receipt.message());
+        var lastReason=new java.util.concurrent.atomic.AtomicReference<String>();
+        var result=ExecutionStop.confirm(()->{
+            var feedback=restartIdle();
+            lastReason.set(Objects.toString(feedback.evidence().get("reason"),null));
+            return feedback;
+        },receipt.receivedAt(),Map.of("requestId",requestId,"api",3003));
+        if(!result.confirmed())throw new WcsException(409,"旧导航取消已受理，"+Objects.toString(lastReason.get(),result.message())+"，请核对车辆反馈");
+        return true;
+    }
+
     @Override public ExecutionStop.Result stopExecution(ExecutionStop.Request request) {
         if (!"navigate".equals(request.operation())) return ExecutionStop.Result.unsupported("仙工直连仅支持取消站点导航");
-        var receipt=SeerNavigationSession.cancel(SeerConnectionSettings.endpoint(context.application(),endpoints,true));
+        var receipt=SeerNavigationSession.cancel(SeerConnectionSettings.endpoint(context.application(),endpoints,true,context.timeoutMs()));
         var evidence=Map.<String,Object>of("requestId",request.requestId(),"api",3003,"response",receipt.response());
         if (!"accepted".equals(receipt.status())) {
             return ExecutionStop.Result.failed(Objects.toString(receipt.retCode(),"AGV_STOP_UNCONFIRMED"),
                     receipt.retCode()==null?"protocol":"application",receipt.message(),evidence);
         }
-        var configured=SeerConnectionSettings.endpoint(context.application(),endpoints,false);
+        var configured=SeerConnectionSettings.endpoint(context.application(),endpoints,false,context.timeoutMs());
         var endpoint=new DeviceEndpoints.Endpoint(configured.host(),configured.port(),Math.min(configured.timeoutMs(),1000),configured.allowMissingRetCode());
-        try (var queries=new SeerQuerySession(endpoint)) {
+        try (var queries=new SeerQuerySession(endpoint,true)) {
             return ExecutionStop.confirm(()->stoppedFeedback(queries),receipt.receivedAt(),evidence);
         }
     }
@@ -274,9 +393,11 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
     @SuppressWarnings("unchecked")
     private static SeerNavigationTracker.Feedback readNavigationFeedback(SeerQuerySession active) throws java.io.IOException {
         var before=(Map<String,Object>)active.query(1020).get("payload");
+        var generation=active.generation();
         var location=(Map<String,Object>)active.query(1004).get("payload");
         var speed=(Map<String,Object>)active.query(1005).get("payload");
         var alarms=(Map<String,Object>)active.query(1050).get("payload");
+        if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.assessFatal(SeerNavigationTracker.activeSignals(alarms));
         for(String level:List.of("fatals","errors","warnings"))if(alarms.containsKey(level) && !(alarms.get(level) instanceof List<?>))
             throw new java.io.IOException("SEER alarm array invalid: "+level);
         for(String level:List.of("fatals","errors"))if(alarms.get(level) instanceof List<?> list)for(Object item:list) {
@@ -289,7 +410,8 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
                 throw new java.io.IOException("SEER alarm code format unconfirmed: "+level);
         }
         var navigation=(Map<String,Object>)active.query(1020).get("payload");
-        return new SeerNavigationTracker.Feedback(active,before,location,speed,alarms,navigation,System.currentTimeMillis());
+        if(!Objects.equals(generation,active.generation()))throw new java.io.IOException("导航采样期间状态连接已更换");
+        return new SeerNavigationTracker.Feedback(generation,before,location,speed,alarms,navigation,System.currentTimeMillis());
     }
     private static RuntimeException failure(String operation,Throwable cause) {
         if(cause instanceof SeerQuerySession.QueryFailure query)

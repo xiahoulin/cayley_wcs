@@ -88,7 +88,7 @@ async function saveDisplay() {
   if (!editing.value || saving.value) return
   saving.value = true; editError.value = ''
   try {
-    await saveDashboardSelection(editing.value.appId, editing.value.revisionId, selectedFields.value)
+    await saveDashboardSelection(editing.value.appId, editing.value.protocolId, selectedFields.value)
     if (stopped) return
     editing.value = undefined
     await loadDevices(true)

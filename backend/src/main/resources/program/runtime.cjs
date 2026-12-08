@@ -195,7 +195,7 @@ async function main() {
   try {
     const init = await next(); runtime = new Runtime(init.spec, async m => { write(m); return next(); }, init.limits);
     write({ type: 'completed', parameters: await runtime.run() });
-  } catch (e) { write({ type: 'failed', nodeId: runtime?.current, code: e.code || 'JS_ERROR', source: e.source || 'engine', message: String(e.message).slice(0, 1800) }); }
+  } catch (e) { write({ type: 'failed', nodeId: runtime?.current, stack: runtime?.stack, code: e.code || 'JS_ERROR', source: e.source || 'engine', message: String(e.message).slice(0, 1800) }); }
   finally { process.stdin.destroy(); }
 }
 module.exports = { Runtime, RuntimeError };

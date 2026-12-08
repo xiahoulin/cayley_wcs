@@ -80,15 +80,54 @@ public class TaskServiceImpl implements TaskService {
     @Override
     @Transactional
     public TaskEntity create(TaskEntity entity) {
+        return createInvocation(entity, 0L, currentUserProvider.systemUser());
+    }
+
+    @Override
+    @Transactional
+    public TaskEntity createForCaller(TaskEntity entity, long caller, long tenant) {
+        entity.setIdempotency_scope("application:" + caller);
+        return createApplicationInvocation(entity,caller,tenant);
+    }
+
+    @Override
+    @Transactional
+    public TaskEntity createForProgramStep(TaskEntity entity,long caller,long tenant,String runId) {
+        entity.setIdempotency_scope(PROGRAM_RUN_SCOPE_PREFIX + runId);
+        return createApplicationInvocation(entity,caller,tenant);
+    }
+
+    private TaskEntity createApplicationInvocation(TaskEntity entity,long caller,long tenant) {
+        return createInvocation(entity, caller,
+                new com.cayleywcs.auth.JwtUser(caller, "app:" + caller, "WCS 应用", "application", tenant, null));
+    }
+
+    private TaskEntity createInvocation(TaskEntity entity, long caller, com.cayleywcs.auth.JwtUser principal) {
         if(lifecycle!=null) lifecycle.references();
         // 新记录仅由程序协议桥建立；历史链归属不得带入新的协议调用。
         entity.setChain_id(null);
         entity.setSeq_no(null);
         applyDefaults(entity);
-        Audits.fillCreate(entity, currentUserProvider.systemUser());
-        if (execution != null) execution.initialize(entity, 0L);
+        Audits.fillCreate(entity, principal);
+        if (execution != null) execution.initialize(entity, caller);
         taskMapper.insert(entity);
         return entity;
+    }
+
+    @Override
+    public List<TaskEntity> queryByNumbers(long tenant, long appId, long caller, List<String> numbers) {
+        return taskMapper.selectList(new QueryWrapper<TaskEntity>()
+                .eq("is_valid", true).eq("tenant_id", tenant).eq("app_id", appId)
+                .eq("caller_app_id", caller).in("task_no", numbers).orderByAsc("id"));
+    }
+
+    @Override
+    public List<TaskEntity> queryForCaller(long tenant,List<Long> apps,long caller,long since,int limit) {
+        if(apps.isEmpty())return List.of();
+        var query=new QueryWrapper<TaskEntity>().eq("is_valid",true).eq("tenant_id",tenant).in("app_id",apps)
+                .apply("not exists (select 1 from wcs_open_work w where w.direct_task_id=wcs_task.id and w.owner_app_id<>{0})",caller)
+                .apply("(idempotency_scope is null or idempotency_scope not like 'program:%')");
+        return reconcileQuery(query,since,limit);
     }
 
     @Override

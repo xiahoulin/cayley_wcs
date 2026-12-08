@@ -19,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DeviceEndpointServiceImpl implements DeviceEndpointService {
-    private static final int MIN_TIMEOUT = 100, MAX_TIMEOUT = 10_000, DEFAULT_TIMEOUT = 3000;
 
     private final DeviceEndpointMapper endpoints;
     private final JdbcTemplate jdbc;
@@ -41,10 +40,7 @@ public class DeviceEndpointServiceImpl implements DeviceEndpointService {
         String ref = normalizeRef(request.ref());
         String host = normalizeHost(request.host());
         int port = requirePort(request.port());
-        int timeout = request.timeoutMs() == null ? DEFAULT_TIMEOUT : request.timeoutMs();
-        if (timeout < MIN_TIMEOUT || timeout > MAX_TIMEOUT) {
-            throw new WcsException(ErrorCode.BAD_REQUEST, "超时必须在 " + MIN_TIMEOUT + "–" + MAX_TIMEOUT + " ms");
-        }
+        if(request.timeoutMs()!=null) throw new WcsException(4223,"端点不设置超时，请在协议管理维护");
         DeviceEndpointEntity duplicate = endpoints.selectOne(new QueryWrapper<DeviceEndpointEntity>()
                 .eq("tenant_id", tenant).eq("ref", ref).eq("is_valid", true).last("limit 1"));
         if (duplicate != null && !Objects.equals(duplicate.getId(), request.id())) {
@@ -62,7 +58,6 @@ public class DeviceEndpointServiceImpl implements DeviceEndpointService {
         }
         row.setHost(host);
         row.setPort(port);
-        row.setTimeout_ms(timeout);
         Audits.touch(row);
         if (request.id() == null) endpoints.insert(row);
         else endpoints.updateById(row);
@@ -84,7 +79,10 @@ public class DeviceEndpointServiceImpl implements DeviceEndpointService {
     @Override public ProbeResult test(Probe request) {
         String host = normalizeHost(request.host());
         int port = requirePort(request.port());
-        int timeout = request.timeoutMs() == null ? DEFAULT_TIMEOUT : Math.max(MIN_TIMEOUT, Math.min(MAX_TIMEOUT, request.timeoutMs()));
+        if(request.timeoutMs()!=null || request.protocolId()==null)throw new WcsException(4223,"端点探测须选择执行协议，不单设超时");
+        var result=jdbc.queryForList("select timeout_ms from wcs_protocol where id=? and tenant_id=? and is_valid=true and legacy_template=false and lifecycle_state<>'retired' and status='enabled'",Integer.class,request.protocolId(),users.currentUser().tenantId());
+        if(result.size()!=1) throw new WcsException(404,"执行协议不存在或不可访问");
+        int timeout=com.cayleywcs.adapter.ProtocolTimeout.resolve(result.getFirst(),null);
         long started = System.nanoTime();
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(host, port), timeout);

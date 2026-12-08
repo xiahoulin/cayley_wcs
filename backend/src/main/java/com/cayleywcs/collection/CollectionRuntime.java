@@ -61,12 +61,13 @@ public final class CollectionRuntime {
         return result;
     }
     public synchronized FaultFeedback faults() {
-        var signals=new ArrayList<FaultFeedback.Signal>();boolean supported=false;long now=System.currentTimeMillis();
+        var signals=new ArrayList<FaultFeedback.Signal>();boolean supported=false,complete=true;long now=System.currentTimeMillis();
         for(var operation:plan.operations())if(operation.faults()) {
             supported=true;var feedback=faultSources.get(operation.bindingId());
-            if(feedback==null || !feedback.valid() || now-feedback.receivedAt()>Math.max(6000,operation.intervalMs()*3))return FaultFeedback.unknown("collection");
+            if(feedback==null || !feedback.valid() || now-feedback.receivedAt()>Math.max(6000,operation.intervalMs()*3)){complete=false;continue;}
             signals.addAll(feedback.signals());
         }
-        return supported?FaultFeedback.good(signals,"collection"):FaultFeedback.unsupported();
+        if(!supported)return FaultFeedback.unsupported();
+        return complete?FaultFeedback.good(signals,"collection"):new FaultFeedback(true,"UNKNOWN",signals,now,"collection");
     }
 }

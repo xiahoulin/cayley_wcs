@@ -77,6 +77,7 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
             // 传输/生命周期异常（连接不存在、读写超时、停机中断等）不是设备故障：
             // 本步放弃、任务保持在飞，下轮以设备实况续推（PARAMS_WRITTEN 的重入分支可无损接续）。
             // 只有故障码路径与任务号归属不符才判 FAILED。持续异常由连接看门狗/报警可见，任务级超时在 M11。
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed())throw ex;
             log.warn("task {} handshake {} 步异常，本步放弃下轮重试: {}", task.getTask_no(), step, ex.getMessage());
             return true;
         }
@@ -88,10 +89,11 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
             return false;
         }
         if (status.fault() != 0) {
-            failAndClear(task, "汇川堆垛机故障，故障码=" + status.fault(), status.fault());
-            return false;
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed()){com.cayleywcs.adapter.ProtocolRecovery.assess(List.of(new com.cayleywcs.adapter.FaultFeedback.Signal(status.fault(),"error")));}
+            else {failAndClear(task, "汇川堆垛机故障，故障码=" + status.fault(), status.fault());
+            return false;}
         }
-        if (!status.heartbeatConfirmed()) return true;
+        if (!status.heartbeatConfirmed()) {if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("PLC_HEARTBEAT_MISSING","PLC 心跳未确认");return true;}
         Long appId = task.getApp_id();
         long taskNumber = longValue(parseTaskNum(task));
         boolean sameTask = taskNumber > 0 && status.taskNumber() == taskNumber;
@@ -115,6 +117,7 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
             }
             case EXECUTE_CONFIRMED, EXECUTING -> {
                 if (status.task() == 0) {
+                    if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("PLC_ACCEPTANCE_UNCONFIRMED","汇川 PLC 未确认本次任务");
                     if (step == HandshakeStep.EXECUTE_CONFIRMED && task.getDispatch_time() != null
                             && LocalDateTime.now().isBefore(task.getDispatch_time().plus(H5U_ACCEPTANCE_TIMEOUT))) {
                         yield true;
@@ -144,6 +147,7 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
             }
             case CLEARED -> {
                 if (status.task() != 0) {
+                    if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("PLC_CLEAR_UNCONFIRMED","完成确认已发，等待本次任务清零");
                     if (status.task() == 2 && sameTask) write(appId, "cmd_ConfirmTask", 2);
                     yield true;
                 }
@@ -249,8 +253,9 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
 
     private boolean doWaitComplete(TaskEntity task, Long appId) {
         int st = readInt(appId, "status_Task");
+        if(com.cayleywcs.adapter.ProtocolRecovery.managed() && (st==1 || st==2) && readLong(appId,"status_TaskNum")!=longValue(parseTaskNum(task)))com.cayleywcs.adapter.ProtocolRecovery.anomaly("PLC_TASK_MISMATCH","PLC 作业号与本次任务不符");
         if (st == 1) {
-            write(appId, "cmd_ConfirmTask", 0); // 无意义
+            if(currentStep(task)!=HandshakeStep.EXECUTING)write(appId, "cmd_ConfirmTask", 0); // 无意义
             setStep(task, HandshakeStep.EXECUTING);
             clearResetSpin(task);
         } else if (st == 2) {
@@ -259,6 +264,7 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
         } else if (st == 0) {
             // 设备中途复位（断电/人工复位：st 回 0、无故障码）或「占位已提交但确认未写出」的崩溃窗口：
             // 连续多轮无进展即判失败终止，避免任务无限空转、饿死该设备整个队列（在飞优先是正确性约束）。
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("PLC_ACCEPTANCE_UNCONFIRMED","设备未确认已发送任务");
             int rounds = resetSpin.merge(spinKey(task), 1, Integer::sum);
             if (rounds >= RESET_SPIN_ROUNDS) {
                 failAndClear(task, "等待完成期间设备任务态回 0(疑似设备复位/执行确认丢失)，连续 "
@@ -287,7 +293,8 @@ public class StackerHandshakeStateMachine extends AbstractDeviceHandler {
     private boolean doClear(TaskEntity task, Long appId) {
         // 重入兜底：claim 成功但确认未写出（崩溃窗口）时设备仍停 st=2——清零前补发完成确认
         //（设备已回 0 时按 6.18 协议写 2 无副作用）。
-        write(appId, "cmd_ConfirmTask", 2);
+        if(com.cayleywcs.adapter.ProtocolRecovery.managed()){if(readInt(appId,"status_Task")!=0)com.cayleywcs.adapter.ProtocolRecovery.anomaly("PLC_CLEAR_UNCONFIRMED","等待原完成确认回执，不补发");}
+        else write(appId, "cmd_ConfirmTask", 2);
         // 重入安全：清零幂等。
         clearCommandParameters(appId, false);
         if (readInt(appId,"status_Task")!=0) return true;

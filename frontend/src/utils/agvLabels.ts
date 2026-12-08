@@ -1,4 +1,5 @@
 import { connectionStateLabel } from './connectionLabels'
+import { formatDecimalReading } from './formatDecimalReading'
 
 // 显示术语及依据见 docs/agv-readonly-telemetry.md；设备原始字段和值保持不变。
 const fieldLabels: Record<string, string> = {
@@ -41,6 +42,7 @@ export const agvConnectionLabel = connectionStateLabel
 export const gatewayStateLabel = connectionStateLabel
 export const storageStateLabel = (state?: string) => state ? storageLabels[state] ?? '存储状态未知' : '存储状态未知'
 export const agvQualityLabel = (state?: string) => qualityLabels[state ?? 'UNKNOWN'] ?? '未知'
+export const isAgvTargetDistance = (field: string) => field === 'target_dist' || field === 'nav_target_dist'
 
 export function agvFieldValue(field: string, value: unknown): string {
   if (value === null || value === undefined || value === '') return '未提供'
@@ -55,11 +57,13 @@ export function agvFieldValue(field: string, value: unknown): string {
   if (field === 'quality') return agvQualityLabel(String(value))
   if (field === 'headerMode') return value === 'zero-reserved' ? '标准保留区格式' : value === 'echo-request-api' ? '请求接口编号回显格式' : '未识别的报文格式'
   if (typeof value === 'boolean') return value ? '是' : '否'
+  if (isAgvTargetDistance(field) && (typeof value === 'number' || typeof value === 'string')) return formatDecimalReading(value, 2)
   if (typeof value === 'number') {
     if (field === 'task_status') return `${taskStatuses[value] ?? '未识别的任务状态'}（${value}）`
     if (field === 'task_type') return `${taskTypes[value] ?? '未识别的任务类型'}（${value}）`
     if (field === 'ret_code') return `${value === 0 ? '请求成功' : '请求失败'}（${value}）`
     if (field === 'capturedAt' || field === 'receivedAt') return new Date(value).toLocaleString()
+    return formatDecimalReading(value)
   }
   if (Array.isArray(value)) return value.length ? value.map(item => agvFieldValue('', item)).join('、') : '无'
   if (typeof value === 'object') {

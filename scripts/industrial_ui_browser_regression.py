@@ -264,7 +264,7 @@ def dialogs(page):
         expect(d).not_to_be_visible()
         check('Escape closes the modal without routing away: '+label,page.locator('.page-heading h1').inner_text()==label)
     nav(page,'协议管理')
-    page.get_by_role('button',name='点位与版本',exact=True).first.click()
+    page.get_by_role('button',name='点位配置',exact=True).first.click()
     d=modal(page)
     expect(d).to_be_visible()
     point=d.get_by_role('button',name=re.compile('^(查看|编辑)$')).first
@@ -415,7 +415,7 @@ def webhook_crud(page):
 def production(context):
     page=context.new_page();page.set_default_timeout(10000)
     blocked=[];seen=set()
-    allowed={'/login','/application/all','/application/adapter/options','/protocol/all','/protocol/templates','/protocol/point/list','/protocol/revisions','/protocol/type/options','/fault-code/application/list','/binding/all','/binding/check','/binding/granted','/monitor/ws-ticket','/connection/applications','/connection/status','/connection/state','/dashboard/devices','/agv/navigation/state','/alarm/active','/alarm/list','/dict/type/list','/dict/item/list-by-type','/program/list','/program/protocols','/program/runs','/program/parameters','/program/current','/program/detail','/stats/task-summary','/stats/device-utilization','/stats/alarm-top','/webhook/list','/webhook/deliveries'}
+    allowed={'/login','/application/all','/application/adapter/options','/protocol/all','/protocol/templates','/protocol/point/list','/protocol/detail','/protocol/type/options','/fault-code/application/list','/binding/all','/binding/check','/binding/granted','/monitor/ws-ticket','/connection/applications','/connection/status','/connection/state','/dashboard/devices','/agv/navigation/state','/alarm/active','/alarm/list','/dict/type/list','/dict/item/list-by-type','/program/list','/program/protocols','/program/runs','/program/parameters','/program/current','/program/detail','/stats/task-summary','/stats/device-utilization','/stats/alarm-top','/webhook/list','/webhook/deliveries'}
     def guard(route):
         endpoint=urlparse(route.request.url).path.removeprefix('/api');seen.add(endpoint)
         if endpoint in allowed:route.continue_()
@@ -433,7 +433,7 @@ def production(context):
     catalog=api(page,'/program/protocols',base='http://127.0.0.1:5186')
     native=next(p for p in catalog if p.get('function_api')==3051)
     page.get_by_label('应用',exact=True).select_option(str(native['app_id']))
-    page.get_by_label('独立协议',exact=True).select_option(str(native['app_id'])+':'+str(native['revision_id']))
+    page.get_by_label('独立协议',exact=True).select_option(str(native['app_id'])+':'+str(native['protocol_id']))
     page.get_by_label('目标站点',exact=True).fill('AP0')
     check('Deployed navigation node accepts a plain station',page.get_by_label('目标站点',exact=True).input_value()=='AP0')
     check('SEER navigation/status/localization/speed remain independent',sorted(p['function_api'] for p in catalog if p['app_id']==native['app_id'])==[1004,1005,1020,3051])

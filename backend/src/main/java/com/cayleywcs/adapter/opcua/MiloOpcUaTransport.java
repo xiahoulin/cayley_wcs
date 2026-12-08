@@ -49,6 +49,7 @@ public final class MiloOpcUaTransport implements AutoCloseable {
     }
 
     public void connect(String applicationName, String defaultApplicationUri, Runnable onSessionInactive) throws Exception {
+        var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(settings.timeoutMs());
         var endpoint = settings.endpoint();
         var policy = settings.securityPolicy();
         var mode = settings.certificate() == null ? MessageSecurityMode.None : MessageSecurityMode.SignAndEncrypt;
@@ -57,7 +58,7 @@ public final class MiloOpcUaTransport implements AutoCloseable {
                 .setApplicationUri(defaultApplicationUri)
                 .setConnectTimeout(uint(settings.timeoutMs())).setRequestTimeout(uint(settings.timeoutMs()));
         if (settings.certificate() != null) configureCertificate(config, settings.certificate());
-        var selected = await(DiscoveryClient.getEndpoints(endpoint.toString())).stream()
+        var selected = await(DiscoveryClient.getEndpoints(endpoint.toString()),budget).stream()
                 .filter(e -> policy.getUri().equals(e.getSecurityPolicyUri()) && e.getSecurityMode() == mode)
                 .filter(e -> e.getUserIdentityTokens() != null && Arrays.stream(e.getUserIdentityTokens())
                         .anyMatch(token -> token.getTokenType() == UserTokenType.Anonymous))
@@ -70,7 +71,7 @@ public final class MiloOpcUaTransport implements AutoCloseable {
                 if (client == candidate) onSessionInactive.run();
             }
         });
-        await(candidate.connect());
+        await(candidate.connect(),budget);
     }
 
     private void configureCertificate(OpcUaClientConfigBuilder config, OpcUaConnectionSettings.ClientCertificate certificate) throws Exception {
@@ -98,18 +99,41 @@ public final class MiloOpcUaTransport implements AutoCloseable {
     }
 
     public List<DataValue> readValues(List<NodeId> nodes) throws Exception {
-        return await(client.readValues(0, TimestampsToReturn.Both, nodes));
+        if(com.cayleywcs.adapter.ProtocolTimeout.current(settings.timeoutMs())==settings.timeoutMs())
+            return await(client.readValues(0, TimestampsToReturn.Both, nodes));
+        var b=new com.cayleywcs.adapter.ProtocolTimeout.Budget(settings.timeoutMs());
+        var active=client;var session=await(active.getSession(),b);
+        var points=nodes.stream().map(n->new ReadValueId(n,AttributeId.Value.uid(),null,QualifiedName.NULL_VALUE)).toArray(ReadValueId[]::new);
+        var req=new org.eclipse.milo.opcua.stack.core.types.structured.ReadRequest(
+                active.newRequestHeader(session.getAuthenticationToken(),uint(b.remaining())),0.0,TimestampsToReturn.Both,points);
+        var response=await(active.<org.eclipse.milo.opcua.stack.core.types.structured.ReadResponse>sendRequest(req),b);
+        var values=response.getResults();
+        if(!response.getResponseHeader().getServiceResult().isGood() || values==null || values.length!=points.length)
+            throw new ProtocolException(4222,"OPC UA 读取未返回完整结果");
+        return java.util.Arrays.asList(values);
     }
 
     public StatusCode writeValue(NodeId node, Object value) throws Exception {
         // Milo 0.6.14 omits the status field on the wire when it is explicitly Good.
         var data = new DataValue(new Variant(value), StatusCode.GOOD, null, null);
-        return await(client.writeValue(node, data));
+        if(com.cayleywcs.adapter.ProtocolTimeout.current(settings.timeoutMs())==settings.timeoutMs())
+            return await(client.writeValue(node, data));
+        var b=new com.cayleywcs.adapter.ProtocolTimeout.Budget(settings.timeoutMs());
+        var active=client;var session=await(active.getSession(),b);
+        var write=new org.eclipse.milo.opcua.stack.core.types.structured.WriteValue(node,AttributeId.Value.uid(),null,data);
+        var req=new org.eclipse.milo.opcua.stack.core.types.structured.WriteRequest(active.newRequestHeader(session.getAuthenticationToken(),uint(b.remaining())),
+                new org.eclipse.milo.opcua.stack.core.types.structured.WriteValue[]{write});
+        var response=await(active.<org.eclipse.milo.opcua.stack.core.types.structured.WriteResponse>sendRequest(req),b);
+        var results=response.getResults();
+        if(!response.getResponseHeader().getServiceResult().isGood() || results==null || results.length!=1)
+            throw new ProtocolException(4222,"OPC UA 写入结果未知");
+        return results[0];
     }
 
     public void subscribe(List<NodeId> nodes, double intervalMs, BiConsumer<Integer, DataValue> onValue) throws Exception {
+        var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(settings.timeoutMs());
         var candidate = client;
-        var subscription = await(candidate.getSubscriptionManager().createSubscription(intervalMs));
+        var subscription = await(candidate.getSubscriptionManager().createSubscription(intervalMs),budget);
         var items = new ArrayList<MonitoredItemCreateRequest>(nodes.size());
         for (int i = 0; i < nodes.size(); i++) {
             var address = new ReadValueId(nodes.get(i), AttributeId.Value.uid(), null, QualifiedName.NULL_VALUE);
@@ -119,14 +143,18 @@ public final class MiloOpcUaTransport implements AutoCloseable {
         var installed = await(subscription.createMonitoredItems(TimestampsToReturn.Both, items, (item, index) ->
                 item.setValueConsumer(value -> {
                     if (client == candidate) onValue.accept(index, value);
-                })));
+                })),budget);
         if (installed.size() != items.size() || installed.stream().anyMatch(item -> !item.getStatusCode().isGood())) {
             throw new ProtocolException(4222, "OPC UA 服务端拒绝状态订阅");
         }
     }
 
     private <T> T await(CompletableFuture<T> result) throws Exception {
-        return result.get(settings.timeoutMs(), TimeUnit.MILLISECONDS);
+        return await(result,new com.cayleywcs.adapter.ProtocolTimeout.Budget(settings.timeoutMs()));
+    }
+    private <T> T await(CompletableFuture<T> result,com.cayleywcs.adapter.ProtocolTimeout.Budget budget) throws Exception {
+        try { return result.get(budget.remaining(),TimeUnit.MILLISECONDS); }
+        catch(Exception ex){ result.cancel(true); throw ex; }
     }
 
     @Override public void close() throws Exception {

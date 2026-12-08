@@ -34,7 +34,10 @@ public final class SeerNavigationSession {
         }
     }
     public static Result cancel(DeviceEndpoints.Endpoint endpoint) {
-        return exchange(endpoint,3003,new byte[0],ExecutionStop.Write::send);
+        return cancel(endpoint,ExecutionStop.Write::send);
+    }
+    public static Result cancel(DeviceEndpoints.Endpoint endpoint,ExecutionStop.Dispatch dispatch) {
+        return exchange(endpoint,3003,new byte[0],dispatch);
     }
     public static Result setPaused(DeviceEndpoints.Endpoint endpoint,boolean pause,ExecutionStop.Dispatch dispatch) {
         return exchange(endpoint,pause?3001:3002,new byte[0],dispatch);
@@ -76,8 +79,12 @@ public final class SeerNavigationSession {
                             System.currentTimeMillis(),JSON.convertValue(body,Map.class));
                 });
             } catch(java.util.concurrent.CancellationException ex) {
-                if(requestApi==3001 || requestApi==3002)throw ex;
+                if(control)throw ex;
                 return result(false,"failed",null,"程序已请求停止，导航未发送");
+            } catch(WcsException ex) {
+                // The caller can reject a duplicate cancellation at the durable write fence.
+                if(requestApi==3003)throw ex;
+                return result(false,"unknown",null,"未取得有效"+command+"应答，发送结果待核实；请查看车辆状态，不要重复下发");
             } catch(IOException | RuntimeException ex) {
                 return result(false,"unknown",null,"未取得有效"+command+"应答，发送结果待核实；请查看车辆状态，不要重复下发");
             }

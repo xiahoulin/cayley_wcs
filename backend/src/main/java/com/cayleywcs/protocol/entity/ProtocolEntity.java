@@ -26,6 +26,24 @@ public class ProtocolEntity extends BaseEntity {
     public void setLegacy_template(Boolean value) { legacy_template = value; }
     private String protocol_code;
     private String protocol_name;
+    @TableField("timeout_ms")
+    private Integer timeoutMs = com.cayleywcs.adapter.ProtocolTimeout.DEFAULT_MS;
+    @com.fasterxml.jackson.annotation.JsonProperty("timeout_ms")
+    public Integer getTimeoutMs() { return timeoutMs; }
+    @TableField(exist=false)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean timeoutProvided;
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isTimeoutProvided() { return timeoutProvided; }
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public void setTimeoutMs(Integer value) { timeoutMs = value; timeoutProvided = true; }
+    @com.fasterxml.jackson.annotation.JsonSetter("timeout_ms")
+    public void readTimeout(Object n) {
+        if(!(n instanceof Integer || n instanceof Long || n instanceof java.math.BigInteger || n instanceof Short))
+            throw new IllegalArgumentException("协议超时必须为毫秒整数");
+        try { setTimeoutMs(com.cayleywcs.adapter.ProtocolTimeout.check(new java.math.BigInteger(n.toString()).intValueExact())); }
+        catch(ArithmeticException ex){throw new IllegalArgumentException("协议超时超过可支持范围");}
+    }
     private String target_system;
     private String protocol_type;
 
@@ -35,19 +53,17 @@ public class ProtocolEntity extends BaseEntity {
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> transport_template;
 
-    private String version;
     private String status;
     private String remark;
     private String lifecycle_state;
     private Long row_version;
-    private Long published_revision_id;
 
     public String getLifecycle_state() { return lifecycle_state; }
     public void setLifecycle_state(String value) { lifecycle_state = value; }
     public Long getRow_version() { return row_version; }
     public void setRow_version(Long value) { row_version = value; }
-    public Long getPublished_revision_id() { return published_revision_id; }
-    public void setPublished_revision_id(Long value) { published_revision_id = value; }
+    @Deprecated @com.fasterxml.jackson.annotation.JsonIgnore public Long getPublished_revision_id() { return "published".equals(lifecycle_state) ? getId() : null; }
+
 
     public String getProtocol_code() {
         return protocol_code;
@@ -97,13 +113,9 @@ public class ProtocolEntity extends BaseEntity {
         this.transport_template = transport_template;
     }
 
-    public String getVersion() {
-        return version;
-    }
+    @Deprecated @com.fasterxml.jackson.annotation.JsonIgnore public String getVersion() { return null; }
 
-    public void setVersion(String version) {
-        this.version = version;
-    }
+    @Deprecated public void setVersion(String ignored) { /* input from older Java clients */ }
 
     public String getStatus() {
         return status;

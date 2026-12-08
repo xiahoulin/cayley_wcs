@@ -75,7 +75,7 @@ class UnifiedDeviceStateIntegrationTest {
     }
     JsonNode state(long id) throws Exception{return ok("/connection/state",Map.of("id",id));}
     JsonNode point(JsonNode state,String name){for(var p:state.path("points"))if(p.path("field").asText().equals(name))return p;throw new AssertionError(name);}
-    Map<String,Object> setting(JsonNode state,String field,Object value){return Map.of("appId",state.path("appId").asLong(),"revisionId",state.path("revisionId").asLong(),"configurationEpoch",state.path("configurationEpoch").asLong(),"payload",Map.of(field,value));}
+    Map<String,Object> setting(JsonNode state,String field,Object value){return Map.of("appId",state.path("appId").asLong(),"protocolId",state.path("protocolId").asLong(),"configurationEpoch",state.path("configurationEpoch").asLong(),"payload",Map.of(field,value));}
     void open(long id)throws Exception{ok("/connection/open",Map.of("id",id));opened.add(id);}
 
     @Test void separateSensorApplicationsShareBusAndPreserveQualityPermissionsAndHistory() throws Exception {
@@ -135,7 +135,7 @@ class UnifiedDeviceStateIntegrationTest {
         if(!"published".equals(p.getLifecycle_state()))p=protocols.publish(p.getId(),p.getRow_version());
         var a=new ApplicationEntity();a.setApp_code("SET_"+System.nanoTime());a.setApp_name("状态设置测试输送线");a.setDirection("downstream");a.setDevice_type("conveyor");
         a.setConn_params(Map.of());a.setEnabled(true);a.setHeartbeat_interval_ms(500L);a=applications.create(a);
-        p=protocols.cloneDraft(p.getId(),a.getId());p=protocols.publish(p.getId(),p.getRow_version());a.setProtocol_id(p.getId());a.setProtocol_revision_id(p.getPublished_revision_id());a=applications.update(a);long id=a.getId();open(id);
+        p=protocols.cloneDraft(p.getId(),a.getId());p=protocols.publish(p.getId(),p.getRow_version());a.setProtocol_id(p.getId());a=applications.update(a);long id=a.getId();open(id);
         until(()->{try{return point(state(id),"status_Task").path("quality").asText().equals("GOOD");}catch(Exception ex){return false;}},5000);
         var current=state(id);assertThat(point(current,"cmd_DestStation").path("writable").asBoolean()).isTrue();
         assertThat(point(current,"cmd_DestStation").path("canSet").asBoolean()).isFalse();
@@ -170,17 +170,17 @@ class UnifiedDeviceStateIntegrationTest {
             point.setScale(java.math.BigDecimal.ONE);point.setConstraints(Map.of("encoding","UTF-8","max_length",70000));protocols.createPoint(point);
         }
         protocol=protocols.getById(protocol.getId());protocol=protocols.publish(protocol.getId(),protocol.getRow_version());
-        long oldProtocol=protocol.getId(),oldRevision=protocol.getPublished_revision_id();
-        app.setAdapter_type("seer_agv");app.setProtocol_id(oldProtocol);app.setProtocol_revision_id(oldRevision);app=applications.update(app);long id=app.getId();open(id);
+        long oldProtocol=protocol.getId(),oldRevision=protocol.getId();
+        app.setAdapter_type("seer_agv");app.setProtocol_id(oldProtocol);app=applications.update(app);long id=app.getId();open(id);
         until(()->{try{return ok("/agv/state",Map.of("appId",id)).path("quality").asText().equals("GOOD");}catch(Exception ex){return false;}},5000);
         ok("/agv/upgrade",Map.of("appId",id));
         until(()->{try{return point(state(id),"loc_x").path("quality").asText().equals("GOOD");}catch(Exception ex){return false;}},5000);
         var updated=applications.getById(id);
         assertThat(updated.getApp_key()).isEqualTo(app.getApp_key());assertThat(updated.getApp_code()).isEqualTo(app.getApp_code());
-        assertThat(updated.getDesired_state()).isEqualTo("open");assertThat(updated.getProtocol_revision_id()).isNotEqualTo(oldRevision);
-        assertThat(protocols.revisions(oldProtocol).getFirst().getPoints()).hasSize(3);
-        long revision=updated.getProtocol_revision_id();ok("/agv/upgrade",Map.of("appId",id));
-        assertThat(applications.getById(id).getProtocol_revision_id()).isEqualTo(revision);
+        assertThat(updated.getDesired_state()).isEqualTo("open");assertThat(updated.getProtocol_id()).isNotEqualTo(oldRevision);
+        assertThat(protocols.listPoints(oldProtocol)).hasSize(3);
+        long revision=updated.getProtocol_id();ok("/agv/upgrade",Map.of("appId",id));
+        assertThat(applications.getById(id).getProtocol_id()).isEqualTo(revision);
     }
 
     @Test void dashboardUsesActualPointsAndPersistsSelectionsByUserWithoutChangingDeviceConfiguration() throws Exception {
@@ -193,18 +193,18 @@ class UnifiedDeviceStateIntegrationTest {
         assertThat(initial.path("protocolType").asText()).isEqualTo("tcp");
         assertThat(point(initial,"loc_current_station").path("label").asText()).isEqualTo("当前所在站点");
         assertThat(initial.path("points").toString()).doesNotContain("PLC_Heart");
-        var selection=Map.of("appId",id,"revisionId",app.getProtocol_revision_id(),"fields",List.of("loc_x","nav_task_status"));
+        var selection=Map.of("appId",id,"protocolId",app.getProtocol_id(),"fields",List.of("loc_x","nav_task_status"));
         ok("/dashboard/selection",selection);
         assertThat(dashboard(ok("/dashboard/devices",Map.of()),id).path("selectedFields").toString()).isEqualTo("[\"loc_x\",\"nav_task_status\"]");
         var other=dashboard(callAs(2,1,"/dashboard/devices",Map.of()).path("data"),id);
         assertThat(other.path("selectionConfigured").asBoolean()).isFalse();
-        assertThat(callAs(2,1,"/dashboard/selection",Map.of("appId",id,"revisionId",app.getProtocol_revision_id(),"fields",List.of())).path("isSuccess").asBoolean()).isTrue();
+        assertThat(callAs(2,1,"/dashboard/selection",Map.of("appId",id,"protocolId",app.getProtocol_id(),"fields",List.of())).path("isSuccess").asBoolean()).isTrue();
         assertThat(dashboard(callAs(2,1,"/dashboard/devices",Map.of()).path("data"),id).path("selectedFields")).isEmpty();
         assertThat(dashboard(ok("/dashboard/devices",Map.of()),id).path("selectedFields")).hasSize(2);
         assertThat(call(2,"/dashboard/selection",selection).path("isSuccess").asBoolean()).isFalse();
-        assertThat(call(1,"/dashboard/selection",Map.of("appId",id,"revisionId",-1,"fields",List.of("loc_x"))).path("code").asInt()).isEqualTo(409);
-        assertThat(call(1,"/dashboard/selection",Map.of("appId",id,"revisionId",app.getProtocol_revision_id(),"fields",List.of("PLC_Heart"))).path("isSuccess").asBoolean()).isFalse();
-        assertThat(call(1,"/dashboard/selection",Map.of("appId",id,"revisionId",app.getProtocol_revision_id(),"fields",List.of("loc_x","loc_x"))).path("isSuccess").asBoolean()).isFalse();
+        assertThat(call(1,"/dashboard/selection",Map.of("appId",id,"protocolId",-1,"fields",List.of("loc_x"))).path("code").asInt()).isEqualTo(409);
+        assertThat(call(1,"/dashboard/selection",Map.of("appId",id,"protocolId",app.getProtocol_id(),"fields",List.of("PLC_Heart"))).path("isSuccess").asBoolean()).isFalse();
+        assertThat(call(1,"/dashboard/selection",Map.of("appId",id,"protocolId",app.getProtocol_id(),"fields",List.of("loc_x","loc_x"))).path("isSuccess").asBoolean()).isFalse();
         assertThat(jdbc.queryForObject("select configuration_epoch from wcs_application where id=?",Long.class,id)).isEqualTo(epoch);
         assertThat(applications.getById(id).getConn_params()).isEqualTo(app.getConn_params());
         assertThat(SIM.seerApis).allMatch(api->Set.of(1004,1005,1020).contains(api));

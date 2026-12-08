@@ -12,6 +12,7 @@ const router = createRouter({
       children: [
         { path: 'dashboard', component: () => import('../views/DashboardView.vue') },
         { path: 'task', component: () => import('../views/TaskView.vue') },
+        { path: 'task-publication', component: () => import('../views/TaskPublicationView.vue') },
         { path: 'parameters', component: () => import('../views/ParameterView.vue') },
         { path: 'alarm', component: () => import('../views/AlarmView.vue') },
         { path: 'stats', component: () => import('../views/StatsView.vue') },

@@ -14,6 +14,10 @@ public record AdapterContext(
         ProtocolEntity protocol,
         List<ProtocolPointEntity> points
 ) {
+    public int timeoutMs() {
+        return ProtocolTimeout.resolve(protocol.getTimeoutMs(),null);
+    }
+
     public String protocolType() {
         return protocol.getProtocol_type();
     }

@@ -23,6 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 @ActiveProfiles("test-flyway")
 @Transactional
 class ApplicationProtocolOwnershipTest {
+    @org.springframework.test.context.DynamicPropertySource
+    static void database(org.springframework.test.context.DynamicPropertyRegistry properties) {
+        CurrentProtocolMaintenanceTest.database(properties);
+    }
     @Autowired ApplicationService apps;
     @Autowired ProtocolService protocols;
     @Autowired ProtocolContractService contracts;
@@ -40,29 +44,40 @@ class ApplicationProtocolOwnershipTest {
         assertThat(states.applications()).anySatisfy(row->{assertThat(row.get("appId")).isEqualTo(app.getId());assertThat(row.get("state")).isEqualTo("UNCONFIGURED");});
         assertThat(states.state(app.getId()).get("points")).isEqualTo(List.of());
         assertThatThrownBy(()->connections.open(app.getId())).hasMessageContaining("尚未配置协议");
-        var p=publishFor(app);app.setProtocol_id(p.getId());app.setProtocol_revision_id(p.getPublished_revision_id());var active=apps.update(app);
+        var p=publishFor(app);app.setProtocol_id(p.getId());var active=apps.update(app);
         assertThat(active.getConfiguration_state()).isEqualTo("active");assertThat(contracts.resolve(active).protocolId()).isEqualTo(p.getId());
         assertThat(active.getApp_key()).isEqualTo(app.getApp_key());
     }
     @Test void sameTenantCannotSelectAnotherApplicationsProtocolOrMovePoints() {
         var a=register("OWNER_A");var b=register("OWNER_B");var p=publishFor(a);
-        b.setProtocol_id(p.getId());b.setProtocol_revision_id(p.getPublished_revision_id());
+        b.setProtocol_id(p.getId());
         assertThatThrownBy(()->apps.update(b)).hasMessageContaining("所属应用");
-        assertThatThrownBy(()->jdbc.update("update wcs_application set protocol_id=? where id=?",p.getId(),b.getId())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        rejectSql("update wcs_application set protocol_id=? where id=?",p.getId(),b.getId());
         var draft=protocols.cloneDraft(p.getId(),a.getId());draft.setApp_id(b.getId());assertThatThrownBy(()->protocols.update(draft)).hasMessageContaining("所属应用不能修改");
         var point=protocols.listPoints(draft.getId()).getFirst();point.setProtocol_id(source().getId());assertThatThrownBy(()->protocols.updatePoint(point)).hasMessageContaining("点位不能移动");
     }
-    @Test void pointAndRevisionForeignKeysEnforceProtocolAndTenantTogether() {
+    private void rejectSql(String sql,Object... values) {
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) c->{
+            var before=c.setSavepoint();
+            try(var st=c.prepareStatement(sql)) {
+                for(int i=0;i<values.length;i++)st.setObject(i+1,values[i]);
+                assertThatThrownBy(st::executeUpdate).isInstanceOf(java.sql.SQLException.class)
+                        .satisfies(ex -> assertThat(((java.sql.SQLException)ex).getSQLState()).startsWith("23"));
+            } finally {c.rollback(before);c.releaseSavepoint(before);}
+            return null;
+        });
+    }
+    @Test void pointAndProtocolForeignKeysEnforceOwnershipAndTenantTogether() {
         var app=register("FK_OWNER");var p=publishFor(app);
-        assertThatThrownBy(()->jdbc.update("update wcs_protocol_point set tenant_id=2 where protocol_id=?",p.getId())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
-        assertThatThrownBy(()->jdbc.update("update wcs_application set protocol_id=?,protocol_revision_id=? where id=?",source().getId(),p.getPublished_revision_id(),app.getId())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
-        assertThatThrownBy(()->jdbc.update("delete from wcs_protocol where id=?",p.getId())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        rejectSql("update wcs_protocol_point set tenant_id=2 where protocol_id=?",p.getId());
+        rejectSql("update wcs_application set protocol_id=? where id=?",source().getId(),app.getId());
+        rejectSql("delete from wcs_protocol where id=?",p.getId());
     }
     @Test void createRequiresOwnerAndCloneMakesAnIndependentDefinition() {
         var p=new ProtocolEntity();p.setProtocol_code("MISSING_OWNER");p.setProtocol_name("缺失应用");p.setProtocol_type("sim");
         assertThatThrownBy(()->protocols.create(p)).hasMessageContaining("所属应用");
         var a=register("COPY_A");var b=register("COPY_B");var first=publishFor(a);var copy=protocols.cloneDraft(first.getId(),b.getId());
-        assertThat(copy.getApp_id()).isEqualTo(b.getId());assertThat(copy.getLifecycle_state()).isEqualTo("draft");
+        assertThat(copy.getApp_id()).isEqualTo(b.getId());assertThat(copy.getLifecycle_state()).isEqualTo("published");
         var point=protocols.listPoints(copy.getId()).getFirst();point.setSymbol_name("独立名称");protocols.updatePoint(point);
         assertThat(protocols.listPoints(first.getId())).noneMatch(row->"独立名称".equals(row.getSymbol_name()));
         p.setApp_id(a.getId());protocols.create(p);p.setApp_id(b.getId());assertThat(protocols.create(p).getApp_id()).isEqualTo(b.getId());

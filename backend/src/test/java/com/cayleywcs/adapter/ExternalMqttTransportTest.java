@@ -22,16 +22,14 @@ class ExternalMqttTransportTest {
     @Test void readsWritesCorrelatedPointsAndRejectsRetainedAndTimeout() throws Exception {
         var adapter = new MqttAdapter(); var speed = point("speed", "wcs-test/request", "INT16", "request");
         adapter.connect(context("mqtt", List.of(speed), Map.of("broker", "tcp://127.0.0.1:28883",
-                "clientId", "wcs-isolated-client", "requestTopic", "wcs-test/request", "responseTopic", "wcs-test/response",
-                "requestTimeoutMs", 1000)));
+                "clientId", "wcs-isolated-client", "requestTopic", "wcs-test/request", "responseTopic", "wcs-test/response"), 1000));
         try {
             adapter.write(speed, 321); assertThat(adapter.read(speed)).isEqualTo(321L);
             adapter.write(speed, -123); assertThat(adapter.read(speed)).isEqualTo(-123L);
         } finally { adapter.disconnect(); }
         adapter.connect(context("mqtt", List.of(speed), Map.of("broker", "tcp://127.0.0.1:28883",
-                "clientId", "wcs-isolated-client", "requestTopic", "wcs-test/no-device", "responseTopic", "wcs-test/response",
-                "requestTimeoutMs", 150)));
-        try { assertThatThrownBy(() -> adapter.read(speed)).isInstanceOfSatisfying(com.cayleywcs.common.exception.WcsException.class,error->assertThat(error.getCode()).isEqualTo(4222)); }
+                "clientId", "wcs-isolated-client", "requestTopic", "wcs-test/no-device", "responseTopic", "wcs-test/response"), 1500));
+        try { assertThatThrownBy(() -> ProtocolTimeout.withValue(150,()->adapter.read(speed))).isInstanceOfSatisfying(com.cayleywcs.common.exception.WcsException.class,error->assertThat(error.getCode()).isEqualTo(4222)); }
         finally { adapter.disconnect(); }
     }
 

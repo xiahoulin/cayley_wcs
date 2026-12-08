@@ -79,7 +79,7 @@ class ResourceDeletionTest {
         return protocols.publish(p.getId(),p.getRow_version());
     }
     void select(ApplicationEntity app,ProtocolEntity p){
-        app.setProtocol_id(p.getId());app.setProtocol_revision_id(p.getPublished_revision_id());apps.update(app);
+        app.setProtocol_id(p.getId());apps.update(app);
     }
     long count(String table,String column,Long id){return jdbc.queryForObject("select count(*) from "+table+" where "+column+"=?",Long.class,id);}
     void conflict(Runnable work,String message){
@@ -92,7 +92,7 @@ class ResourceDeletionTest {
     void audit(String type,Long id){jdbc.update("insert into wcs_contract_migration_audit(entity_type,entity_id,action,details,tenant_id) values(?,?,'test','{}',1)",type,id);}
     void absentProtocol(ProtocolEntity p){
         assertThat(count("wcs_protocol","id",p.getId())).isZero();
-        for(String table:List.of("wcs_protocol_point","wcs_protocol_revision","wcs_fault_code"))
+        for(String table:List.of("wcs_protocol_point","wcs_fault_code"))
             assertThat(count(table,"protocol_id",p.getId())).as(table).isZero();
     }
 
@@ -101,14 +101,14 @@ class ResourceDeletionTest {
         fault(target);fault(keep);
         assertThat(faults.resolve(target.getId(),981).known()).isTrue();
         assertThat(faults.resolve(keep.getId(),981).known()).isTrue();
-        audit("protocol",target.getId());audit("revision",target.getPublished_revision_id());
+        audit("protocol",target.getId());
         var point=protocols.listPoints(target.getId()).getFirst();audit("point",point.getId());
         jdbc.update("update wcs_protocol_point set is_valid=false where id=?",point.getId());
         assertThat(protocols.delete(target.getId())).isTrue();absentProtocol(target);
         assertThat(faults.resolve(target.getId(),981).known()).isFalse();
         assertThat(faults.resolve(keep.getId(),981).known()).isTrue();
         assertThat(apps.getById(app.getId())).isNotNull();
-        assertThat(jdbc.queryForObject("select count(*) from wcs_contract_migration_audit where (entity_type='protocol' and entity_id=?) or (entity_type='revision' and entity_id=?) or (entity_type='point' and entity_id=?)",Long.class,target.getId(),target.getPublished_revision_id(),point.getId())).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from wcs_contract_migration_audit where (entity_type='protocol' and entity_id=?) or (entity_type='point' and entity_id=?)",Long.class,target.getId(),point.getId())).isZero();
         var code=new FaultCodeEntity();code.setProtocol_id(target.getId());code.setCode(1L);
         assertThatThrownBy(()->faultCodes.create(code)).isInstanceOf(WcsException.class);
     }
@@ -139,7 +139,7 @@ class ResourceDeletionTest {
             assertThat(apps.delete(app.getId())).isTrue();status.setRollbackOnly();return null;
         });
         assertThat(apps.getById(app.getId()).getProtocol_id()).isEqualTo(p.getId());
-        assertThat(count("wcs_protocol_revision","protocol_id",p.getId())).isPositive();
+        assertThat(count("wcs_protocol_point","protocol_id",p.getId())).isPositive();
         assertThat(faults.resolve(p.getId(),981)).isSameAs(cached);
         verify(auth,never()).evictApplication(app.getApp_key());
     }
@@ -154,7 +154,7 @@ class ResourceDeletionTest {
 
     @Test void historicalTaskPinsUnselectedProtocolVersion(){
         var p=published(app());String no=unique();
-        jdbc.update("insert into wcs_task(task_no,app_id,status,protocol_revision_id) values(?,1,'completed',?)",no,p.getPublished_revision_id());
+        jdbc.update("insert into wcs_task(task_no,app_id,status,protocol_id) values(?,?,'completed',?)",no,p.getApp_id(),p.getId());
         try{conflict(()->protocols.delete(p.getId()),"任务");}
         finally{jdbc.update("delete from wcs_task where task_no=?",no);}
     }
@@ -163,24 +163,24 @@ class ResourceDeletionTest {
     void revokedAuthorizationStillProtectsApplicationAndPinnedVersion(String side){
         var app=app();var p=published(app);
         Long up=side.equals("upstream")?app.getId():1L,down=side.equals("downstream")?app.getId():1L;
-        jdbc.update("insert into wcs_app_binding(upstream_app_id,downstream_app_id,enabled,is_valid,"+side+"_revision_id) values(?,?,false,false,?)",up,down,p.getPublished_revision_id());
+        jdbc.update("insert into wcs_app_binding(upstream_app_id,downstream_app_id,enabled,is_valid,"+side+"_protocol_id) values(?,?,false,false,?)",up,down,p.getId());
         try{conflict(()->apps.delete(app.getId()),"授权");conflict(()->protocols.delete(p.getId()),"授权");}
         finally{jdbc.update("delete from wcs_app_binding where upstream_app_id=? and downstream_app_id=?",up,down);}
     }
 
-    @ParameterizedTest @ValueSource(strings={"appId","candidateAppIds","pinnedRevisionIds","original_segments","upstream"})
+    @ParameterizedTest @ValueSource(strings={"appId","candidateAppIds","pinnedProtocolIds","original_segments","upstream"})
     void completedChainsProtectCandidatesOriginalSegmentsAndVersions(String kind){
         var app=app();var p=published(app);String no=unique();
         String segment=switch(kind){
             case "appId","original_segments" -> "[{\"appId\":"+app.getId()+"}]";
             case "candidateAppIds" -> "[{\"candidateAppIds\":["+app.getId()+"]}]";
-            case "pinnedRevisionIds" -> "[{\"pinnedRevisionIds\":{\""+app.getId()+"\":"+p.getPublished_revision_id()+"}}]";
+            case "pinnedProtocolIds" -> "[{\"pinnedProtocolIds\":{\""+app.getId()+"\":"+p.getId()+"}}]";
             default -> "[]";
         };
         jdbc.update("insert into wcs_task_chain(chain_no,upstream_app_id,status,segments,original_segments,is_valid) values(?,?,'completed',?,?,false)",no,kind.equals("upstream")?app.getId():0L,kind.equals("original_segments")?"[]":segment,kind.equals("original_segments")?segment:null);
         try{
             conflict(()->apps.delete(app.getId()),"任务链");
-            if(kind.equals("pinnedRevisionIds"))conflict(()->protocols.delete(p.getId()),"任务链");
+            if(kind.equals("pinnedProtocolIds"))conflict(()->protocols.delete(p.getId()),"任务链");
         }finally{jdbc.update("delete from wcs_task_chain where chain_no=?",no);}
     }
 

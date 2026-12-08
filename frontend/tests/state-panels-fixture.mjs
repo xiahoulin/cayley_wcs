@@ -7,8 +7,9 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const dist = path.resolve(fileURLToPath(new URL('../dist/', import.meta.url))), writes = []
-let revision = 11, blocked = false, failState = false, rejectWrite = false
-const base = { appCode: 'UI_FIXTURE', protocolType: 'sim', revisionId: revision, configurationEpoch: 1, enabled: true, workMode: 'maintenance', connected: true, desiredState: 'open', state: 'RUNNING', retryCount: 0 }
+const protocolId = 11
+let configurationEpoch = 1, blocked = false, failState = false, rejectWrite = false
+const base = { appCode: 'UI_FIXTURE', protocolType: 'sim', protocolId, configurationEpoch, enabled: true, workMode: 'maintenance', connected: true, desiredState: 'open', state: 'RUNNING', retryCount: 0 }
 const apps = [{ ...base, appId: 1, appName: '编辑控件验证', deviceType: 'stacker' }, { ...base, appId: 2, appName: '自动门联动验证', deviceType: 'auto_door' }]
 const p = (field, label, type, constraints = {}, overrides = {}) => ({ field, label, type, constraints, unit: '', scope: 'business', address: field, description: '', writable: true, readable: false, canSet: !blocked, reason: blocked ? '设备仍有活动任务或任务号占用' : '', quality: 'NO_READBACK', receivedAt: null, value: null, sampleValue: null, ...overrides })
 function points(id) {
@@ -31,22 +32,22 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/__fixture/calls') return json(writes)
     if (url.pathname === '/__fixture/scenario' && req.method === 'POST') {
       if ('blocked' in body) blocked = body.blocked
-      if ('revision' in body) revision = body.revision
+      if ('configurationEpoch' in body) configurationEpoch = body.configurationEpoch
       if ('failState' in body) failState = body.failState
       if ('rejectWrite' in body) rejectWrite = body.rejectWrite
-      return json({ revision, blocked, failState, rejectWrite })
+      return json({ configurationEpoch, blocked, failState, rejectWrite })
     }
     if (url.pathname.startsWith('/api/')) {
       let data
       switch (url.pathname.slice(4)) {
         case '/login': data = { access_token: 'isolated-ui-fixture', user_name: '界面验证' }; break
-        case '/connection/applications': data = apps.map(a => ({ ...a, revisionId: revision, lastHeartbeatAt: Date.now() })); break
+        case '/connection/applications': data = apps.map(a => ({ ...a, protocolId, configurationEpoch, lastHeartbeatAt: Date.now() })); break
         case '/connection/status': data = { slots: { used: 2, max: 6 }, connections: [] }; break
         case '/connection/state':
           if (failState) return json({ isSuccess: false, code: 503, errorMessage: '测试状态更新中断' })
-          data = { ...apps.find(a => a.appId === body.id), revisionId: revision, points: points(body.id), serverTime: Date.now(), staleAfterMs: 6000 }; break
+          data = { ...apps.find(a => a.appId === body.id), protocolId, configurationEpoch, points: points(body.id), serverTime: Date.now(), staleAfterMs: 6000 }; break
         case '/connection/state/set':
-          if (rejectWrite || body.revisionId !== revision || blocked) return json({ isSuccess: false, code: 409, errorMessage: '设备状态已变化，设置未执行' })
+          if (rejectWrite || body.protocolId !== protocolId || body.configurationEpoch !== configurationEpoch || blocked) return json({ isSuccess: false, code: 409, errorMessage: '设备状态已变化，设置未执行' })
           writes.push(body); data = { accepted: true }; break
         case '/application/all': case '/alarm/active': data = []; break
         case '/chain/list': data = { rows: [], totals: 0 }; break

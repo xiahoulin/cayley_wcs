@@ -14,7 +14,7 @@ import java.util.Set;
 
 /** No command API. Navigation monitoring additionally admits the documented alarm query. */
 public final class SeerQuerySession implements AutoCloseable {
-    public static final Set<Integer> APIS = Set.of(1004, 1005, 1020, 1027, 1050);
+    public static final Set<Integer> APIS = Set.of(1004, 1005, 1006, 1012, 1020, 1027, 1050);
     public static final class RemoteError extends IOException {
         public final int code;
         public RemoteError(int code,String message){super(message);this.code=code;}
@@ -34,17 +34,40 @@ public final class SeerQuerySession implements AutoCloseable {
     private final boolean allowMissingRetCode;
     private final int timeoutMs;
     private int sequence;
+    private volatile java.util.UUID generation;
+    private final boolean shortProbe;
+    private final java.util.concurrent.locks.ReentrantLock io=new java.util.concurrent.locks.ReentrantLock(true);
     public SeerQuerySession(DeviceEndpoints.Endpoint endpoint) {
+        this(endpoint,false);
+    }
+    public SeerQuerySession(DeviceEndpoints.Endpoint endpoint,boolean shortProbe) {
+        this.shortProbe=shortProbe;
         channel = new DeadlineSocket(endpoint); allowMissingRetCode = endpoint.allowMissingRetCode();timeoutMs=endpoint.timeoutMs();
     }
-    public void connect() throws IOException { channel.connect(); }
+    public synchronized void connect() throws IOException {
+        if(!channel.connected()) {
+            channel.connect();
+            generation=java.util.UUID.randomUUID();
+        }
+    }
+    java.util.UUID generation() { return generation; }
     public boolean connected() { return channel.connected(); }
-    public synchronized Map<String,Object> query(int api) throws IOException {
+    public Map<String,Object> query(int api) throws IOException {
+        int ms=com.cayleywcs.adapter.ProtocolTimeout.current(timeoutMs);
+        if(shortProbe)ms=Math.min(ms,timeoutMs);
+        try(var outer=com.cayleywcs.adapter.ProtocolTimeout.limitIo(ms)) {
+            var b=new com.cayleywcs.adapter.ProtocolTimeout.Budget(ms);
+            b.lock(io);
+            try(var call=com.cayleywcs.adapter.ProtocolTimeout.limitIo(b.remaining())) { return queryLocked(api,b); }
+            finally{io.unlock();}
+        }
+    }
+    private Map<String,Object> queryLocked(int api,com.cayleywcs.adapter.ProtocolTimeout.Budget b) throws IOException {
         if (!APIS.contains(api)) throw new IllegalArgumentException("只读会话拒绝 API: " + api);
         if (sequence == 65535) { channel.close(); sequence = 0; }
         int requestId = ++sequence;
         long started=System.nanoTime();
-        try {var packet=channel.exchange(frame(requestId, api, new byte[0]), reader -> {
+        try {connect();try(var afterConnect=com.cayleywcs.adapter.ProtocolTimeout.limitIo(b.remaining())) {var packet=channel.exchange(frame(requestId, api, new byte[0]), reader -> {
             ByteBuffer header = ByteBuffer.wrap(reader.read(16)).order(ByteOrder.BIG_ENDIAN);
             if (Byte.toUnsignedInt(header.get()) != 0x5a || header.get() != 1)
                 throw new IOException("invalid SEER header/version");
@@ -76,7 +99,7 @@ public final class SeerQuerySession implements AutoCloseable {
             // A complete, validated device rejection is not a framing or transport failure.
             var payload=(Map<?,?>)packet.get("payload");
             if(payload.get("ret_code") instanceof Number code && code.intValue()!=0)throw new RemoteError(code.intValue(),Objects.toString(payload.get("err_msg"),"状态查询被设备拒绝"));
-            return packet;
+            return packet;}
         } catch(RemoteError ex){throw ex;}
         catch(IOException ex) {
             String reason=ex instanceof java.net.ConnectException?"CONNECTION_FAILED":

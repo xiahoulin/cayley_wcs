@@ -65,11 +65,11 @@ export interface NavigationCommand {
   retCode: number | null; message: string; createdAt: number; receivedAt: number | null; needsAcknowledgement: boolean
 }
 export interface NavigationState {
-  appId: number; revisionId: number; configurationEpoch: number; navigationEnabled: boolean; canOperate: boolean; lastCommand: NavigationCommand | null
+  appId: number; protocolId: number; configurationEpoch: number; navigationEnabled: boolean; canOperate: boolean; lastCommand: NavigationCommand | null
 }
 export const navigationState = (appId: number) => post<NavigationState>('/agv/navigation/state', { appId })
 export const navigationEnable = (appId: number) => post<NavigationState>('/agv/navigation/enable', { appId })
-export const navigationSend = (body: { appId: number; revisionId: number; configurationEpoch: number; requestId: string; stationName: string }) => post<NavigationCommand>('/agv/navigation/send', body)
+export const navigationSend = (body: { appId: number; protocolId: number; configurationEpoch: number; requestId: string; stationName: string }) => post<NavigationCommand>('/agv/navigation/send', body)
 export const navigationAcknowledge = (appId: number, requestId: string) => post<NavigationCommand>('/agv/navigation/acknowledge', { appId, requestId })
 export const gatewayApplications = (gatewayId: number) => post('/telemetry/gateway/applications', { gatewayId })
 export const agvCreate = (body: { appCode: string; appName: string; endpointRef: string }) => post<AgvState>('/agv/create', body)

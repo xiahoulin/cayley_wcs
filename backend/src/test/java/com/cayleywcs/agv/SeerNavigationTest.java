@@ -31,15 +31,15 @@ class SeerNavigationTest {
         assertThatThrownBy(()->SeerNavigationSession.station(" AP0")).hasMessageContaining("站点");
         assertThatThrownBy(()->SeerNavigationSession.station("\nAP0")).hasMessageContaining("站点");
     }
-    @Test void applicationIpOverridesHostWithoutChangingLegacyParameters() {
+    @Test void applicationIpOverridesHostAndTimeoutComesOnlyFromTheProtocol() {
         var endpoints=new DeviceEndpoints(new MockEnvironment().withProperty("cayleywcs.endpoints.test.host","127.0.0.2")
                 .withProperty("cayleywcs.endpoints.test.port","23456").withProperty("cayleywcs.endpoints.test.timeout-ms","1700")
                 .withProperty("cayleywcs.endpoints.test.allow-missing-ret-code","true"));
         var app=new ApplicationEntity();app.setTenant_id(1L);app.setConn_params(Map.of("endpointRef","test","ip","127.0.0.1"));
-        var status=SeerConnectionSettings.endpoint(app,endpoints,false);
-        var nav=SeerConnectionSettings.endpoint(app,endpoints,true);
-        assertThat(status).isEqualTo(new DeviceEndpoints.Endpoint("127.0.0.1",23456,1700,true));
-        assertThat(nav).isEqualTo(new DeviceEndpoints.Endpoint("127.0.0.1",19206,1700,false));
+        var status=SeerConnectionSettings.endpoint(app,endpoints,false,3210);
+        var nav=SeerConnectionSettings.endpoint(app,endpoints,true,4321);
+        assertThat(status).isEqualTo(new DeviceEndpoints.Endpoint("127.0.0.1",23456,3210,true));
+        assertThat(nav).isEqualTo(new DeviceEndpoints.Endpoint("127.0.0.1",19206,4321,false));
         app.setTenant_id(2L);assertThatThrownBy(()->SeerConnectionSettings.endpoint(app,endpoints,false)).hasMessageContaining("不可访问");
         for(String ip:List.of("999.0.0.1","host.example","http://127.0.0.1","127.00.0.1","0.0.0.0","224.1.2.3"))
             assertThatThrownBy(()->SeerConnectionSettings.validate(Map.of("ip",ip))).hasMessageContaining("IPv4");

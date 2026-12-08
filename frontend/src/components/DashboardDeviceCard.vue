@@ -7,7 +7,7 @@ import type { StatePoint } from '../api/deviceState'
 import { connectionStateLabel, robotConnectionLabel } from '../utils/connectionLabels'
 import { deviceOperation } from '../utils/deviceOperation'
 import { deviceFaults } from '../utils/deviceFaults'
-import { pointQuality, pointValueLabel, qualityLabel } from '../utils/statePoints'
+import { pointQuality, pointReadingLabel, pointUnitLabel, pointValueLabel, qualityLabel } from '../utils/statePoints'
 import { pointDisplayName } from '../utils/pointLabels'
 
 const props = defineProps<{ device: DashboardDevice; fetchedAt: number; now: number }>()
@@ -21,7 +21,7 @@ const faults = computed(() => deviceFaults(props.device, props.fetchedAt, props.
 </script>
 
 <template>
-  <section class="panel device" :aria-label="device.appName + '看板'" :data-app-id="device.appId">
+  <section class="panel device" :class="{ 'agv-device': device.deviceType === 'agv' }" :aria-label="device.appName + '看板'" :data-app-id="device.appId">
     <div class="dev-head"><DesignIcon :name="device.deviceType==='agv'?'dashboard/imgFrame18':device.deviceType.includes('sensor')?'dashboard/imgFrame20':'dashboard/imgFrame19'" /><div class="device-title"><strong>{{ device.appName }}</strong><small>{{device.appCode}} / {{ names[device.deviceType] || device.deviceType }}</small></div><span v-if="device.workMode !== 'normal'" :class="['tag', device.workMode === 'maintenance' ? 'err' : 'warn']">{{ device.workMode === 'maintenance' ? '维护' : '暂停' }}</span><span class="spacer"></span><button class="edit-display" :aria-label="'看板展示编辑：' + device.appName" @click="$emit('edit', device)">展示编辑</button></div>
 
     <div class="device-statuses">
@@ -41,7 +41,14 @@ const faults = computed(() => deviceFaults(props.device, props.fetchedAt, props.
       </details>
       <dl v-if="points.length" class="metrics-grid">
         <div v-for="p in points" :key="p.key || p.field" class="metric-cell" :class="{'structured-point':p.type==='OBJECT'}" :data-field="p.field">
-          <dt>{{ pointDisplayName(p) }}</dt><dd v-if="p.type==='OBJECT'" class="structured-value"><StructuredSensorValue :point="p" :quality="quality(p)"/></dd><dd v-else class="scalar-value" :title="quality(p)==='GOOD'?pointValueLabel(p):qualityLabel(quality(p))"><template v-if="quality(p) === 'GOOD' && p.value != null">{{ pointValueLabel(p) }}<small v-if="p.unit"> {{ p.unit }}</small></template><span v-else class="unavailable">{{ qualityLabel(quality(p)) }}</span></dd>
+          <dt>{{ pointDisplayName(p) }}</dt>
+          <dd v-if="p.type === 'OBJECT'" class="structured-value"><StructuredSensorValue :point="p" :quality="quality(p)" /></dd>
+          <dd v-else class="scalar-value" :title="quality(p) === 'GOOD' ? pointReadingLabel(p) : qualityLabel(quality(p))">
+            <template v-if="quality(p) === 'GOOD' && p.value != null">
+              {{ pointValueLabel(p) }}<small v-if="pointUnitLabel(p)">{{ ' ' + pointUnitLabel(p) }}</small>
+            </template>
+            <span v-else class="unavailable">{{ qualityLabel(quality(p)) }}</span>
+          </dd>
         </div>
       </dl>
       <div v-else class="empty">尚未选择展示点位，点击右上方“看板展示编辑”进行选择。</div>
@@ -76,6 +83,7 @@ const faults = computed(() => deviceFaults(props.device, props.fetchedAt, props.
 dt { color: var(--muted); font-size: 12px; margin-bottom: 4px; line-height: 1.5; overflow-wrap: anywhere; }
 dd { min-width: 0; margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; word-break: break-word; }
 .scalar-value { max-height: 52px; overflow: auto; font-weight: 600; white-space: pre-wrap; }
+.agv-device .scalar-value { max-height: none; overflow: visible; }
 dd small { font-weight: 400; color: var(--muted); font-size: 11px; }
 .unavailable { font-size: 12px; font-weight: 400; color: var(--muted); }
 .empty { color: var(--muted); font-size: 12px; line-height: 1.7; padding: 18px 0; }

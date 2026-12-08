@@ -33,25 +33,35 @@ public final class ExecutionStop {
     /** One program step. Serialize sends with stop and measure time outside device pauses. */
     public static final class Scope {
         private volatile boolean requested;
+        private volatile Long requestedAt;
+        public Long requestedAtNanos(){return requestedAt;}
         private boolean attempted;
         private boolean finished;
         private long holdStarted;
         private long heldNanos;
         private Supplier<Result> stop;
         private CompletableFuture<Result> result;
+        private CompletableFuture<Void> wireWrite;
+        private long controlBudgetMs=60_000;
+        public synchronized void protocolBudget(int timeoutMs){controlBudgetMs=ProtocolTimeout.check(timeoutMs);}
 
         public synchronized void onStop(Supplier<Result> action) {
             stop=action;
         }
 
         public synchronized void request() {
+            if(!requested)requestedAt=System.nanoTime();
             requested=true;
             if (finished || !attempted || result!=null) return;
             result=new CompletableFuture<>();
-            var completion=result;
+            var completion=result;var write=wireWrite;var action=stop;long budget=controlBudgetMs;
             Thread.ofVirtual().name("wcs-device-stop").start(()->{
                 try {
-                    completion.complete(stop.get());
+                    if(write!=null)write.get(budget,TimeUnit.MILLISECONDS);
+                    completion.complete(action==null?Result.unsupported("当前动作不能确认安全停止"):action.get());
+                } catch(java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e){
+                    completion.complete(Result.failed("APPLICATION_STOP_UNCONFIRMED","protocol","原写入仍待核对，无法确认停止顺序",Map.of()));
+                } catch(InterruptedException e){Thread.currentThread().interrupt();completion.complete(Result.failed("APPLICATION_STOP_UNCONFIRMED","engine","停止确认中断",Map.of()));
                 } catch (ProtocolException e) {
                     completion.complete(Result.failed(String.valueOf(e.getCode()),"protocol",e.getMessage(),e.details()));
                 } catch (RuntimeException e) {
@@ -71,15 +81,18 @@ public final class ExecutionStop {
             attempted=true;
         }
 
-        public synchronized void dispatch(Write write) throws IOException {
-            beginDispatch();
-            write.send();
-        }
+        public void dispatch(Write write) throws IOException {sendWire(write,false);}
 
-        public synchronized void dispatchControl(Write write) throws IOException {
-            checkpoint();
-            if (!attempted || finished) throw new CancellationException("当前步骤已结束或尚未下发");
-            write.send();
+        public void dispatchControl(Write write) throws IOException {sendWire(write,true);}
+        private void sendWire(Write write,boolean control) throws IOException {
+            var done=new CompletableFuture<Void>();
+            synchronized(this){
+                checkpoint();
+                if(finished || control && !attempted)throw new CancellationException("当前步骤已结束或尚未下发");
+                if(wireWrite!=null)throw new IllegalStateException("同一操作仍有未完成的写入");
+                wireWrite=done;if(!control)attempted=true;
+            }
+            try{write.send();}finally{synchronized(this){wireWrite=null;done.complete(null);}}
         }
 
         public synchronized boolean attempted() { return attempted; }
@@ -103,7 +116,11 @@ public final class ExecutionStop {
                 if (requested && !attempted) return Result.stopped("任务已停止，当前步骤未下发",Map.of("dispatched",false));
                 stopping=result;
             }
-            return stopping==null?null:stopping.join();
+            if(stopping==null)return null;
+            try{return stopping.get(controlBudgetMs,TimeUnit.MILLISECONDS);}
+            catch(InterruptedException e){Thread.currentThread().interrupt();}
+            catch(java.util.concurrent.ExecutionException|java.util.concurrent.TimeoutException e){/* retain ownership */}
+            return Result.failed("APPLICATION_STOP_UNCONFIRMED","protocol","未在协议期限内确认设备停稳",Map.of());
         }
     }
 

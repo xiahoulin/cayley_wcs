@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.cayleywcs.application.ApplicationConfigurationService;
@@ -102,9 +103,10 @@ public class ApplicationServiceImpl implements ApplicationService {
     @Transactional
     public ApplicationEntity create(ApplicationEntity entity) {
         entity.setId(null);
-        if(entity.getProtocol_id()!=null || entity.getProtocol_revision_id()!=null)
+        if(entity.getProtocol_id()!=null)
             throw new WcsException(ErrorCode.BAD_REQUEST,"请先注册应用取得 AppID，再在该应用下创建协议并选择已发布版本");
         entity.setAdapter_type(com.cayleywcs.adapter.ApplicationAdapterCatalog.type(entity));
+        com.cayleywcs.adapter.ProtocolTimeout.rejectApplicationKeys(entity.getConn_params());
         if("seer_agv".equals(entity.getAdapter_type())) com.cayleywcs.adapter.seer.SeerConnectionSettings.validate(entity.getConn_params());
         if("robot_manager".equals(entity.getAdapter_type())) com.cayleywcs.adapter.rm.RobotManagerAdapter.validate(entity.getConn_params());
         if (com.cayleywcs.adapter.ApplicationAdapterCatalog.usesH5u(entity)) {
@@ -125,10 +127,10 @@ public class ApplicationServiceImpl implements ApplicationService {
         }
         Audits.fillCreate(entity, currentUserProvider.currentUser());
         entity.setConfiguration_state("awaiting_contract");entity.setConfiguration_epoch(0L);entity.setDesired_state("closed");
-        applicationMapper.insert(entity);
+        persistApplicationCode(() -> applicationMapper.insert(entity));
         if("robot_manager".equals(entity.getAdapter_type())) rmProtocols.initialize(entity);
         if("seer_agv".equals(entity.getAdapter_type())) {
-            var initial=seerProtocols.initialize(entity);entity.setProtocol_id(initial.protocolId());entity.setProtocol_revision_id(initial.id());
+            var initial=seerProtocols.initialize(entity);entity.setProtocol_id(initial.protocolId());
             entity.setConfiguration_state("active");applicationMapper.updateById(entity);
             applicationMapper.update(null,new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<ApplicationEntity>().eq("id",entity.getId()).set("configuration_state","active"));
         }
@@ -144,6 +146,7 @@ public class ApplicationServiceImpl implements ApplicationService {
         validateDeviceType(entity.getDevice_type());
         ApplicationEntity existing = getById(entity.getId());
         if (entity.getAdapter_type() == null) entity.setAdapter_type(existing.getAdapter_type());
+        com.cayleywcs.adapter.ProtocolTimeout.rejectApplicationKeys(entity.getConn_params());
         if("seer_agv".equals(entity.getAdapter_type())) com.cayleywcs.adapter.seer.SeerConnectionSettings.validate(entity.getConn_params());
         boolean h5u = com.cayleywcs.adapter.ApplicationAdapterCatalog.usesH5u(entity);
         if (h5u) com.cayleywcs.adapter.ApplicationAdapterCatalog.validate(entity, "opcua");
@@ -159,14 +162,25 @@ public class ApplicationServiceImpl implements ApplicationService {
         entity.setTenant_id(existing.getTenant_id());
         entity.setIs_valid(true);
         Audits.touch(entity);
-        applicationMapper.updateById(entity);
+        persistApplicationCode(() -> applicationMapper.updateById(entity));
         boolean parametersChanged = !java.util.Objects.equals(existing.getConn_params(),entity.getConn_params());
         if("open".equals(existing.getDesired_state())
-                && java.util.Objects.equals(existing.getProtocol_revision_id(),entity.getProtocol_revision_id())
+                && java.util.Objects.equals(existing.getProtocol_id(),entity.getProtocol_id())
                 && ("seer_agv".equals(entity.getAdapter_type()) && parametersChanged
                     || h5u && (parametersChanged || !java.util.Objects.equals(existing.getAdapter_type(), entity.getAdapter_type()))))
             configuration.reopenAfterCommit(entity.getId());
         return applicationMapper.selectById(entity.getId());
+    }
+
+    private void persistApplicationCode(Runnable write) {
+        try {
+            write.run();
+        } catch (DuplicateKeyException error) {
+            if (String.valueOf(error.getMostSpecificCause().getMessage()).contains("uq_wcs_application_tenant_code")) {
+                throw new WcsException(409, "同一租户内的应用编码已存在");
+            }
+            throw error;
+        }
     }
 
     @Override

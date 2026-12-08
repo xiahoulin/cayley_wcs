@@ -16,7 +16,32 @@ import java.util.concurrent.*;
 public class RobotManagerAdapter extends AbstractProtocolAdapter {
     public static final class RmFailure extends RuntimeException {public final String code,source;public RmFailure(String code,String source,String message){super(message);this.code=code;this.source=source;}}
     private static final ObjectMapper JSON=new ObjectMapper();
-    private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+    private final HttpClient http=HttpClient.newHttpClient();
+    private volatile boolean recoveryV2;
+    private volatile long minTimeout,maxTimeout;
+    private record Route(String host,int port,String endpoint,long robot,String client){}
+    private Route route(){return new Route(host,port,url,robot,context.connParam("client_id",""));}
+    private void assertRoute(Route pinned){if(!pinned.equals(route()))throw new RmFailure("RM_ROUTE_CHANGED","rm","原 RM 身份或执行设备已变更，保留原操作待核对");}
+    private final ConcurrentMap<String,Map<String,Object>> observations=new ConcurrentHashMap<>();
+    public Map<String,Object> recoveryStatus(String requestId){return observations.getOrDefault(requestId,Map.of());}
+    /** A single scoped read, bounded by the caller's remaining budget. No device control is registered. */
+    public Map<String,Object> readOriginalState(String action,String requestId,long remainingMs){
+        if(remainingMs<1||remainingMs>3600000)throw new RmFailure("RM_QUERY_DEADLINE","rm","原操作核对的预算已耗尽");
+        Route pinned=route();
+        try {
+            var ref=Map.<String,Object>of("operation",action,"action_request_id",requestId);
+            var view=request(pinned,"operation_status",ref,ExecutionStop.Write::send,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(remainingMs));
+            if(!requestId.equals(view.get("action_request_id"))||!action.equals(view.get("operation"))||!(view.get("robot_id") instanceof Number n)||n.longValue()!=pinned.robot())
+                throw new RmFailure("RM_QUERY_MISMATCH","rm","原操作与当前反馈不匹配");
+            return view;
+        }catch(RmFailure e){throw e;}catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();throw new RmFailure("RM_QUERY_UNAVAILABLE","rm","未取得原操作反馈");}
+    }
+    private int configured(){return context.timeoutMs();}
+    private static int remaining(long deadline)throws java.net.SocketTimeoutException{
+        long delta=deadline-System.nanoTime();
+        if(delta<=0)throw new java.net.SocketTimeoutException("RM protocol deadline");
+        return (int)Math.max(1,Math.min(Integer.MAX_VALUE,TimeUnit.NANOSECONDS.toMillis(delta)));
+    }
     private volatile Socket main;private volatile String token;private String host,url;private int port;private long robot;private volatile Map<String,Object> latest=Map.of();
     @Override public String protocolType(){return "tcp";}
     @SuppressWarnings("unchecked") private static Map<String,Object> map(Object value){return value instanceof Map<?,?> m?(Map<String,Object>)m:Map.of();}
@@ -36,49 +61,43 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
     @Override protected void doConnect(AdapterContext ctx)throws Exception{
         validate(ctx.connParams());host=ctx.connParam("rm_ip","").trim();port=(int)number(ctx.connParams(),"rm_tcp_port",20042,65535);robot=number(ctx.connParams(),"robot_id",0,Long.MAX_VALUE);latest=Map.of();
         url=ctx.connParam("rm_http_scheme","http")+"://"+host+":"+number(ctx.connParams(),"rm_http_port",20041,65535);
-        var request=HttpRequest.newBuilder(URI.create(url+"/open/session/token")).timeout(Duration.ofSeconds(5)).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("client_id",ctx.connParam("client_id",""),"client_secret",ctx.connParam("client_secret",""))))).build();
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(ctx.timeoutMs());
+        var request=HttpRequest.newBuilder(URI.create(url+"/open/session/token")).timeout(Duration.ofMillis(remaining(deadline))).header("Content-Type","application/json").POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("client_id",ctx.connParam("client_id",""),"client_secret",ctx.connParam("client_secret",""))))).build();
         var result=http.send(request,HttpResponse.BodyHandlers.ofString());var body=JSON.readValue(result.body(),Map.class);check(body);
         Object issued=map(body.get("data")).get("access_token");if(!(issued instanceof String value)||value.isBlank())throw new IOException("RM access_token missing");token=value;
-        try{main=socket(5000);auth(main,true);rpc(main,"ping",Map.of(),UUID.randomUUID().toString());}catch(Exception e){doDisconnect();throw e;}
+        try{main=socket(remaining(deadline));auth(main,true,deadline);var info=map(exchangeUntil(main,Map.of("action","ping","robot_id",robot,"data",Map.of(),"request_id",UUID.randomUUID().toString()),ExecutionStop.Write::send,deadline).get("data"));minTimeout=info.get("min_timeout_ms") instanceof Number lo?lo.longValue():Long.MAX_VALUE;maxTimeout=info.get("max_timeout_ms") instanceof Number hi?hi.longValue():0;recoveryV2=minTimeout>0&&maxTimeout>=minTimeout&&info.get("recovery_contract") instanceof Number n&&n.intValue()>=2;}catch(Exception e){doDisconnect();throw e;}
     }
-    private Socket socket(int timeout)throws IOException{var s=new Socket();s.connect(new InetSocketAddress(host,port),3000);s.setTcpNoDelay(true);s.setSoTimeout(timeout);return s;}
+    private Socket socket(int timeout)throws IOException{var s=new Socket();try{s.connect(new InetSocketAddress(host,port),timeout);}catch(IOException e){s.close();throw e;}s.setTcpNoDelay(true);s.setSoTimeout(timeout);return s;}
     private void auth(Socket s,boolean bind)throws Exception{exchange(s,Map.of("action","auth","access_token",token,"bind_session",bind,"request_id",UUID.randomUUID().toString()));}
+    private void auth(Socket s,boolean bind,long deadline)throws Exception{exchangeUntil(s,Map.of("action","auth","access_token",token,"bind_session",bind,"request_id",UUID.randomUUID().toString()),ExecutionStop.Write::send,deadline);}
     private Map<String,Object> rpc(Socket s,String action,Map<String,Object> data,String id)throws Exception{return exchange(s,Map.of("action",action,"robot_id",robot,"data",data,"request_id",id));}
     private Map<String,Object> exchange(Socket s,Map<String,Object> request)throws Exception {
         return exchange(s,request,ExecutionStop.Write::send);
     }
     private Map<String,Object> exchange(Socket s,Map<String,Object> request,ExecutionStop.Dispatch dispatch)throws Exception {
-        return exchange(s,request,dispatch,null,0);
+        return exchangeUntil(s,request,dispatch,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(ProtocolTimeout.current(configured())));
     }
-    private Map<String,Object> exchange(Socket s,Map<String,Object> request,ExecutionStop.Dispatch dispatch,ExecutionStop.Scope clock,long timeoutMs)throws Exception {
-        if (s==null) throw new EOFException("RM not connected");
+    private Map<String,Object> exchangeUntil(Socket s,Map<String,Object> request,ExecutionStop.Dispatch dispatch,long until)throws Exception {
+        if(s==null)throw new EOFException("RM not connected");
         byte[] frame=(JSON.writeValueAsString(request)+"\n").getBytes(StandardCharsets.UTF_8);
-        dispatch.send(()->s.getOutputStream().write(frame));
+        s.setSoTimeout(remaining(until));dispatch.send(()->s.getOutputStream().write(frame));
         var bytes=new ByteArrayOutputStream();
-        var input=s.getInputStream();
-        long deadline=clock==null?0:clock.activeTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-        int c;
-        while (true) {
-            if (clock!=null && clock.activeTime()>=deadline) throw new java.net.SocketTimeoutException("RM active response timeout");
-            try { c=input.read(); }
-            catch (java.net.SocketTimeoutException e) {
-                if (clock==null) throw e;
-                continue;
-            }
-            if (c<0 || c=='\n') break;
-            if (bytes.size()>1048576) throw new IOException("RM response too large");
-            bytes.write(c);
+        var input=new BufferedInputStream(s.getInputStream());int c;int count=0;
+        while(true){
+            if((count++ & 127)==0||input.available()==0)s.setSoTimeout(remaining(until));
+            c=input.read();if(c<0||c=='\n')break;
+            if(bytes.size()>=1048576)throw new IOException("RM response too large");bytes.write(c);
         }
-        if (c<0) throw new EOFException("RM closed");
+        if(c<0)throw new EOFException("RM closed");remaining(until);
         var body=JSON.readValue(bytes.toByteArray(),Map.class);
-        if ("RM_UNAUTHORIZED".equals(body.get("code"))) check(body);
-        if (!Objects.equals(request.get("request_id"),body.get("request_id"))) throw new IOException("RM request_id mismatch");
+        if("RM_UNAUTHORIZED".equals(body.get("code")))check(body);
+        if(!Objects.equals(request.get("request_id"),body.get("request_id")))throw new IOException("RM request_id mismatch");
         check(body);
         return body;
     }
     private static void check(Map<String,Object> b){if(!"0".equals(String.valueOf(b.get("code"))))throw new RmFailure(Objects.toString(b.get("code"),"RM_INVALID_RESPONSE"),Objects.toString(b.get("source"),"rm"),Objects.toString(b.get("message"),"RM调用失败"));}
     @Override public boolean heartbeat(){try{synchronized(this){rpc(main,"ping",Map.of(),UUID.randomUUID().toString());refreshDeviceStatus();}return true;}catch(Exception e){markDisconnected();return false;}}
-    @Override protected void doDisconnect(){Socket s=main;main=null;if(s!=null)try{s.close();}catch(IOException ignored){}token=null;latest=Map.of();}
+    @Override protected void doDisconnect(){Socket s=main;main=null;if(s!=null)try{s.close();}catch(IOException ignored){}token=null;recoveryV2=false;latest=Map.of();}
     /** RM owns physical collection; cached device status cannot invalidate the platform session. */
     @Override public Map<String,Object> readAll(List<ProtocolPointEntity> points){
         requireConnected();
@@ -107,26 +126,101 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
         return execute(action,inputs,requestId,timeoutMs,new ExecutionStop.Scope());
     }
     public CompletableFuture<Map<String,Object>> execute(String action,Map<String,Object> inputs,String requestId,long timeoutMs,ExecutionStop.Scope stop) {
+        return follow(action,inputs,requestId,timeoutMs,stop,true);
+    }
+    /** After a process interruption only the original operation may be queried. Never prepare or grant a send. */
+    public CompletableFuture<Map<String,Object>> observeOriginal(String action,Map<String,Object> inputs,String requestId,long remainingMs,ExecutionStop.Scope stop) {
+        return follow(action,inputs,requestId,remainingMs,stop,false);
+    }
+    private CompletableFuture<Map<String,Object>> follow(String action,Map<String,Object> inputs,String requestId,long timeoutMs,ExecutionStop.Scope stop,boolean mayPrepare) {
         var future=new CompletableFuture<Map<String,Object>>();
-        String currentToken=token;
-        stop.onStop(()->stopExecution(new ExecutionStop.Request(action,requestId),currentToken));
-        Thread.ofVirtual().name("rm-action").start(()->{
-            try (var s=socket(5000)) {
-                assertSession(currentToken);
-                auth(s,false);
-                var data=new LinkedHashMap<>(inputs);
-                data.put("timeout_ms",timeoutMs);
-                s.setSoTimeout(1000);
-                var envelope=exchange(s,Map.of("action",action,"robot_id",robot,"data",data,"request_id",requestId),stop::dispatch,stop,timeoutMs+20000);
-                future.complete(RmProtocolCatalog.actionResponse(action,map(map(envelope.get("data")).get("result"))));
-            } catch (Exception e) {
-                future.completeExceptionally(e instanceof RmFailure || e instanceof CancellationException?e:
-                        new RmFailure("RM_WIRE_UNKNOWN","rm","RM动作连接中断，禁止自动重发"));
-            }
+        if(!recoveryV2)return CompletableFuture.failedFuture(new RmFailure("RM_CONTRACT_UNSUPPORTED","rm","RM 未协商恢复合同 2；已禁止写入"));
+        if(timeoutMs<1||mayPrepare&&(timeoutMs<minTimeout||timeoutMs>maxTimeout))return CompletableFuture.failedFuture(new RmFailure("RM_TIMEOUT_UNSUPPORTED","rm","本步超时超出 RM 已声明的支持范围，未下发"));
+        Route pinned=route();if(mayPrepare)stop.onStop(()->stopExecution(new ExecutionStop.Request(action,requestId),pinned,timeoutMs));
+        Thread.ofVirtual().name("rm-action-"+requestId).start(()->{
+            long budget=TimeUnit.MILLISECONDS.toNanos(timeoutMs),end=mayPrepare?Long.MAX_VALUE:System.nanoTime()+budget;
+            boolean prepared=!mayPrepare,permitAttempted=false;String authorized=null;
+            var ref=new LinkedHashMap<String,Object>();ref.put("operation",action);ref.put("action_request_id",requestId);
+            try{
+                while(true){
+                    stop.checkpoint();long start=System.nanoTime();
+                    if(start>=end)throw new RmFailure("PROTOCOL_EXCEPTION_TIMEOUT","rm","RM链路或原操作的连续异常已超时，禁止重发");
+                    long wire=Math.min(end,start+budget);
+                    try{
+                        String verb=prepared?"operation_status":"prepare_action";
+                        var data=new LinkedHashMap<>(ref);
+                        if(!prepared){
+                            var original=new LinkedHashMap<>(inputs);original.put("timeout_ms",timeoutMs);
+                            data.put("inputs",original);prepared=true;
+                        }
+                        var result=request(pinned,verb,data,verb.equals("prepare_action")?stop::dispatch:ExecutionStop.Write::send,wire);
+                        if(!requestId.equals(result.get("action_request_id"))||!action.equals(result.get("operation"))||!(result.get("robot_id") instanceof Number id)||id.longValue()!=robot)
+                            throw new IOException("RM original operation mismatch");
+                        String phase=Objects.toString(result.get("phase"),"UNKNOWN");long observed=System.nanoTime();
+                        if(observed>=end)throw new RmFailure("PROTOCOL_EXCEPTION_TIMEOUT","rm","截止后才收到原操作反馈");
+                        observations.put(requestId,Map.copyOf(result));
+                        switch(phase){
+                            case "SUCCEEDED" -> {
+                                var res=map(result.get("result"));
+                                if(action.equals("navigate")&&(!Boolean.TRUE.equals(res.get("arrived"))||!Objects.equals(res.get("target_id"),inputs.get("station")))||action.equals("lift")&&!Boolean.TRUE.equals(res.get("reached")))throw new RmFailure("RM_INVALID_RESULT","rm","缺少原动作完成证据");
+                                future.complete(RmProtocolCatalog.actionResponse(action,res));return;
+                            }
+                            case "FAILED","UNCERTAIN","CANCELLED","STOPPING_FATAL" -> throw new RmFailure(Objects.toString(result.get("reason"),"RM_ACTION_UNCONFIRMED"),Objects.toString(result.get("source"),"rm"),Objects.toString(result.get("message"),"原动作须核对"));
+                            case "WAITING_RECOVERY" -> {
+                                if(!(result.get("remaining_ms") instanceof Number left))throw new IOException("RM recovery evidence missing");
+                                end=Math.min(end,start+TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs,Math.max(0,left.longValue()))));
+                            }
+                            case "WAITING_AUTHORIZATION" -> {
+                                var nonce=Objects.toString(result.get("permit"),"");
+                                if(nonce.isBlank())throw new IOException("RM missing permit");
+                                if(mayPrepare&&!nonce.equals(authorized)){
+                                    var approval=new LinkedHashMap<>(ref);approval.put("permit",nonce);
+                                    authorized=nonce;permitAttempted=true;
+                                    request(pinned,"authorize_send",approval,stop::dispatch,Math.min(end,start+budget));
+                                }
+                            }
+                            case "IN_PROGRESS" -> {
+                                if(!Boolean.TRUE.equals(result.get("sent")))throw new IOException("RM send state unknown");
+                                if(mayPrepare)end=Long.MAX_VALUE;
+                            }
+                            case "ADMITTED","AUTHORIZED" -> { }
+                            default -> throw new IOException("RM phase unknown");
+                        }
+                    }catch(RmFailure e){
+                        if(!Set.of("RM_ACTION_NOT_FOUND","RM_UNAUTHORIZED","RM_SESSION_CHANGED","RM_PERMIT_STALE","RM_STANDBY").contains(e.code))throw e;
+                        end=Math.min(end,start+budget);
+                    }catch(IOException e){end=Math.min(end,start+budget);}
+                    long now=System.nanoTime();
+                    if(now>=end)continue;
+                    if(end!=Long.MAX_VALUE&&!Objects.equals(observations.getOrDefault(requestId,Map.of()).get("phase"),"WAITING_RECOVERY")){
+                        observations.put(requestId,Map.of("phase","WAITING_RECOVERY","reason","RM_RESPONSE_UNAVAILABLE","action_request_id",requestId,"remaining_ms",TimeUnit.NANOSECONDS.toMillis(end-now),"timeout_ms",timeoutMs));
+                    }
+                    Thread.sleep(Math.max(1,Math.min(150,Math.min(timeoutMs/8,TimeUnit.NANOSECONDS.toMillis(end-now)))));
+                }
+            }catch(Exception e){
+                if(e instanceof InterruptedException)Thread.currentThread().interrupt();
+                var businessFailure=e instanceof RmFailure||e instanceof CancellationException?e:new RmFailure("RM_WIRE_UNKNOWN","rm",permitAttempted?"原动作可能已发，须核对":"首次下发未获确认");
+                if(mayPrepare&&e instanceof RmFailure f&&"PROTOCOL_EXCEPTION_TIMEOUT".equals(f.code)&&prepared){
+                    // The WCS business result becomes available at the deadline. Slow or lost physical
+                    // confirmation cannot postpone it or release the reservation on this original operation.
+                    future.whenCompleteAsync((ignored,cause)->stopExecution(new ExecutionStop.Request(action,requestId),pinned,timeoutMs),
+                            command->Thread.ofVirtual().name("rm-timeout-stop").start(command));
+                }
+                future.completeExceptionally(businessFailure);
+            }finally{observations.remove(requestId);}
         });
         return future;
     }
 
+    private Map<String,Object> request(Route pinned,String verb,Map<String,Object> data,ExecutionStop.Dispatch dispatch,long deadline)throws Exception{
+        // Capture the current authenticated application. Reconnection may rotate its token.
+        assertRoute(pinned);String session=token;if(session==null)throw new EOFException("RM session disconnected");
+        try(var s=socket(remaining(deadline))){
+            assertSession(session);auth(s,false,deadline);
+            assertRoute(pinned);var frame=Map.<String,Object>of("action",verb,"robot_id",pinned.robot(),"request_id",UUID.randomUUID().toString(),"data",data);
+            return map(exchangeUntil(s,frame,dispatch,deadline).get("data"));
+        }
+    }
     @Override public boolean supportsPause(String operation) { return "navigate".equals(operation); }
 
     @Override public ExecutionPause.Result pauseExecution(ExecutionPause.Request request,ExecutionStop.Dispatch dispatch) {
@@ -142,13 +236,15 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
         String currentToken=token;
         var data=Map.<String,Object>of("action_request_id",request.requestId(),"operation",request.operation());
         var envelope=Map.<String,Object>of("action",action,"robot_id",robot,"data",data,"request_id",UUID.randomUUID().toString());
-        try (var socket=socket(25000)) {
+        long duration=observations.getOrDefault(request.requestId(),Map.of()).get("timeout_ms") instanceof Number n?n.longValue():configured();
+        long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(duration);
+        try (var socket=socket(remaining(until))) {
             assertSession(currentToken);
-            auth(socket,false);
-            long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            auth(socket,false,until);
+            remaining(until);
             while (true) {
                 try {
-                    var result=map(exchange(socket,envelope,dispatch).get("data"));
+                    var result=map(exchangeUntil(socket,envelope,dispatch,until).get("data"));
                     var state=ExecutionPause.State.valueOf(Objects.toString(result.get("state"),"UNCONFIRMED"));
                     return new ExecutionPause.Result(state,Objects.toString(result.get("code"),"0"),
                             Objects.toString(result.get("source"),"rm"),Objects.toString(result.get("message"),"RM未提供导航控制结果"));
@@ -169,27 +265,25 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
     }
 
     @Override public ExecutionStop.Result stopExecution(ExecutionStop.Request request) {
-        return stopExecution(request,token);
+        var current=observations.getOrDefault(request.requestId(),Map.of());
+        return stopExecution(request,route(),current.get("timeout_ms") instanceof Number n?n.longValue():configured());
     }
 
-    private ExecutionStop.Result stopExecution(ExecutionStop.Request request,String actionToken) {
+    private ExecutionStop.Result stopExecution(ExecutionStop.Request request,Route pinned,long timeoutMs) {
         var data=Map.<String,Object>of("action_request_id",request.requestId(),"operation",request.operation());
-        String id=UUID.randomUUID().toString();
-        try (var s=socket(18000)) {
-            assertSession(actionToken);
-            auth(s,false);
-            long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
-            while (true) {
-                try {
-                    var result=map(rpc(s,"stop",data,id).get("data"));
-                    if (!Boolean.TRUE.equals(result.get("confirmed"))) throw new RmFailure("RM_STOP_UNCONFIRMED","rm","RM未确认机器人已停止");
-                    return ExecutionStop.Result.stopped("RM已确认机器人停止",result);
-                } catch (RmFailure e) {
-                    // A second TCP connection can reach RM before the original request is registered.
-                    if (!"RM_ACTION_NOT_FOUND".equals(e.code) || System.nanoTime()>=until) throw e;
-                    Thread.sleep(50);
-                }
-            }
+        try {
+            assertRoute(pinned);String session=token;assertSession(session);
+            var envelope=Map.of("action","stop_action","request_id",UUID.randomUUID().toString(),"robot_id",pinned.robot(),"data",data);
+            var req=HttpRequest.newBuilder(URI.create(pinned.endpoint()+"/open/request")).timeout(Duration.ofMillis(timeoutMs))
+                .header("Content-Type","application/json").header("Authorization","Bearer "+session)
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(envelope))).build();
+            // Independent from the TCP accept slot, heartbeat lock and active motion socket.
+            var reply=http.send(req,HttpResponse.BodyHandlers.ofString());
+            var response=JSON.readValue(reply.body(),Map.class);check(response);
+            if(!Objects.equals(envelope.get("request_id"),response.get("request_id")))throw new IOException("RM stop response mismatch");
+            var result=map(response.get("data"));
+            if(!Boolean.TRUE.equals(result.get("confirmed")))throw new RmFailure("RM_STOP_UNCONFIRMED","rm","RM未确认机器人停止");
+            return ExecutionStop.Result.stopped("RM已确认本次停止处置",result);
         } catch (RmFailure e) {
             return ExecutionStop.Result.failed(e.code,e.source,e.getMessage(),data);
         } catch (Exception e) {
@@ -205,12 +299,23 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
     @Override public void write(ProtocolPointEntity p,Object v){throw new ProtocolException(4223,"RM动作通过独立任务协议执行");}
     @Override public CollectionContract.Capability collectionCapability(AdapterContext def){if(!RmProtocolCatalog.operation(def.points()).equals("collect"))return CollectionContract.Capability.unsupported("导航/顶升为动作，不进入周期采集");return new CollectionContract.Capability(true,"",List.of("POLL"),def.points().stream().filter(p->"response".equals(p.getDirection())).toList(),true);}
     @Override public CollectionContract.Sample collect(CollectionContract.Operation op){var values=readAll(op.points());var times=new LinkedHashMap<String,Long>();var qualities=new LinkedHashMap<String,String>();for(var p:op.points()){times.put(p.getField_name(),((Number)latest.getOrDefault("observed_at",0L)).longValue());qualities.put(p.getField_name(),!deviceOnline()?"BAD":values.get(p.getField_name())==null?"UNKNOWN":"GOOD");}return new CollectionContract.Sample(values,times,readFaults(values),qualities);}
-    @Override public FaultFeedback readFaults(Map<String,Object> feedback){if(!deviceOnline()||Boolean.FALSE.equals(latest.get("faults_known"))||!(latest.get("faults") instanceof List<?> list))return FaultFeedback.unknown("RM");var signals=new ArrayList<FaultFeedback.Signal>();for(Object x:list){var m=map(x);try{signals.add(new FaultFeedback.Signal(Long.parseLong(m.get("code").toString()),"fatals".equals(m.get("level"))?"fatal":"warnings".equals(m.get("level"))?"warn":"error"));}catch(Exception e){return FaultFeedback.unknown("RM");}}return FaultFeedback.good(signals,"RM");}
+    @Override public FaultFeedback readFaults(Map<String,Object> feedback){
+        if(!deviceOnline()||!(latest.get("faults") instanceof List<?> list))return FaultFeedback.unknown("RM");
+        boolean complete=!Boolean.FALSE.equals(latest.get("faults_known"));var signals=new ArrayList<FaultFeedback.Signal>();
+        for(Object x:list){
+            var m=map(x);try{
+                String level=Objects.toString(m.get("configured_level"),"warnings".equals(m.get("level"))?"warn":"error");
+                if("fatals".equals(m.get("level")))level="fatal";
+                signals.add(new FaultFeedback.Signal(Long.parseLong(m.get("code").toString()),level));
+            }catch(RuntimeException malformed){complete=false;}
+        }
+        return new FaultFeedback(true,complete?"GOOD":"UNKNOWN",signals,latest.get("observed_at") instanceof Number n?n.longValue():null,"RM");
+    }
     @Override public ExecutionIdleFeedback executionIdle(){
         readAll(context.points());var fields=new LinkedHashMap<String,Object>();
         for(Object item:map(latest.get("points")).values()){var p=map(item);if("GOOD".equals(p.get("quality")))fields.put(Objects.toString(p.get("field")),p.get("value"));}
         var faults=readFaults(Map.of());boolean idle=deviceOnline()&&"IDLE".equals(latest.get("operation"))&&faults.valid()
-                && faults.signals().stream().noneMatch(s->!"warn".equals(s.severity())&&!"info".equals(s.severity()))
+                && faults.signals().stream().noneMatch(s->!"info".equals(s.severity()))
                 && Boolean.TRUE.equals(fields.get("speed_is_stop"))&&zero(fields.get("speed_vx"))&&zero(fields.get("speed_vy"))&&zero(fields.get("speed_w"))&&zero(fields.get("jack_jack_speed"))&&fields.get("jack_jack_error_code") instanceof Number code&&code.doubleValue()==0&&Boolean.FALSE.equals(fields.get("jack_jack_emc"));
         var state=Map.<String,Object>of("operation",Objects.toString(latest.get("operation"),"UNKNOWN"),"station",Objects.toString(fields.get("loc_current_station"),""),"faults",faults.signals());
         long observed=latest.get("observed_at") instanceof Number n?n.longValue():0;

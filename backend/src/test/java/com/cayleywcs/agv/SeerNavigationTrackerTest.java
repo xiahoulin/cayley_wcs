@@ -19,6 +19,26 @@ class SeerNavigationTrackerTest {
         assertThat(SeerNavigationTracker.canReconcile(feedback("AP12",4,"AP0",true,0))).isFalse();
         assertThat(SeerNavigationTracker.canReconcile(feedback("AP0",4,"AP0",true,.2))).isFalse();
     }
+    @Test void cancelledOrFailedVehicleCanBeReconciledBetweenStationsWithValidMapPose(){
+        for(int status:List.of(0,5,6,4,2)){
+            var sample=feedback("AP12",status,"",true,0);
+            var pose=Map.<String,Object>of("current_station","","confidence",0.93,"x",-1.102,"y",0.0);
+            var nav=new HashMap<String,Object>(sample.navigation());nav.put("unfinished_path",List.of());
+            var located=new SeerNavigationTracker.Feedback(connection,nav,pose,sample.speed(),sample.alarms(),nav,100);
+            assertThat(SeerNavigationTracker.canReconcile(located)).isEqualTo(Set.of(0,5,6).contains(status));
+            var noPath=new SeerNavigationTracker.Feedback(connection,sample.before(),pose,sample.speed(),sample.alarms(),sample.navigation(),100);
+            assertThat(SeerNavigationTracker.canReconcile(noPath)).isFalse();
+            nav.put("unfinished_path",List.of("AP12"));
+            assertThat(SeerNavigationTracker.canReconcile(located)).isFalse();
+            assertThat(SeerNavigationTracker.canReconcile(sample)).isFalse();
+        }
+        var stopped=feedback("AP12",6,"",true,0);
+        for(var pose:List.of(Map.<String,Object>of("current_station","","confidence",0,"x",1,"y",2),
+                Map.<String,Object>of("current_station","","confidence",1,"x",Double.NaN,"y",2))){
+            var unknown=new SeerNavigationTracker.Feedback(connection,stopped.before(),pose,stopped.speed(),stopped.alarms(),stopped.navigation(),100);
+            assertThat(SeerNavigationTracker.canReconcile(unknown)).isFalse();
+        }
+    }
     @Test void unknownFaultArraysAndConflictingNativeCodesCannotConfirmIdle(){
         assertThat(SeerNavigationTracker.faultsKnown(Map.of("fatals",List.of(),"errors",List.of(),"warnings",List.of()))).isTrue();
         assertThat(SeerNavigationTracker.faultsKnown(Map.of("errors",List.of(),"warnings",List.of()))).isFalse();

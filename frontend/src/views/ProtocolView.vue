@@ -6,6 +6,7 @@ import { confirmAction } from '../utils/confirm'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ProtocolPointEditor from '../components/ProtocolPointEditor.vue'
+import TaskProtocolManager from '../program/TaskProtocolManager.vue'
 import {
   protocolAll, protocolTemplates, applicationAll, protocolCreate, protocolUpdate, protocolDelete, protocolPoints, protocolDetail, dictItems,
   protocolPointDelete, protocolClone, protocolTypeOptions,
@@ -17,6 +18,9 @@ const route = useRoute()
 const applications = ref<Application[]>([])
 const legacyTemplates = ref<Protocol[]>([])
 const appFilter = ref(Number(route.query.appId) || 0)
+const taskParameters=ref(route.query.taskParameters==='1')
+const showTaskParameters=computed(()=>appFilter.value>0 && applications.value.some(a=>a.id===appFilter.value && a.direction==='upstream'))
+const returnToProgram=computed(()=>typeof route.query.programId==='string'?route.query.programId:undefined)
 const copySource = ref<Protocol | null>(null)
 const copyAppId = ref(0)
 const search=ref('')
@@ -25,6 +29,7 @@ const visibleRows = computed(() => rows.value.filter(p => (!appFilter.value || p
 const {page,total,items}=usePagination(visibleRows)
 const appName = (id?: number) => applications.value.find(a => a.id === id)?.app_name || '待归属历史模板'
 watch(() => route.path==='/protocol'?route.query.appId:undefined, id => { if(route.path==='/protocol'&&id) appFilter.value = Number(id)||0 })
+watch(() => route.path==='/protocol'?route.query.taskParameters:undefined, value => { if(value==='1'||value==='0')taskParameters.value=value==='1' })
 const types = ref<DictItem[]>([])
 const error = ref('')
 const busy = ref(false)
@@ -57,7 +62,7 @@ async function load() {
 function openNew() {
   error.value = ''
   editingOwnerId.value = appFilter.value || undefined
-  editing.value = { app_id: appFilter.value || undefined, protocol_code: '', protocol_name: '', target_system: '', protocol_type: 'opcua', version: '1', status: 'enabled' }
+  editing.value = { app_id: appFilter.value || undefined, protocol_code: '', protocol_name: '', target_system: '', timeout_ms: 60000, protocol_type: 'opcua', status: 'enabled' }
 }
 function openEdit(p: Protocol) { error.value = ''; editingOwnerId.value = p.app_id; editing.value = { ...p } }
 async function save() {
@@ -117,7 +122,7 @@ function chooseCopy(p: Protocol) {
 async function clone(p: Protocol, appId?: number) {
   if (!p.id) return
   busy.value = true
-  try { const copy = await protocolClone(p.id, appId); const current = await protocolUpdate(copy); copySource.value = null; appFilter.value = current.app_id || 0; await load(); await showPoints(current) }
+  try { const copy = await protocolClone(p.id, appId); copySource.value = null; appFilter.value = copy.app_id || 0; await load(); await showPoints(copy) }
   catch (e: any) { error.value = e?.message || '复制失败' }
   finally { busy.value = false }
 }
@@ -128,14 +133,18 @@ onMounted(load)
   <div>
     <div class="filter-bar"><label class="filter-field"><span>所属应用</span><select id="protocol-app-filter" v-model="appFilter" @change="page=1"><option :value="0">全部应用</option><option v-for="a in applications" :key="a.id" :value="a.id">{{a.app_name}}（AppID {{a.id}}）</option></select></label><label class="filter-field"><span>搜索</span><input v-model="search" placeholder="协议名称或编码" @input="page=1" /></label><span class="spacer"/><button @click="load">刷新</button><button class="primary" :disabled="!applications.length" @click="openNew">新建协议</button></div>
     <div class="protocol-options"><label class="hint"><input type="checkbox" v-model="showSuperseded" />显示已拆分的历史组合协议</label><RouterLink v-if="appFilter" :to="{path:'/application',query:{appId:appFilter}}">应用配置</RouterLink></div>
+    <div v-if="showTaskParameters" class="toolbar">
+      <button :aria-expanded="taskParameters" @click="taskParameters=!taskParameters">任务参数点位</button>
+    </div>
+    <TaskProtocolManager v-if="showTaskParameters&&taskParameters" :app-id="appFilter" :program-id="returnToProgram"/>
     <p v-if="error && !editing" class="tag err">{{ error }}</p>
     <div class="panel table-wrap table-panel"><table>
-      <thead><tr><th>所属应用 / AppID</th><th>编码 / 名称</th><th>对接系统</th><th>类型</th><th>版本</th><th>配置状态</th><th>操作</th></tr></thead>
+      <thead><tr><th>所属应用 / AppID</th><th>编码 / 名称</th><th>对接系统</th><th>类型</th><th>配置状态</th><th>操作</th></tr></thead>
       <tbody><tr v-for="p in items" :key="p.id">
-        <td>{{ appName(p.app_id) }}<small>AppID {{ p.app_id }}</small></td><td>{{ p.protocol_code }}<small>{{ p.protocol_name }}</small></td><td>{{ p.target_system }}</td><td>{{ p.protocol_type }}</td><td>{{ p.version || '-' }}</td>
+        <td>{{ appName(p.app_id) }}<small>AppID {{ p.app_id }}</small></td><td>{{ p.protocol_code }}<small>{{ p.protocol_name }}</small></td><td>{{ p.target_system }}</td><td>{{ p.protocol_type }}</td>
         <td><span :class="['tag', p.lifecycle_state === 'published' ? 'ok' : 'muted']">{{ lifecycleName(p) }}</span></td>
         <td class="actions"><button @click="showPoints(p)">点位配置</button><button v-if="!p.superseded && p.lifecycle_state !== 'retired'" @click="openEdit(p)">编辑</button><button :disabled="busy" @click="chooseCopy(p)">复制协议</button><button class="danger" @click="remove(p)">删除</button></td>
-      </tr><tr v-if="!items.length"><td colspan="7" class="muted">该应用暂无协议，请新建协议或从历史模板复制。</td></tr></tbody>
+      </tr><tr v-if="!items.length"><td colspan="6" class="muted">该应用暂无协议，请新建协议或从历史模板复制。</td></tr></tbody>
     </table><TableFooter v-model:page="page" :total="total" /></div>
     <details v-if="legacyTemplates.length" class="legacy-library panel"><summary>待归属历史模板（{{ legacyTemplates.length }}）</summary><p class="hint">保留升级前未被应用引用的配置，只供查阅和复制。复制到指定应用并完善点位后，即可用于连接或授权。</p><div class="table-wrap"><table><thead><tr><th>模板编码 / 名称</th><th>协议类型</th><th>操作</th></tr></thead><tbody><tr v-for="p in legacyTemplates" :key="p.id"><td>{{ p.protocol_code }}<small>{{ p.protocol_name }}</small></td><td>{{ p.protocol_type }}</td><td class="actions"><button @click="showPoints(p)">查看点位</button><button :disabled="busy" @click="chooseCopy(p)">复制到应用</button></td></tr></tbody></table></div></details>
     <div v-if="copySource" class="modal-mask copy-mask" @click.self="copySource = null"><div v-modal class="panel modal"><h3>复制协议</h3><p>{{ copySource.protocol_name }}</p><p v-if="error" class="tag err">{{ error }}</p><div class="field"><label>目标应用</label><select aria-label="目标应用" v-model="copyAppId"><option :value="0" disabled>请选择所属应用</option><option v-for="a in applications" :key="a.id" :value="a.id">{{ a.app_name }}（AppID {{ a.id }}）</option></select></div><p class="hint">复制点位和故障码，生成一个独立协议。</p><div class="toolbar footer"><span class="spacer"></span><button @click="copySource = null">取消</button><button class="primary" :disabled="busy || !copyAppId" @click="clone(copySource, copyAppId)">复制到应用</button></div></div></div>
@@ -143,9 +152,10 @@ onMounted(load)
       <h3>{{ editing.id ? '编辑协议' : '新建协议' }}</h3><p v-if="error" class="tag err">{{ error }}</p>
       <div class="grid2">
         <div class="field"><label>所属应用</label><ApplicationContext v-if="ownerLocked" :name="appName(editing.app_id)" label="所属应用" /><select v-else aria-label="所属应用" v-model="editing.app_id"><option :value="undefined" disabled>请先选择应用</option><option v-for="a in applications" :key="a.id" :value="a.id">{{ a.app_name }}</option></select></div>
+        <div class="field"><label>协议超时（毫秒）</label><input aria-label="协议超时（毫秒）" v-model.number="editing.timeout_ms" type="number" min="100" max="3600000" step="1" required /><small>用于通信和连续异常等待。设备持续正常运行时不倒计时。</small></div>
         <div class="field"><label>协议编码</label><input aria-label="协议编码" v-model="editing.protocol_code" /></div><div class="field"><label>协议名称</label><input aria-label="协议名称" v-model="editing.protocol_name" /></div>
         <div class="field"><label>对接系统</label><input aria-label="对接系统" v-model="editing.target_system" /></div><div class="field"><label>协议类型</label><select aria-label="协议类型" v-model="editing.protocol_type"><option v-for="t in types" :key="t.item_value" :value="t.item_value">{{ t.item_name }}</option></select></div>
-        <div class="field"><label>版本</label><input aria-label="版本" v-model="editing.version" /></div><div class="field"><label>启用状态</label><select aria-label="启用状态" v-model="editing.status"><option value="enabled">启用</option><option value="disabled">停用</option></select></div>
+        <div class="field"><label>启用状态</label><select aria-label="启用状态" v-model="editing.status"><option value="enabled">启用</option><option value="disabled">停用</option></select></div>
       </div><div class="field"><label>备注</label><input aria-label="备注" v-model="editing.remark" /></div>
       <div class="toolbar footer"><span class="spacer"></span><button @click="editing = null">取消</button><button class="accent" :disabled="busy || !editing.app_id" @click="save">保存</button></div>
     </div></div>
@@ -161,7 +171,7 @@ onMounted(load)
         <span class="muted">{{ filteredPoints.length }} 个点位</span>
       </div><div class="table-wrap point-table"><table>
         <thead><tr><th>设备模板</th><th>方向 / 用途</th><th>操作 / 字段</th><th>逻辑 / 原生类型</th><th>原生地址</th><th>必填 / 空值</th><th>操作</th></tr></thead>
-        <tbody><tr v-for="p in filteredPoints" :key="p.id"><td>{{ p.template_code }}</td><td>{{ p.direction === 'response' ? '响应' : '请求' }}<small>{{ p.point_scope === 'internal' ? '内部驱动' : '对外业务' }}</small></td><td><small>{{ p.operation }}</small><code>{{ p.field_name }}</code><small>{{ p.symbol_name }}</small></td><td>{{ p.logical_type }}<small>{{ p.data_type }}</small></td><td class="address">{{ p.address }}</td><td>{{ p.required ? '必填' : '选填' }} / {{ p.nullable ? '可空' : '不可空' }}</td><td class="actions"><button @click="editPoint(p)">{{ mutable ? '编辑' : '查看' }}</button><button v-if="mutable" class="danger" @click="removePoint(p)">删除</button></td></tr><tr v-if="!filteredPoints.length"><td colspan="7" class="muted">暂无点位</td></tr></tbody>
+        <tbody><tr v-for="p in filteredPoints" :key="p.id"><td>{{ p.template_code }}</td><td>{{ p.direction === 'response' ? '响应' : '请求' }}<small>{{ p.point_scope === 'internal' ? '内部驱动' : '对外业务' }}</small></td><td><small>{{ p.operation }}</small><code>{{ p.field_name }}</code><small>{{ p.symbol_name }}</small></td><td>{{ p.logical_type }}<small>{{ p.data_type }}</small></td><td class="address">{{ p.address }}</td><td>{{ p.required ? '必填' : '选填' }} / {{ p.nullable ? '可空' : '不可空' }}</td><td class="actions"><button @click="editPoint(p)">{{ mutable ? '编辑' : '查看' }}</button><button v-if="mutable" class="danger" @click="removePoint(p)">删除</button></td></tr><tr v-if="!filteredPoints.length"><td colspan="6" class="muted">暂无点位</td></tr></tbody>
       </table></div>
     </div></div>
     <ProtocolPointEditor v-if="pointEditing && selected" :protocol="selected" :point="pointEditing" :app-name="appName(selected.app_id)" :readonly="!mutable" @close="pointEditing=null" @saved="pointEditing=null;reloadPoints();load()" />

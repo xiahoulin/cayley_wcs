@@ -79,6 +79,7 @@ public class LiftDeviceHandler extends AbstractDeviceHandler {
                 captureResult(t);
                 return enterClearing(t);
             }
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed())return true;
             // 到层但门迟迟不开（无故障码）：有界等待，避免无限空转饿死队列
             if (bumpStall(t) >= STALL_LIMIT * 2) {
                 fail(t, "电梯到层但门未开(status_DoorState≠1)", 0);
@@ -87,6 +88,7 @@ public class LiftDeviceHandler extends AbstractDeviceHandler {
             return true;
         }
         if (st == 0) {
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("DEVICE_START_UNCONFIRMED","电梯未确认原任务");
             if (bumpStall(t) >= STALL_LIMIT) {
                 fail(t, "电梯启动后任务态回 0，疑似设备复位/启动丢失", 0);
                 return false;

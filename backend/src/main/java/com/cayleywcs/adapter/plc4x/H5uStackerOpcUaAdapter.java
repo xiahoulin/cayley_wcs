@@ -41,7 +41,7 @@ public final class H5uStackerOpcUaAdapter extends AbstractProtocolAdapter {
         fields = new LinkedHashMap<>();
         ctx.points().forEach(point -> fields.put(point.getField_name(), point));
         var responses = ctx.points().stream().filter(point -> "response".equals(point.getDirection())).toList();
-        var settings = H5uStackerConnectionSettings.read(ctx.connParams());
+        var settings = H5uStackerConnectionSettings.read(ctx.connParams(),ctx.timeoutMs());
         taskNumberLimit = settings.taskNumberLimit();
         wcsHeart = 0;
         lastWrite = 0;

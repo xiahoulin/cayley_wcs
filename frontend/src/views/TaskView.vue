@@ -1,30 +1,35 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,shallowRef,toRaw,watch,nextTick,inject} from 'vue'
 import DesignIcon from '../components/DesignIcon.vue'
+import TaskRootSettings from '../program/TaskRootSettings.vue'
 import {confirmAction} from '../utils/confirm'
 import {useRoute} from 'vue-router'
+import {taskEditorKey} from '../program/taskEditor'
 import {post} from '../api/client'
 import {parsePointObject} from '../utils/pointJson'
-import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
+import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type CallingApplication,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
 import {stationInput,stationInputText} from '../program/stationInput'
 import {liftHeightInput,liftHeightInputText,liftHeightMaxMm,liftHeightProtocolMax} from '../program/liftHeightInput'
 import {rememberedDirectory,rememberDirectory,pickLocalDirectory,directoryAllowsWrite,waitForDirectoryAccess,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
 const route=useRoute()
-const programs=ref<Program[]>([]),catalog=ref<Catalog[]>([])
-const fresh=():Program=>({id:'',name:'新程序',directory:'',definition:{nodes:[]}})
-const program=ref<Program>(fresh()),selected=ref<ProgramNode>(makeNode('PROTOCOL')),run=ref<Run>(),error=ref(''),dirty=ref(false),busy=ref(false)
+const programs=ref<Program[]>([]),catalog=ref<Catalog[]>([]),callingApps=ref<CallingApplication[]>([])
+const fresh=():Program=>({id:'',name:'新程序',directory:'',definition:{nodes:[{...makeNode('TASK'),label:'任务'}]}})
+const program=ref<Program>(fresh()),selected=ref<ProgramNode>(makeNode('PROTOCOL')),run=ref<Run>(),error=ref(''),dirty=ref(false),working=ref(false),lockedProgram=ref('')
+const busy=computed({get:()=>working.value||!!lockedProgram.value&&lockedProgram.value===program.value.id,set:value=>{working.value=value}})
+const root=computed(()=>program.value.definition.nodes[0])
+selected.value=root.value
 const notice=ref<{text:string;tone:'notice'|'error'|'warning'|'info'}>()
 const localDirectory=shallowRef<LocalDirectory|null>(null),directoryLoading=ref(false)
 const directoryWritable=ref(false)
 const directoryAccess=shallowRef<AbortController|null>(null)
 const localPath=computed(()=>localDirectory.value?`${localDirectory.value.name}/${program.value.name}/`:'未选择本机保存目录')
-const nodeType=ref('PROTOCOL'),placement=ref('root'),anchor=ref(''),inputText=ref('{}'),outputText=ref('{}'),valueText=ref('0'),fields=ref<Record<string,string>>({}),completionText=ref('{}')
+const nodeType=ref('TASK'),placement=ref('root'),anchor=ref(root.value.id),inputText=ref('{}'),outputText=ref('{}'),valueText=ref('0'),fields=ref<Record<string,string>>({}),completionText=ref('{}')
 const types=['PROTOCOL','SET','IF','ELSEIF','ELSE','WHILE','WAIT','REPEAT','CALL','SCRIPT','BLOCK']
-const typeNames:Record<string,string>={PROTOCOL:'应用协议',SET:'设置参数',IF:'条件判断',ELSEIF:'条件分支',ELSE:'备用分支',WHILE:'条件循环',WAIT:'等待',REPEAT:'重复',CALL:'调用子程序',SCRIPT:'JS 语句块',BLOCK:'节点组'}
+const typeNames:Record<string,string>={TASK:'任务',PROTOCOL:'应用协议',SET:'设置参数',IF:'条件判断',ELSEIF:'条件分支',ELSE:'备用分支',WHILE:'条件循环',WAIT:'等待',REPEAT:'重复',CALL:'调用子程序',SCRIPT:'JS 语句块',BLOCK:'节点组'}
 const rows=computed(()=>flatten(program.value.definition.nodes))
 const selectedInTree=computed(()=>rows.value.some(r=>r.node===selected.value))
 const inFlight=computed(()=>!!run.value&&!terminal(run.value.state))
-function matchesProtocol(p:Catalog,n:ProgramNode){return p.revision_id===n.revisionId || !!n.revisionId && !!p.revision_ids?.includes(n.revisionId)}
+function matchesProtocol(p:Catalog,n:ProgramNode){return p.protocol_id===n.protocolId}
 function protocolFor(n:ProgramNode){return catalog.value.find(p=>p.app_id===n.appId&&matchesProtocol(p,n))}
 const chosen=computed(()=>protocolFor(selected.value))
 const appChoices=computed(()=>[...new Map(catalog.value.filter(p=>!p.merged_into_app_id||p.app_id===selected.value?.appId).map(p=>[p.app_id,{id:p.app_id,name:p.app_name}])).values()])
@@ -81,13 +86,14 @@ function applyDraft(requireHeight=false){const n=selected.value;if(!n)return
     n.completionOutputs=outputs(completionText.value)
   }
 }
-function select(n:ProgramNode){try{if(selectedInTree.value)applyDraft();selected.value=n;nodeType.value=n?.type||nodeType.value;inputText.value=pretty(n?.inputs||{});outputText.value=pretty(n?.outputs||{});completionText.value=pretty(n?.completionOutputs||{});valueText.value=bindingText(n?.value??0);fields.value=Object.fromEntries(Object.entries(n?.inputs||{}).map(([k,v])=>[k,fieldText(k,v,n)]))}catch(e){fail(e)}}
+function select(n:ProgramNode){try{if(selectedInTree.value)applyDraft();selected.value=n;nodeType.value=n.type;inputText.value=pretty(n.inputs||{});outputText.value=pretty(n.outputs||{});completionText.value=pretty(n.completionOutputs||{});valueText.value=bindingText(n.value??0);fields.value=Object.fromEntries(Object.entries(n.inputs||{}).map(([k,v])=>[k,fieldText(k,v,n)]))}catch(e){fail(e)}}
 
 function beginDraft(){try{applyDraft();select(makeNode(nodeType.value))}catch(e){fail(e)}}
 async function choose(id:string){
-  if(dirty.value&&!await confirmAction('放弃当前未保存的修改？'))return
+  if(dirty.value&&!await confirmAction('放弃当前未保存的修改？'))return false
+  if(id&&!programs.value.some(p=>p.id===id))throw new Error('工程已移除，请刷新任务列表。')
   program.value=id?structuredClone(toRaw(programs.value.find(p=>p.id===id)!)):fresh();run.value=undefined;anchor.value='';collapsed.value=new Set();dirty.value=false;error.value='';notice.value=undefined
-  selected.value=makeNode('PROTOCOL');nodeType.value='PROTOCOL';select(selected.value)
+  select(root.value);anchor.value=root.value.id
   localStorage.setItem('wcs.program.selected',id)
   localDirectory.value=null;directoryWritable.value=false;directoryLoading.value=true
   try {
@@ -102,27 +108,38 @@ async function choose(id:string){
   catch{if(program.value.id===id)notice.value={text:'本机目录记录不可用，请重新选择保存目录。',tone:'warning'}}
   finally{if(program.value.id===id)directoryLoading.value=false}
   if(id)try{const current=await post<Run|Record<string,never>>('/program/current',{programId:id});if(program.value.id===id&&current.id)run.value=current as Run}catch(e){fail(e)}
+  return true
 }
 function selectTree(row:DisplayRow){if(row.referenced||inFlight.value)return;anchor.value=row.node.id;select(row.node)}
-function add(){try{error.value='';applyDraft(true);const source=selected.value,n=Object.assign(makeNode(nodeType.value),structuredClone(toRaw(source)),{id:crypto.randomUUID()})
+function add(){try{error.value='';if(selected.value.type==='TASK')return;applyDraft(true);const source=selected.value,n=Object.assign(makeNode(nodeType.value),structuredClone(toRaw(source)),{id:crypto.randomUUID()})
   const base=makeNode(nodeType.value);if(base.children)n.children=[];if(base.branches)n.branches=[]
   const s=rows.value.find(r=>r.node.id===anchor.value)?.node
   if(['ELSEIF','ELSE'].includes(n.type)){if(s?.type!=='IF')throw new Error('请在左侧选择 IF 节点，再添加分支');const branches=s.branches||(s.branches=[]);if(branches.some(b=>b.type==='ELSE'))throw new Error('ELSE 必须是最后一个分支');branches.push(n)}
   else if(placement.value==='child'){if(!s||!s.children||s.programId)throw new Error('请在左侧选择支持嵌套的父节点');s.children.push(n)}
-  else if(placement.value==='after'){const row=rows.value.find(r=>r.node===s);if(!row||['ELSEIF','ELSE'].includes(s!.type))throw new Error('请在左侧选择普通节点');row.parent.splice(row.parent.indexOf(s!)+1,0,n)}
-  else program.value.definition.nodes.push(n)
+  else if(placement.value==='after'){const row=rows.value.find(r=>r.node===s);if(!row||['TASK','ELSEIF','ELSE'].includes(s!.type))throw new Error('请在左侧选择普通节点');row.parent.splice(row.parent.indexOf(s!)+1,0,n)}
+  else root.value.children!.push(n)
   collapsed.value=new Set();dirty.value=true;anchor.value=n.id;select(n)
 }catch(e){fail(e)}}
-function move(delta:number){const row=rows.value.find(r=>r.node===selected.value);if(!row||['ELSEIF','ELSE'].includes(row.node.type))return;const i=row.parent.indexOf(row.node),j=i+delta;if(j<0||j>=row.parent.length)return;row.parent.splice(i,1);row.parent.splice(j,0,row.node);dirty.value=true}
-async function remove(){const row=rows.value.find(r=>r.node===selected.value);if(row&&await confirmAction('删除该节点及其所有子节点？')){row.parent.splice(row.parent.indexOf(row.node),1);selected.value=makeNode(nodeType.value);anchor.value='';dirty.value=true}}
-function pick(event:Event){const p=catalog.value.find(p=>`${p.app_id}:${p.revision_id}`===(event.target as HTMLSelectElement).value);if(!p||!selected.value)return
-  Object.assign(selected.value,{appId:p.app_id,revisionId:p.revision_id,operation:p.operations.at(-1),inputs:{},outputs:{},completionOutputs:{}});delete selected.value.includeRaw;delete selected.value.includeLastNavigationReceipt;fields.value=Object.fromEntries((p.inputs||[]).map(f=>[f.field_name,f.default_value==null?'':fieldText(f.field_name,f.default_value)]));outputText.value='{}';completionText.value='{}';dirty.value=true}
-function pickApp(event:Event){if(!selected.value)return;Object.assign(selected.value,{appId:Number((event.target as HTMLSelectElement).value)||undefined,revisionId:undefined,inputs:{},outputs:{},completionOutputs:{}});delete selected.value.includeRaw;delete selected.value.includeLastNavigationReceipt;fields.value={};outputText.value='{}';completionText.value='{}';dirty.value=true}
+function move(delta:number){const row=rows.value.find(r=>r.node===selected.value);if(!row||['TASK','ELSEIF','ELSE'].includes(row.node.type))return;const i=row.parent.indexOf(row.node),j=i+delta;if(j<0||j>=row.parent.length)return;row.parent.splice(i,1);row.parent.splice(j,0,row.node);dirty.value=true}
+async function remove(){const row=rows.value.find(r=>r.node===selected.value);if(row&&row.node.type!=='TASK'&&await confirmAction('删除该节点及其所有子节点？')){row.parent.splice(row.parent.indexOf(row.node),1);select(root.value);anchor.value=root.value.id;dirty.value=true}}
+function setTimeoutSource(source:string) {
+  if(!selected.value) return
+  if(source==='inherit') delete selected.value.timeoutMs
+  else selected.value.timeoutMs=chosen.value?.timeout_ms ?? 60000
+  if(selectedInTree.value) dirty.value=true
+}
+function pick(event:Event){const p=catalog.value.find(p=>`${p.app_id}:${p.protocol_id}`===(event.target as HTMLSelectElement).value);if(!p||!selected.value)return
+  Object.assign(selected.value,{appId:p.app_id,protocolId:p.protocol_id,operation:p.operations.at(-1),inputs:{},outputs:{},completionOutputs:{}});delete selected.value.includeRaw;delete selected.value.includeLastNavigationReceipt;fields.value=Object.fromEntries((p.inputs||[]).map(f=>[f.field_name,f.default_value==null?'':fieldText(f.field_name,f.default_value)]));outputText.value='{}';completionText.value='{}';dirty.value=true}
+function pickApp(event:Event){if(!selected.value)return;Object.assign(selected.value,{appId:Number((event.target as HTMLSelectElement).value)||undefined,protocolId:undefined,inputs:{},outputs:{},completionOutputs:{}});delete selected.value.includeRaw;delete selected.value.includeLastNavigationReceipt;fields.value={};outputText.value='{}';completionText.value='{}';dirty.value=true}
 function mapOutput(field:string,target:string,completion=false){try{const text=completion?completionText:outputText;const outputs=object(text.value);if(target.trim())outputs[field]=target.trim();else delete outputs[field];text.value=pretty(outputs);dirty.value=true}catch(e){fail(e)}}
 function outputTarget(field:string,completion=false):string{try{return String(object(completion?completionText.value:outputText.value)[field]||'')}catch{return ''}}
 function changeOperation(){if(!selected.value)return;selected.value.inputs={};selected.value.outputs={};selected.value.completionOutputs={};fields.value=Object.fromEntries(inputFields.value.map(f=>[f.field_name,f.default_value==null?'':fieldText(f.field_name,f.default_value)]));outputText.value='{}';completionText.value='{}';dirty.value=true}
 
-async function load(){programs.value=await post<Program[]>('/program/list');catalog.value=await post<Catalog[]>('/program/protocols')}
+async function load(){
+  const [saved,protocols,apps]=await Promise.all([post<Program[]>('/program/list'),post<Catalog[]>('/program/protocols'),
+    post<CallingApplication[]>('/program/task/applications').catch(()=>[] as CallingApplication[])])
+  programs.value=saved;catalog.value=protocols;callingApps.value=apps
+}
 async function selectLocalDirectory(operation: () => Promise<LocalDirectory>) {
   const controller = new AbortController()
   directoryAccess.value = controller
@@ -143,6 +160,8 @@ async function save(){
     directoryWritable.value = true
     const selectedId=selected.value.id
     program.value=await post<Program>('/program/save',{...program.value,storage:'local'});runtimeSaved=true
+    // The response replaces the tree even when a later local file write fails.
+    select(rows.value.find(r=>r.node.id===selectedId)?.node||root.value)
     localStorage.setItem('wcs.program.selected',program.value.id)
     let reminder=''
     try{await rememberDirectory(program.value.id,localDirectory.value)}catch{reminder='；浏览器未能记住目录，下次保存需重新选择。'}
@@ -157,13 +176,37 @@ async function save(){
     else if(!isPickerCancelled(e))fail(e)
   }finally{busy.value=false}
 }
-async function start() {
+interface NavigationConfirmation { token:string; appId:number; appName?:string; stationName:string; expiresAt:number }
+const navigationConfirmation=computed(()=>{
+  const current=run.value
+  if(current?.state!=='failed'||current.program_id!==program.value.id||dirty.value)return
+  const failure=current.events?.find(e=>e.event_type==='protocolFailure'&&e.node_id===current.current_node)
+  const detail=failure?.detail as {evidence?:{navigationRestartConfirmation?:Partial<NavigationConfirmation>}}|undefined
+  const value=detail?.evidence?.navigationRestartConfirmation
+  if(value&&typeof value.token==='string'&&value.token&&typeof value.stationName==='string'&&value.stationName&&
+      typeof value.appId==='number'&&typeof value.expiresAt==='number')return value as NavigationConfirmation
+})
+async function confirmNavigationRestart() {
+  const confirmation=navigationConfirmation.value
+  if(!confirmation||inFlight.value||busy.value)return
+  const device=confirmation.appName||catalog.value.find(p=>p.app_id===confirmation.appId)?.app_name||`设备 ${confirmation.appId}`
+  const expired=()=>Date.now()>=confirmation.expiresAt
+  if(expired()){error.value='车辆状态确认已过期，请重新点击「运行程序」获取最新状态。';return}
+  const agreed=await confirmAction(
+    `请确认现场已允许停止「${device}」去往「${confirmation.stationName}」的这次导航。确认后，WCS 将取消该导航，核实车辆停稳，再从头运行「${program.value.name}」。`,
+    '取消当前导航并重跑')
+  if(!agreed||navigationConfirmation.value?.token!==confirmation.token)return
+  if(expired()){error.value='车辆状态确认已过期，请重新点击「运行程序」获取最新状态。';return}
+  await start(confirmation.token)
+}
+async function start(navigationRestartConfirmation?:string) {
+  if(busy.value||inFlight.value)return
   try {
     error.value=''
     if(dirty.value||!program.value.id)throw new Error('请先保存工程')
     busy.value=true
     notice.value=undefined
-    const r=await post<Run>('/program/start',{programId:program.value.id,requestId:crypto.randomUUID()})
+    const r=await post<Run>('/program/start',{programId:program.value.id,requestId:crypto.randomUUID(),navigationRestartConfirmation})
     run.value=await post<Run>('/program/detail',{runId:r.id})
     showRunNotice(run.value)
     await poll()
@@ -202,7 +245,7 @@ const collapsed=ref(new Set<string>())
 const treeRows=computed(()=>{
   const snapshot=inFlight.value?run.value?.snapshot:undefined,result:DisplayRow[]=[]
   function visit(nodes:ProgramNode[],depth:number,path:string,parents:string[],stack:string[],calls:string[],referenced:boolean){for(const n of nodes){
-    const key=path+'/'+n.id,nextStack=[...stack,n.id],children=[...(n.children||[]),...(n.branches||[])];const child=n.programId?(snapshot?.programs[n.programId]||programs.value.find(p=>p.id===n.programId)?.definition):undefined
+    const key=path+'/'+n.id,nextStack=n.type==='TASK'?stack:[...stack,n.id],children=[...(n.children||[]),...(n.branches||[])];const child=n.programId?(snapshot?.programs[n.programId]||programs.value.find(p=>p.id===n.programId)?.definition):undefined
     result.push({node:n,depth,key,parents,stack:nextStack,referenced,hasChildren:!!children.length||!!child?.nodes.length})
     visit(children,depth+1,key,[...parents,key],nextStack,calls,referenced)
     if(child&&n.programId&&!calls.includes(n.programId))visit(child.nodes,depth+1,key+'/call:'+n.programId,[...parents,key],[...nextStack,'call:'+n.programId],[...calls,n.programId],true)
@@ -251,9 +294,42 @@ function nodeSummary(n:ProgramNode){
 function eventFor(row:DisplayRow,type?:string){return run.value?.events?.find(e=>e.node_id===row.node.id&&(!type||e.event_type===type)&&JSON.stringify((e.detail as {stack?:string[]})?.stack)===JSON.stringify(row.stack))}
 function completed(row:DisplayRow){return !dirty.value&&eventFor(row)?.event_type==='end'&&!(current(row)&&inFlight.value)}
 function iteration(row:DisplayRow){const e=eventFor(row,'iteration');return (e?.detail as {iteration?:number})?.iteration}
-const stepNumber=computed(()=>{const i=treeRows.value.findIndex(r=>!r.referenced&&r.node===selected.value);return i>=0?String(i+1).padStart(2,'0'):'新节点'})
-watch(()=>route.path==='/task'?route.query.programId:undefined,id=>{if(id&&id!==program.value.id&&programs.value.some(p=>p.id===id))void choose(String(id))})
-onMounted(async()=>{try{await load();const last=localStorage.getItem('wcs.program.selected');const requested=String(route.query.programId||last||'');if(requested&&programs.value.some(p=>p.id===requested))await choose(requested);timer=setInterval(poll,400)}catch(e){fail(e)}})
+const numberedRows=computed(()=>new Map(treeRows.value.filter(row=>row.node.type!=='TASK').map((row,i)=>[row.key,String(i+1).padStart(2,'0')])))
+const stepNumber=computed(()=>{const row=treeRows.value.find(r=>!r.referenced&&r.node===selected.value);return row?numberedRows.value.get(row.key)||'TASK':'新节点'})
+const editor = inject(taskEditorKey)
+async function openForEditing(id:string) {
+  if(id===program.value.id&&(dirty.value||inFlight.value||busy.value))return true
+  if(busy.value||inFlight.value)throw new Error('当前工程正在保存或运行，暂时无法切换工程。')
+  await load()
+  return choose(id)
+}
+if(editor)editor.value={
+  open:openForEditing,
+  conflict(id,checkDraft){
+    if(id!==program.value.id)return ''
+    if(busy.value)return '请等待任务编排中的操作完成。'
+    return checkDraft&&dirty.value?'该任务有未保存的修改。请先返回任务编排保存或放弃修改。':''
+  },
+  lock(id){lockedProgram.value=id},
+  removed(id){
+    programs.value=programs.value.filter(p=>p.id!==id)
+    if(program.value.id===id){dirty.value=false;sourceOpen.value=false;projectDialog.value=false;mappingDialog.value=false;void choose('')}
+  },
+}
+let initialized=false
+watch(()=>route.path==='/task'?route.query.programId:undefined,async id=>{
+  if(initialized&&typeof id==='string'&&id&&id!==program.value.id){
+    try{await openForEditing(id)}catch(e){fail(e)}
+  }
+})
+onMounted(async()=>{try{
+  await load()
+  const requested=String(route.query.programId||localStorage.getItem('wcs.program.selected')||'')
+  if(requested&&programs.value.some(p=>p.id===requested))await choose(requested)
+  else if(route.query.programId)fail(new Error('该任务已被移除。'))
+  timer=setInterval(poll,400)
+}catch(e){fail(e)}finally{initialized=true}})
+onUnmounted(()=>{if(editor)editor.value=null})
 onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
 </script>
 <template>
@@ -273,16 +349,17 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
     <button :disabled="busy||inFlight||directoryLoading" aria-label="选择保存目录" :title="localPath" @click="browse()">保存目录</button><button :disabled="busy||dirty||!program.id" @click="showSource">JS 脚本</button><button :disabled="busy||dirty||!program.id" @click="exportProject">导出</button>
     <input ref="fileInput" class="hidden" type="file" multiple accept=".zip,.js,.xml" @change="importProject"><input ref="folderInput" class="hidden" type="file" webkitdirectory @change="importProject">
   </section>
+  <p v-if="root.ownerAppId && !root.taskCode?.trim()" role="status" class="info message">请在 TASK 根节点填写对外任务编码，保存后可在「任务发布」中发布，供 WMS 调用。</p>
   <div class="workspace">
     <section class="panel tree-panel" aria-label="程序树区域">
       <div class="tree-heading"><DesignIcon name="task/imgFrame1" /><strong>程序步骤</strong><span class="spacer"/><button aria-label="展开全部" @click="collapsed=new Set()">展开全部</button><button aria-label="折叠全部" @click="collapsed=new Set(treeRows.filter(r=>r.hasChildren).map(r=>r.key))">折叠全部</button></div>
       <div class="tree-program"><strong>{{program.name}}</strong><span :class="['tag',dirty?'warn':inFlight?'info':'info']">{{!program.id?'新工程':dirty?'未保存':inFlight?states[run!.state]:'已保存'}}</span><small v-if="run&&!dirty">{{run.message}}</small></div>
       <div class="tree-scroll" role="tree" aria-label="程序步骤">
         <div v-for="r in visibleRows" :key="r.key" class="tree-row" :class="{selected:!r.referenced&&anchor===r.node.id,current:current(r)&&inFlight,paused:current(r)&&pausableStates.includes(run?.state||''),failed:current(r)&&run?.state==='failed',completed:completed(r)}" role="treeitem" :aria-level="r.depth+1" :aria-expanded="r.hasChildren?!collapsed.has(r.key):undefined" :aria-current="current(r)?'step':undefined">
-          <span class="step-number">{{String(treeRows.findIndex(row=>row.key===r.key)+1).padStart(2,'0')}}</span>
+          <span class="step-number">{{numberedRows.get(r.key)||''}}</span>
           <span v-if="r.depth" class="tree-guides" :style="{width:r.depth*22+'px'}" aria-hidden="true"><i v-for="d in r.depth" :key="d" /></span>
           <button class="fold" :aria-label="(collapsed.has(r.key)?'展开 ':'折叠 ')+(r.node.label||r.node.type)" :disabled="!r.hasChildren" @click="toggle(r.key)"><DesignIcon :name="r.hasChildren&&!collapsed.has(r.key)?'task/imgFrame17':'task/imgFrame15'" /></button>
-          <button class="node" :disabled="inFlight||r.referenced" @click="selectTree(r)"><span class="node-icon" :class="r.node.type.toLowerCase()"><DesignIcon :name="nodeIcons[r.node.type]||'task/imgFrame22'" /></span><span class="node-copy"><span class="node-label">{{r.node.label||typeNames[r.node.type]}}</span><small><span class="node-type">{{r.node.type}}</span> · {{nodeSummary(r.node)}}</small></span></button>
+          <button class="node" :disabled="inFlight||r.referenced" @click="selectTree(r)"><span class="node-icon" :class="r.node.type.toLowerCase()"><DesignIcon :name="nodeIcons[r.node.type]||'task/imgFrame22'" /></span><span class="node-copy"><span class="node-label">{{r.node.taskName||r.node.label||typeNames[r.node.type]}}</span><small><span class="node-type">{{r.node.type}}</span> · {{nodeSummary(r.node)}}</small></span></button>
           <span v-if="current(r)&&inFlight" class="step-badge"><DesignIcon :name="run?.state==='paused'?'running/imgFrame33':'running/imgFrame21'" />{{run?.state==='running'?'当前执行':states[run?.state||'']||'当前执行'}}</span><span v-else-if="current(r)&&run?.state==='failed'" class="tag err">失败</span><span v-else-if="current(r)&&run?.state==='cancelled'" class="tag warn">已停止</span><DesignIcon v-else-if="completed(r)" name="task/imgFrame27" /><span v-if="r.node.type==='REPEAT'&&iteration(r)" class="tag info">{{iteration(r)}} / {{repeatModeOf(r.node)==='forever'?'∞':repeatCountOf(r.node)}}</span>
 
         </div>
@@ -294,11 +371,12 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
       <fieldset :disabled="inFlight||busy" class="editor-fields fields" @input="selectedInTree&&(dirty=true)" @change="selectedInTree&&(dirty=true)">
         <div class="editor-heading"><strong>节点编辑</strong><small>步骤 {{stepNumber}}</small></div>
         <div class="editor-pair">
-        <label>节点类型<select aria-label="节点类型" v-model="nodeType" @change="beginDraft"><option v-for="t in types" :key="t" :value="t">{{t}} · {{typeNames[t]}}</option></select></label>
-        <label>节点名称（程序树显示）<input aria-label="节点名称" v-model="selected.label"></label></div>
+        <label>节点类型<select aria-label="节点类型" v-model="nodeType" @change="beginDraft"><option v-if="selected.type==='TASK'" value="TASK" disabled>TASK · 任务</option><option v-for="t in types" :key="t" :value="t">{{t}} · {{typeNames[t]}}</option></select></label>
+        <label v-if="selected.type!=='TASK'">节点名称（程序树显示）<input aria-label="节点名称" v-model="selected.label"></label></div>
+<TaskRootSettings v-if="selected.type==='TASK'" :node="selected" :applications="callingApps" :program-id="program.id" @changed="dirty=true"/>
 <template v-if="selected.type==='PROTOCOL'">
 <div class="editor-pair"><label>应用<select aria-label="应用" :value="selected.appId||''" @change="pickApp"><option value="">请选择应用</option><option v-for="a in appChoices" :key="a.id" :value="a.id">{{a.name}} · AppID {{a.id}}</option></select></label>
-<label>独立协议<select aria-label="独立协议" :disabled="!selected.appId" :value="`${selected.appId}:${chosen?.revision_id??selected.revisionId}`" @change="pick"><option :value="`${selected.appId}:undefined`">请选择该应用下的协议</option><option v-for="p in appProtocols" :key="p.protocol_id" :value="`${p.app_id}:${p.revision_id}`" :disabled="!p.available">{{p.protocol_name}} {{p.reason}}</option></select></label></div>
+<label>独立协议<select aria-label="独立协议" :disabled="!selected.appId" :value="`${selected.appId}:${chosen?.protocol_id??selected.protocolId}`" @change="pick"><option :value="`${selected.appId}:undefined`">请选择该应用下的协议</option><option v-for="p in appProtocols" :key="p.protocol_id" :value="`${p.app_id}:${p.protocol_id}`" :disabled="!p.available">{{p.protocol_name}} {{p.reason}}</option></select></label></div>
 <label v-if="(chosen?.operations.length||0)>1">操作<select v-model="selected.operation" @change="changeOperation"><option v-for="op in chosen?.operations||[]" :key="op" :value="op">{{chosen?.operation_schemas?.[op]?.label||(op==='read'?'读取协议返回值':'执行完整协议')}}</option></select></label>
 <p v-else-if="operationSchema">执行方式：{{operationSchema.label}}</p>
 <p v-if="operationSchema" class="muted">{{operationSchema.description}}</p><p v-if="unsupportedOutputs.length" class="error">此操作不再支持旧输出 {{unsupportedOutputs.join(', ')}}。<button @click="changeOperation">重置输入与输出映射</button></p>
@@ -332,17 +410,17 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
 <template v-if="selected.type==='SCRIPT'"><label>JS 语句块<textarea class="code code-editor" v-model="selected.script" spellcheck="false"/></label><p class="muted">支持函数和 JS 语句嵌套，也可添加子节点。单块默认最长 500ms，块结束后响应暂停。</p></template>
       </fieldset>
       <div class="editor-actions">
-        <div class="insert-row"><label>插入位置<select aria-label="插入位置" v-model="placement" :disabled="inFlight"><option value="root">根节点末尾</option><option value="child">选中节点的子节点</option><option value="after">选中节点之后</option></select></label><button class="primary" :disabled="inFlight||busy" @click="add">添加节点</button></div>
-        <div class="move-row"><span class="muted">{{anchor?'左侧已选中节点':'先在左侧选择要调整的节点'}}</span><button :disabled="!selectedInTree||inFlight" @click="move(-1)"><DesignIcon name="task/imgFrame29" />上移</button><button :disabled="!selectedInTree||inFlight" @click="move(1)"><DesignIcon name="task/imgFrame30" />下移</button><button class="danger" :disabled="!selectedInTree||inFlight" @click="remove">删除</button></div>
-        <div class="run-row"><button class="run-button accent" :disabled="busy||inFlight||dirty||!program.id" @click="start"><DesignIcon name="task/imgFrame31" />运行程序</button><template v-if="inFlight"><button :disabled="controlPending||pausableStates.includes(run!.state)||['resuming','stopping'].includes(run!.state)" @click="control('pause')">暂停</button><button :disabled="controlPending||!pausableStates.includes(run!.state)" @click="control('resume')">恢复</button><button class="danger" :disabled="controlPending||run!.state==='stopping'" @click="control('stop')">{{run!.state==='stopping'?'停止中':'停止'}}</button></template><strong v-if="run" :class="{error:run.state==='failed'}">{{states[run.state]||run.state}}</strong><small v-else class="muted">{{dirty?'保存工程后可运行':'运行进度直接显示在左侧程序树'}}</small></div>
+        <div class="insert-row"><label>插入位置<select aria-label="插入位置" v-model="placement" :disabled="inFlight"><option value="root">根节点末尾</option><option value="child">选中节点的子节点</option><option value="after">选中节点之后</option></select></label><button class="primary" :disabled="selected.type==='TASK'||inFlight||busy" @click="add">添加节点</button></div>
+        <div class="move-row"><span class="muted">{{anchor?'左侧已选中节点':'先在左侧选择要调整的节点'}}</span><button :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="move(-1)"><DesignIcon name="task/imgFrame29" />上移</button><button :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="move(1)"><DesignIcon name="task/imgFrame30" />下移</button><button class="danger" :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="remove">删除</button></div>
+        <div class="run-row"><button class="run-button accent" :disabled="busy||inFlight||dirty||!program.id" @click="start()"><DesignIcon name="task/imgFrame31" />运行程序</button><button v-if="navigationConfirmation" class="danger" :disabled="busy||inFlight" @click="confirmNavigationRestart">取消当前导航并重跑</button><template v-if="inFlight"><button :disabled="controlPending||pausableStates.includes(run!.state)||['resuming','stopping'].includes(run!.state)" @click="control('pause')">暂停</button><button :disabled="controlPending||!pausableStates.includes(run!.state)" @click="control('resume')">恢复</button><button class="danger" :disabled="controlPending||run!.state==='stopping'" @click="control('stop')">{{run!.state==='stopping'?'停止中':'停止'}}</button></template><strong v-if="run" :class="{error:run.state==='failed'}">{{states[run.state]||run.state}}</strong><small v-else class="muted">{{dirty?'保存工程后可运行':'运行进度直接显示在左侧程序树'}}</small></div>
         <p v-if="run" class="run-message" :class="{error:run.state==='failed'}">{{run.message}}<span v-if="run.error_code&&run.error_code!=='0'&&run.state!=='cancelled'">（{{run.error_source}}: {{run.error_code}}）</span></p>
       </div>
     </section>
   </div>
   <div v-if="projectDialog" class="modal-mask" @click.self="projectDialog=false"><section v-modal class="panel modal" role="dialog" aria-modal="true" aria-label="工程设置"><h3>工程设置</h3><p v-if="error" role="alert" class="tag err">{{error}}</p><label class="field">程序名称<input v-model="program.name" aria-label="程序名称" :disabled="inFlight||busy" @input="dirty=true" /></label><label class="field">本机保存目录<button aria-label="选择本机保存目录" :disabled="inFlight||busy||directoryLoading" @click="browse()">{{localPath}} ▾</button></label><p class="form-help">选择本机文件夹，保存时在其中按程序名创建工程文件夹，写入 program.js 和 steps.xml。</p><div class="toolbar footer"><span class="spacer"/><button @click="projectDialog=false">完成</button></div></section></div>
   <div v-if="importDialog" class="modal-mask" @click.self="!busy&&(importDialog=false)"><section v-modal class="panel modal" role="dialog" aria-label="导入程序"><h3>导入程序</h3><p class="form-help">选择包含 program.js 和 steps.xml 的工程 ZIP、文件对或文件夹，导入后在程序树中继续编辑。</p><div class="import-options"><button :disabled="busy" @click="fileInput?.click()">选择 ZIP / JS 与 XML 文件</button><button :disabled="busy" @click="folderInput?.click()">选择工程文件夹</button></div><p v-if="error" role="alert" class="tag err">{{error}}</p><div class="toolbar footer"><span class="spacer"/><button :disabled="busy" @click="importDialog=false">取消</button></div></section></div>
-  <div v-if="mappingDialog" class="modal-mask" @click.self="mappingDialog=false"><section v-modal class="panel modal mapping-dialog" role="dialog" aria-label="超时设置与返回值映射"><h3>超时设置与返回值映射</h3><fieldset :disabled="inFlight||busy" class="fields" @input="selectedInTree&&(dirty=true)"><label>{{chosen?.function_api===3051?'下发/应用等待超时（毫秒）':'协议/应用等待超时（毫秒）'}}<input type="number" v-model.number="selected.timeoutMs" min="100" max="3600000"></label>
-<label v-if="chosen?.function_api===3051">到站等待上限（毫秒）<input type="number" aria-label="到站等待上限" :value="selected.navigationTimeoutMs??0" min="0" max="86400000" step="1000" @input="selected.navigationTimeoutMs=Number(($event.target as HTMLInputElement).value)"><small>0 表示持续等待最终站点到位或设备报错；不使用上面的下发超时结束导航。途经站点仍显示等待导航到站。</small></label>
+  <div v-if="mappingDialog" class="modal-mask" @click.self="mappingDialog=false"><section v-modal class="panel modal mapping-dialog" role="dialog" aria-label="超时设置与返回值映射"><h3>超时设置与返回值映射</h3><fieldset :disabled="inFlight||busy" class="fields" @input="selectedInTree&&(dirty=true)"><label>协议超时<select aria-label="协议超时来源" :value="selected.timeoutMs == null ? 'inherit' : 'custom'" @change="setTimeoutSource(($event.target as HTMLSelectElement).value)"><option value="inherit">继承执行协议</option><option value="custom">本步骤单独设置</option></select></label>
+<label v-if="selected.timeoutMs != null">本步协议超时（毫秒）<input type="number" v-model.number="selected.timeoutMs" min="100" max="3600000" step="1"></label><small v-else>协议默认值 {{ chosen?.timeout_ms ?? '待选择协议' }} 毫秒。健康执行没有整单时限。</small>
 <div v-if="outputFields.length||completionFields.length" class="muted"><p>返回值映射（可选）：右侧填写 task.navCode、task.arrived 等参数目标，留空则不映射。</p><p><code>task.xxx</code>：自动创建本次运行参数，后续节点可读取，无需预先登记。不会写回程序默认参数，也不会传到其他任务。</p><p><code>system.xxx</code>：须先在“参数设置”创建同名、类型匹配的系统参数；写入后持久保存，多任务共享。</p><p>只在节点成功完成后写入；失败请查看运行错误码。引用子程序使用独立 task 参数，须通过 CALL 输入/输出映射传递。</p></div>
 <label v-for="f in outputFields" :key="f.field_name">{{f.group||'协议返回值'}} · {{f.field_name}} →<input :value="outputTarget(f.field_name)" :aria-label="`映射 ${f.field_name}`" :placeholder="outputPlaceholder(f.field_name)" @input="mapOutput(f.field_name,($event.target as HTMLInputElement).value)"><small v-if="f.description">{{f.description}}</small></label>
 <template v-if="completionFields.length"><strong>节点完成信息（WCS 判定）</strong><p class="muted">仅到站后产生，不属于 3051 原生协议响应。例如将 arrived 映射到 task.arrived，后续条件填写 task.arrived === true。</p><label v-for="f in completionFields" :key="f.field_name">{{f.field_name}} →<input :value="outputTarget(f.field_name,true)" :aria-label="`映射 ${f.field_name}`" :placeholder="outputPlaceholder(f.field_name)" @input="mapOutput(f.field_name,($event.target as HTMLInputElement).value,true)"><small>{{f.description}}</small></label></template></fieldset><div class="toolbar footer"><span class="spacer"/><button @click="mappingDialog=false">完成</button></div></section></div>

@@ -5,11 +5,11 @@ import java.util.List;
 
 /**
  * 设备端点维护：把网络位置从部署配置挪到界面/数据库。
- * 只维护 host/port/超时；租户取当前用户，启停由应用与采集控制。
+ * 只维护 host/port；租户取当前用户，启停由应用与采集控制。
  */
 public interface DeviceEndpointService {
     record Save(Long id, String ref, String host, Integer port, Integer timeoutMs) { }
-    record Probe(String host, Integer port, Integer timeoutMs) { }
+    record Probe(String host, Integer port, Integer timeoutMs, Long protocolId) { }
     record ProbeResult(boolean reachable, long latencyMs, String message) { }
 
     List<DeviceEndpointEntity> list();

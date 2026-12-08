@@ -184,7 +184,7 @@ class PointMessageTransportTest {
                     } catch (Exception ex) { throw new RuntimeException(ex); }
                 });
                 var adapter = new TcpAdapter(); var point = point("speed", "speed", "INT16", "request");
-                adapter.connect(context("tcp", List.of(point), Map.of("host", "127.0.0.1", "port", server.getLocalPort(), "requestTimeoutMs", 100)));
+                adapter.connect(context("tcp", List.of(point), Map.of("host", "127.0.0.1", "port", server.getLocalPort()), 100));
                 assertThatThrownBy(() -> adapter.read(point)).isInstanceOfSatisfying(WcsException.class,error->assertThat(error.getCode()).isEqualTo(oversized?4225:4222));
                 assertThat(adapter.isConnected()).isFalse(); exchange.get(); adapter.disconnect();
             }
@@ -220,7 +220,7 @@ class PointMessageTransportTest {
             server.start();
             var adapter=new HttpAdapter(); var speed=point("speed","/slow","INT16","request");
             adapter.connect(context("http",List.of(speed),Map.of("baseUrl","http://127.0.0.1:"+server.getAddress().getPort(),
-                    "requestTimeoutMs",100,"maxResponseBytes",256)));
+                    "maxResponseBytes",256),100));
             try {
                 long started=System.nanoTime();
                 assertThatThrownBy(()->adapter.read(speed)).isInstanceOfSatisfying(WcsException.class,error->assertThat(error.getCode()).isEqualTo(4222));
@@ -237,7 +237,7 @@ class PointMessageTransportTest {
                 } catch(Exception expectedOnClientTimeout) { }
             });
             var adapter=new TcpAdapter(); var speed=point("speed","speed","INT16","response");
-            adapter.connect(context("tcp",List.of(speed),Map.of("host","127.0.0.1","port",tcp.getLocalPort(),"requestTimeoutMs",100)));
+            adapter.connect(context("tcp",List.of(speed),Map.of("host","127.0.0.1","port",tcp.getLocalPort()),100));
             long started=System.nanoTime();
             assertThatThrownBy(()->adapter.read(speed)).isInstanceOfSatisfying(WcsException.class,error->assertThat(error.getCode()).isEqualTo(4222));
             assertThat((System.nanoTime()-started)/1000000).isLessThan(500);

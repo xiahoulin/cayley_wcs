@@ -6,5 +6,5 @@ import java.util.Map;
 public interface DashboardService {
     List<Map<String,Object>> devices();
     void saveSelection(Selection selection);
-    record Selection(Long appId, Long revisionId, List<String> fields) { }
+    record Selection(Long appId, Long protocolId, List<String> fields) { }
 }

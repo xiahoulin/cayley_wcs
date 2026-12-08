@@ -29,12 +29,12 @@ public class HttpAdapter extends AbstractProtocolAdapter {
 
     @Override protected void doConnect(AdapterContext ctx) throws Exception {
         baseUrl = ctx.connParam("baseUrl", "http://127.0.0.1").replaceAll("/+$", "");
-        timeoutMs = ctx.connParamLong("requestTimeoutMs", 5000);
+        timeoutMs = ctx.timeoutMs();
         maxResponseBytes = Math.toIntExact(ctx.connParamLong("maxResponseBytes", 1048576));
         if (timeoutMs <= 0 || maxResponseBytes <= 0 || maxResponseBytes > 8388608) {
             throw new IllegalArgumentException("HTTP 超时或响应长度上限无效");
         }
-        http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(timeoutMs)).build();
+        http = HttpClient.newBuilder().build();
         String path = ctx.connParam("healthPath", "");
         if (!path.isBlank()) {
             var response = http.send(HttpRequest.newBuilder(address(path)).timeout(Duration.ofMillis(timeoutMs))
@@ -62,13 +62,14 @@ public class HttpAdapter extends AbstractProtocolAdapter {
     private Object exchange(ProtocolPointEntity point, PointMessage message) {
         CompletableFuture<HttpResponse<byte[]>> pending = null;
         try {
+            var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs);
             HttpRequest request = HttpRequest.newBuilder(address(point.getAddress()))
-                    .timeout(Duration.ofMillis(timeoutMs)).header("Content-Type", "application/json")
+                    .timeout(Duration.ofMillis(budget.remaining())).header("Content-Type", "application/json")
                     .header("Accept", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(message.bytes()))
                     .build();
             pending = http.sendAsync(request, information -> new LimitedBody(maxResponseBytes));
             // Includes the complete response body, so slow chunked bodies cannot extend the operation indefinitely.
-            var response = pending.get(timeoutMs, TimeUnit.MILLISECONDS);
+            var response = pending.get(budget.remaining(), TimeUnit.MILLISECONDS);
             checkStatus(response.statusCode());
             String type = response.headers().firstValue("Content-Type").orElse("");
             if (!type.toLowerCase().startsWith("application/json")) {

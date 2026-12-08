@@ -26,25 +26,18 @@ public record OpcUaConnectionSettings(URI endpoint, long timeoutMs, SecurityPoli
     }
 
     public static OpcUaConnectionSettings read(Map<String, Object> parameters, URI endpoint, String defaultPolicy) {
+        return read(parameters,endpoint,defaultPolicy,com.cayleywcs.adapter.ProtocolTimeout.DEFAULT_MS);
+    }
+    public static OpcUaConnectionSettings read(Map<String,Object> parameters,URI endpoint,String defaultPolicy,int timeoutMs) {
         String requested = parameter(parameters, "opcuaSecurity", defaultPolicy);
         SecurityPolicy policy = switch (requested) {
             case "Basic256Sha256" -> SecurityPolicy.Basic256Sha256;
             case "None" -> SecurityPolicy.None;
             default -> throw new ProtocolException(4223, "OPC UA 安全策略须为 Basic256Sha256 或调试用 None");
         };
-        long timeout = timeout(parameters);
+        long timeout = com.cayleywcs.adapter.ProtocolTimeout.check(timeoutMs);
         ClientCertificate certificate = policy == SecurityPolicy.None ? null : readCertificate(parameters);
         return new OpcUaConnectionSettings(endpoint, timeout, policy, certificate);
-    }
-
-    private static long timeout(Map<String, Object> parameters) {
-        try {
-            long value = new BigDecimal(parameter(parameters, "requestTimeoutMs", "5000")).longValueExact();
-            if (value >= 100 && value <= 60000) return value;
-        } catch (NumberFormatException | ArithmeticException invalid) {
-            // Require the same integer range on API and application form saves.
-        }
-        throw new ProtocolException(4223, "OPC UA 请求超时须为 100～60000 毫秒的整数");
     }
 
     private static ClientCertificate readCertificate(Map<String, Object> parameters) {

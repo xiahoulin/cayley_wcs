@@ -61,7 +61,6 @@ class ConnectionManagerTest {
         app.setId(1L);
         app.setProtocol_id(3L);
         app.setDevice_type("stacker");
-        app.setProtocol_revision_id(49L);
         app.setAdapter_type(ApplicationAdapterCatalog.H5U_STACKER);
         when(appService.getById(1L)).thenReturn(app);
         var dismissLegacyAlarms = mock(Runnable.class);
@@ -107,6 +106,7 @@ class ConnectionManagerTest {
     void connectTimeoutReclaimsSlot() {
         wire(1L, "{\"connectDelayMs\":3000}"); // 建连耗时 3s > 1s 超时
         wire(2L, "{}");
+        protoService.getById(100L).setTimeoutMs(1000);
         ConnectionManager manager = manager(1, 1);
 
         assertThatThrownBy(() -> manager.open(1L))

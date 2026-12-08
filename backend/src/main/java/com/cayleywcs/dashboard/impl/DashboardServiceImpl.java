@@ -36,16 +36,26 @@ public class DashboardServiceImpl implements DashboardService {
             if(connections.cachedSnapshot(app.getId())==null && !"sensor_gateway".equals(app.getDevice_type()))continue;
             Map<String,Object> state=states.state(app.getId());
             var points=points(state);
-            Set<String> available=new HashSet<>();points.stream().filter(p->Boolean.TRUE.equals(p.get("collected"))).forEach(p->{available.add(String.valueOf(p.get("key")));available.add(String.valueOf(p.get("field")));});
             List<String> selected=selections.get(app.getId());
             state.put("selectionConfigured",selected!=null);
-            state.put("selectedFields",selected==null?defaults(app.getDevice_type(),points):selected.stream().filter(available::contains).map(field->points.stream().filter(p->Boolean.TRUE.equals(p.get("collected")) && (field.equals(p.get("key")) || field.equals(p.get("field")))).findFirst().map(p->String.valueOf(p.get("key"))).orElse(field)).distinct().toList());
+            state.put("selectedFields",selectedFields(app.getDevice_type(),points,selected));
             result.add(state);
         }
         return result;
     }
-    @SuppressWarnings("unchecked") private static List<Map<String,Object>> points(Map<String,Object> state) {
+    @SuppressWarnings("unchecked") public static List<Map<String,Object>> points(Map<String,Object> state) {
         return (List<Map<String,Object>>)state.getOrDefault("points",List.of());
+    }
+    public static List<String> selectedFields(String deviceType,List<Map<String,Object>> points,List<String> selected) {
+        if(selected==null)return defaults(deviceType,points);
+        Map<String,String> byField=new HashMap<>();
+        for(var point:points) {
+            if(!Boolean.TRUE.equals(point.get("collected")))continue;
+            String key=String.valueOf(point.get("key"));
+            byField.put(key,key);
+            byField.putIfAbsent(String.valueOf(point.get("field")),key);
+        }
+        return selected.stream().map(byField::get).filter(Objects::nonNull).distinct().toList();
     }
     private static List<String> defaults(String deviceType,List<Map<String,Object>> points) {
         List<String> preferred="agv".equals(deviceType)
@@ -70,7 +80,7 @@ public class DashboardServiceImpl implements DashboardService {
         if(jdbc.queryForList("select id from wcs_application where id=? and tenant_id=? and is_valid=true for update",app.getId(),user.tenantId()).isEmpty())
             throw new WcsException(404,"应用不存在或不可访问");
         var state=states.state(app.getId());
-        if(!Objects.equals(selection.revisionId(),state.get("revisionId")))throw new WcsException(409,"协议点位已更新，请重新打开看板展示编辑");
+        if(!Objects.equals(selection.protocolId(),state.get("protocolId")))throw new WcsException(409,"协议点位已更新，请重新打开看板展示编辑");
         Set<String> allowed=new HashSet<>();points(state).stream().filter(p->Boolean.TRUE.equals(p.get("collected"))).forEach(p->allowed.add(String.valueOf(p.get("key"))));
         if(!allowed.containsAll(selection.fields()))throw new WcsException(4223,"选择中包含未定义的应用点位");
         try {

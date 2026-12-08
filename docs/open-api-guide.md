@@ -4,7 +4,7 @@
 
 点位读写依据方向、用途和驱动流程：业务请求写入设备参数，业务响应读取设备反馈，内部握手由驱动读回、确认和清零。点位没有独立的物理访问权限配置；设备原生访问拒绝仍返回协议错误。应用绑定授权和业务点位校验保持生效。
 
-应用固定选择已发布的协议版本。管理员发布完整HTTP上位模板和OPC UA堆垛机模板后，建立上位到下位应用的绑定；系统逐项核对请求和响应点位的字段、逻辑类型与约束。绑定未授权或版本不符时，任务不会进入设备。
+应用选择协议后，WCS 使用该协议当前保存的点位。堆垛机直派需先建立上位应用与设备的绑定，系统核对双方当前请求和响应字段的名称、逻辑类型及约束。授权缺失或点位不匹配会阻止下发。需要保留另一套配置时，先复制协议，再编辑副本。
 
 所有开放调用使用POST和JSON。先用应用标识 app_id、应用公钥 app_key 和应用密钥 app_secret，将令牌获取方式 grant_type 设为应用凭据模式 client_credentials，调用 `/system/token` 获取访问令牌 access_token；随后发送统一封装：
 
@@ -40,7 +40,10 @@
 | 接口 | 用途 |
 | --- | --- |
 | `/system/token` | 获取应用令牌 |
-| `/open/task/dispatch` | 下发单个任务 |
+| `/open/task/dispatch` | 下发单个设备任务 |
+| `/open/program-task/list` | 查询已授权且协议可用的编排任务，返回任务编码和发布标识 `taskVersion` |
+| `/open/program-task/contract` | 返回当前入参、出参、`protocolBinding: "current"` 与当前点位指纹 `protocolFingerprint` |
+| `/open/program-task/invoke` | 新业务号可以带 `expectedProtocolFingerprint`。如果读取合同后点位发生变化，返回 409，调用方重新读取当前合同核对参数后再试。同一业务号及内容的重试返回原运行 |
 | `/open/task/query` | 按时间水位查询任务及持久结果 |
 | `/open/alarm/query` | 查询报警变化 |
 | `/open/snapshot` | 读取当前连接及响应点位 |
@@ -52,6 +55,6 @@
 
 统一返回字段为接口结果码 errcode、接口结果说明 errmsg、调用追踪号 request_id、响应生成时间 timestamp 和业务返回对象 data；接口结果码 errcode 为0表示成功。已处理时间水位 sinceMillis 是自1970年起的毫秒数，查询按最后更新时间 last_update_time 和记录编号排序，并包含与水位相等的记录。完成本批处理后去重，再以最后一条已处理记录的业务更新时间推进水位。若同刻记录已达本次最大条数 limit，应提高该上限重新读取，不得跳过同刻记录，也不能直接用服务端查询时间 serverTimeMillis 推进水位。
 
-快照点位经过响应类型、范围及数组长度验证，采集质量 quality 不合格时返回无效状态 bad，点位对象 payload 为空值 null。堆垛机故障数组为60个16位有符号整数 Int16。协议类型和编码错误码4223/4224/4225、任务参数4241、权限403及版本冲突409的完整说明见Word文档。当前驱动要求缩放系数 scale 为1，OPC UA的64位无符号整数 UInt64 在定义发布前明确拒绝。
+快照点位经过响应类型、范围及数组长度验证，采集质量 quality 不合格时返回无效状态 bad，点位对象 payload 为空值 null。堆垛机故障数组为60个16位有符号整数 Int16。协议类型和编码错误码4223/4224/4225、任务参数4241、权限403及配置冲突409的完整说明见Word文档。当前驱动要求缩放系数 scale 为1，OPC UA的64位无符号整数 UInt64 在定义发布前明确拒绝。
 
 [Postman调用集合](CayleyWCS-WMS-Loop.postman_collection.json) · [真实协议仿真](../scripts/PROTOCOL_SIMULATION.md) · [已审核实施计划](plans/2026-10-13-protocol-point-contract-plan.md)

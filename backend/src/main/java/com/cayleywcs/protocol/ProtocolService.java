@@ -4,10 +4,13 @@ import com.cayleywcs.common.api.PageData;
 import com.cayleywcs.common.api.PageSearch;
 import com.cayleywcs.protocol.entity.ProtocolEntity;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
-import com.cayleywcs.protocol.entity.ProtocolRevisionEntity;
 import java.util.List;
 
 public interface ProtocolService {
+    record H5uAlignment(Long protocolId, Long rowVersion, Long deviceProtocolId, Long deviceRowVersion, Long httpProtocolId,
+                        List<com.cayleywcs.protocol.contract.ProtocolContractService.Difference> differences) { }
+
+    H5uAlignment alignH5u(Long id, Long rowVersion, Long deviceAppId, Long deviceProtocolId, Long deviceRowVersion, boolean publish);
 
     PageData<ProtocolEntity> page(PageSearch pageSearch);
 
@@ -34,5 +37,4 @@ public interface ProtocolService {
     ProtocolEntity cloneDraft(Long id);
     ProtocolEntity cloneDraft(Long id, Long appId);
     ProtocolEntity publish(Long id, Long rowVersion);
-    List<ProtocolRevisionEntity> revisions(Long id);
 }

@@ -15,7 +15,7 @@ public class DashboardController {
     public DashboardController(DashboardService service){this.service=service;}
     @PostMapping("/dashboard/devices") public ApiResponse<List<Map<String,Object>>> devices(){return ApiResponse.success(service.devices());}
     @PostMapping("/dashboard/selection") public ApiResponse<Boolean> selection(@RequestBody Map<String,Object> body){
-        service.saveSelection(RequestPayloads.parse(body,Set.of("appId","revisionId","fields"),DashboardService.Selection.class));
+        service.saveSelection(RequestPayloads.parse(body,Set.of("appId","protocolId","fields"),DashboardService.Selection.class));
         return ApiResponse.success(true);
     }
 }

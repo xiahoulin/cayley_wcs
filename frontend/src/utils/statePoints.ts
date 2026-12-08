@@ -1,5 +1,6 @@
 import type { ApplicationState, StatePoint } from '../api/deviceState'
-import { agvFieldValue, agvQualityLabel } from './agvLabels'
+import { agvFieldValue, agvQualityLabel, isAgvTargetDistance } from './agvLabels'
+import { formatDecimalReading } from './formatDecimalReading'
 import { parsePointJson } from './pointJson'
 
 export function pointQuality(point: StatePoint, state: ApplicationState, fetchedAt: number, now: number) {
@@ -9,12 +10,26 @@ export function pointQuality(point: StatePoint, state: ApplicationState, fetched
 }
 
 export const qualityLabel = (quality: string) => quality === 'PARTIAL' ? '部分有效' : quality === 'NOT_COLLECTED' ? '未加入采集' : quality === 'NO_READBACK' ? '未提供回读' : quality === 'UNCONFIGURED' ? '待配置采集端点' : agvQualityLabel(quality)
-export const pointValueLabel = (point: StatePoint) => {
- if(point.type==='OBJECT'&&point.value&&typeof point.value==='object'){
-  const group=point.value as {values?:Record<string,unknown>};const values=Object.values(group.values||{})
-  return `${values.filter(v=>v!=null).length}/${values.length} 项指标有效`
- }
- return agvFieldValue(point.sourceField ?? point.field, point.value)
+export function pointValueLabel(point: StatePoint, value = point.value) {
+  if (point.type === 'OBJECT' && value && typeof value === 'object') {
+    const group = value as { values?: Record<string, unknown> }
+    const values = Object.values(group.values || {})
+    return `${values.filter(v => v != null).length}/${values.length} 项指标有效`
+  }
+  const field = point.sourceField ?? point.field
+  if (!isAgvTargetDistance(field) && typeof value === 'string' && value && /^FLOAT(32|64)$/.test(point.type)) {
+    return formatDecimalReading(value)
+  }
+  return agvFieldValue(field, value)
+}
+
+export function pointUnitLabel(point: StatePoint) {
+  return point.unit?.trim() || (isAgvTargetDistance(point.sourceField ?? point.field) ? 'm' : '')
+}
+
+export function pointReadingLabel(point: StatePoint, value = point.value) {
+  const label = pointValueLabel(point, value)
+  return value == null || value === '' ? label : [label, pointUnitLabel(point)].filter(Boolean).join(' ')
 }
 
 export function pointGroup(point: StatePoint, state: ApplicationState): string {

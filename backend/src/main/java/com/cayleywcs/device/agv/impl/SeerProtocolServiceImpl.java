@@ -38,10 +38,10 @@ public class SeerProtocolServiceImpl implements SeerProtocolService {
             p.setData_format(Map.of());p.setTransport_template(Map.of());p=protocols.create(p);
             for(var point:SeerFunctionCatalog.points(p.getId(),api))protocols.createPoint(point);
             p=protocols.getById(p.getId());p=protocols.publish(p.getId(),p.getRow_version());
-            jdbc.update("insert into wcs_seer_function_binding(app_id,api,protocol_id,revision_id,tenant_id) values(?,?,?,?,?)",app.getId(),api,p.getId(),p.getPublished_revision_id(),app.getTenant_id());
+            jdbc.update("insert into wcs_seer_function_binding(app_id,api,protocol_id,tenant_id) values(?,?,?,?)",app.getId(),api,p.getId(),app.getTenant_id());
     }
-    @Override public Snapshot selected(ApplicationEntity app,long revisionId) {
-        var revision=contracts.resolveRevision(revisionId,"agv");var p=mapper.selectById(revision.protocolId());
+    @Override public Snapshot selected(ApplicationEntity app,long protocolId) {
+        var revision=contracts.resolveProtocol(protocolId,"agv");var p=mapper.selectById(revision.protocolId());
         if(p==null || !Boolean.TRUE.equals(p.getIs_valid()) || Boolean.TRUE.equals(p.getSuperseded()) || !Objects.equals(p.getApp_id(),app.getId())
                 || !Objects.equals(p.getTenant_id(),app.getTenant_id()) || !"published".equals(p.getLifecycle_state()) || !"enabled".equals(p.getStatus())
                 || !"tcp".equals(revision.protocolType()) || SeerFunctionCatalog.api(revision.points())==0)
@@ -49,9 +49,9 @@ public class SeerProtocolServiceImpl implements SeerProtocolService {
         return revision;
     }
     @Override public Snapshot binding(ApplicationEntity app,int api) {
-        var rows=jdbc.queryForList("select revision_id from wcs_seer_function_binding where app_id=? and api=? and tenant_id=?",app.getId(),api,app.getTenant_id());
+        var rows=jdbc.queryForList("select protocol_id from wcs_seer_function_binding where app_id=? and api=? and tenant_id=?",app.getId(),api,app.getTenant_id());
         if(rows.isEmpty())throw new WcsException(4223,"应用缺少独立仙工协议: "+api);
-        var revision=selected(app,((Number)rows.getFirst().get("revision_id")).longValue());
+        var revision=selected(app,((Number)rows.getFirst().get("protocol_id")).longValue());
         if(SeerFunctionCatalog.api(revision.points())!=api)throw new WcsException(4223,"仙工功能绑定与协议不匹配");return revision;
     }
     @Override public boolean independent(ApplicationEntity app){return "seer_agv".equals(app.getAdapter_type()) && jdbc.queryForObject("select count(*) from wcs_seer_function_binding where app_id=? and tenant_id=?",Integer.class,app.getId(),app.getTenant_id())>0;}

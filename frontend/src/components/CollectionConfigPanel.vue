@@ -6,7 +6,7 @@ import {collectionConfiguration,saveCollectionConfiguration,type CollectionConfi
 import {applicationState,type ApplicationState} from '../api/deviceState'
 import {protocolDetail,protocolPointDelete,type Protocol,type ProtocolPoint} from '../api/wcs'
 import {confirmAction} from '../utils/confirm'
-import {qualityLabel,pointValueLabel} from '../utils/statePoints'
+import {qualityLabel,pointReadingLabel,pointValueLabel} from '../utils/statePoints'
 
 const props=defineProps<{appId:number;appName?:string}>(),emit=defineEmits<{close:[];saved:[]}>()
 const config=ref<CollectionConfiguration>(),selectedProtocol=ref(0),state=ref<ApplicationState>(),error=ref(''),notice=ref(''),busy=ref(false),dirty=ref(false),search=ref('')
@@ -49,7 +49,11 @@ async function deleted(point:ProtocolPoint){if(!point.id||!await confirmAction(`
  try{await protocolPointDelete(point.id,point.row_version??0);await load(true);notice.value='协议点位已删除。'}catch(e){error.value=e instanceof Error?e.message:String(e)}}
 async function pointSaved(){pointDraft.value=undefined;await load(true);await refresh();notice.value='协议点位已保存，采集勾选保持。'}
 const current=(point:ProtocolPoint)=>state.value?.points.find(p=>p.pointId===point.id || !p.pointId&&p.field===point.field_name)
-const currentValue=(point:ProtocolPoint)=>{const sample=current(point);return sample?.quality==='GOOD'?pointValueLabel(sample):qualityLabel(sample?.quality||'UNKNOWN')}
+function currentValue(point: ProtocolPoint) {
+  const sample = current(point)
+  if (sample?.quality !== 'GOOD') return qualityLabel(sample?.quality || 'UNKNOWN')
+  return state.value?.deviceType === 'agv' ? pointReadingLabel(sample) : pointValueLabel(sample)
+}
 onMounted(async()=>{await load();await refresh();timer=setInterval(refresh,2000)})
 onUnmounted(()=>{stopped=true;if(timer)clearInterval(timer)})
 </script>
@@ -80,7 +84,7 @@ onUnmounted(()=>{stopped=true;if(timer)clearInterval(timer)})
     <tr v-for="point in points" :key="point.id"><td><input type="checkbox" :aria-label="'采集 '+point.field_name" :checked="binding?.pointIds.includes(point.id!)" :disabled="!binding||point.direction!=='response'||busy" @change="collect(point,($event.target as HTMLInputElement).checked)"/></td>
      <td><input type="checkbox" :aria-label="'展示 '+point.field_name" :checked="config.displayPointIds.includes(point.id!)" :disabled="!binding?.enabled||!binding.pointIds.includes(point.id!)||busy" @change="display(point,($event.target as HTMLInputElement).checked)"/></td>
      <td><strong>{{point.symbol_name||point.field_name}}</strong><small>{{point.field_name}} · {{point.direction==='response'?'响应':'请求'}} · {{point.point_scope==='internal'?'内部诊断':'业务点位'}}</small></td>
-     <td><code>{{point.address}}</code><small>{{point.logical_type||point.data_type}}</small></td><td class="collection-value" :title="String(currentValue(point))">{{currentValue(point)}}</td>
+     <td><code>{{point.address}}</code><small>{{point.logical_type||point.data_type}}</small></td><td class="collection-value" :class="{ 'agv-reading': state?.deviceType === 'agv' }" :title="currentValue(point)">{{currentValue(point)}}</td>
      <td class="actions"><button @click="edit(point)">编辑</button><button class="danger" @click="deleted(point)">删除点位</button></td></tr>
     <tr v-if="!points.length"><td colspan="6" class="empty-state">暂无协议点位</td></tr>
    </tbody></table></div>
@@ -95,4 +99,5 @@ onUnmounted(()=>{stopped=true;if(timer)clearInterval(timer)})
 
 <style scoped>
 .collection-mask{z-index:110}.collection-modal{width:min(1320px,96vw)}.collection-header{margin-bottom:16px}.collection-message{display:block;margin:10px 0}.collection-layout{display:grid;grid-template-columns:260px minmax(0,1fr);gap:20px;min-height:430px}.collection-sources{border-right:1px solid var(--border);padding-right:16px}.source-heading{display:flex;justify-content:space-between;margin-bottom:12px}.source-row{display:flex;flex-direction:column;align-items:flex-start;gap:6px;width:100%;padding:12px;margin:0 0 8px;text-align:left;white-space:normal}.source-row.active{border-color:var(--primary);background:var(--primary-soft,#eef5ff)}small{display:block;color:var(--muted);font-size:12px;margin-top:4px}.collection-main{min-width:0}.collection-controls{display:flex;gap:12px;align-items:flex-end;margin-bottom:16px}.collection-controls .field{flex:1}.binding-options{display:flex;align-items:center;gap:20px;padding:12px 0 16px}.binding-options .field{flex:1}.points-toolbar{margin-bottom:10px}.points-toolbar>input{max-width:280px}.collection-point-table{overflow:auto;max-height:440px;border:1px solid var(--border);border-radius:6px}.collection-point-table table{width:100%;min-width:660px}.collection-value{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.collection-help{color:var(--muted);font-size:12px;line-height:1.8;margin:12px 0}.collection-footer{padding-top:16px;margin-top:16px;border-top:1px solid var(--border)}input[type=checkbox]{width:16px;height:16px}.actions{white-space:nowrap}@media(max-width:900px){.collection-layout{grid-template-columns:1fr}.collection-sources{border-right:0;padding:0}.source-row{width:auto;display:inline-flex;margin-right:8px}.binding-options{flex-wrap:wrap}.collection-controls{flex-wrap:wrap}}
+.collection-value.agv-reading { white-space: normal; overflow-wrap: anywhere; }
 </style>

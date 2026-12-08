@@ -23,10 +23,6 @@ const signed = computed(() => {
     </div>
     <div class="grid2">
       <div class="field">
-        <label for="h5u-timeout">请求超时（毫秒）</label>
-        <input id="h5u-timeout" v-model="settings.requestTimeoutMs" type="number" min="100" max="60000" step="1" placeholder="默认 5000" />
-      </div>
-      <div class="field">
         <label for="h5u-security">OPC UA 安全策略</label>
         <select id="h5u-security" v-model="settings.opcuaSecurity">
           <option value="">自动（实机加密，内置仿真免证书）</option>

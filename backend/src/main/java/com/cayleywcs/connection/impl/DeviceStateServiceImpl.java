@@ -49,11 +49,11 @@ public class DeviceStateServiceImpl implements DeviceStateService {
     private Map<String,Object> summary(ApplicationEntity app) {
         Map<String,Object> row=new LinkedHashMap<>();var snapshot=connections.cachedSnapshot(app.getId());
         row.put("appId",app.getId());row.put("appCode",app.getApp_code());row.put("appName",app.getApp_name());row.put("deviceType",app.getDevice_type());
-        row.put("protocolId",app.getProtocol_id());row.put("protocolType",app.getProtocol_id()==null?"":protocols.getById(app.getProtocol_id()).getProtocol_type());row.put("revisionId",app.getProtocol_revision_id());
+        row.put("protocolId",app.getProtocol_id());row.put("protocolType",app.getProtocol_id()==null?"":protocols.getById(app.getProtocol_id()).getProtocol_type());row.put("protocolId",app.getProtocol_id());
         row.put("configurationEpoch",app.getConfiguration_epoch());row.put("enabled",app.getEnabled());row.put("workMode",app.getWork_mode());
         row.put("adapterType",com.cayleywcs.adapter.ApplicationAdapterCatalog.type(app));
         row.put("deviceConnection",connections.cachedDeviceConnection(app.getId()));
-        row.put("desiredState",app.getDesired_state());row.put("state",app.getProtocol_revision_id()==null?"UNCONFIGURED":snapshot==null?"CLOSED":snapshot.state());
+        row.put("desiredState",app.getDesired_state());row.put("state",app.getProtocol_id()==null?"UNCONFIGURED":snapshot==null?"CLOSED":snapshot.state());
         row.put("connected",snapshot!=null);row.put("lastHeartbeatAt",snapshot==null?null:snapshot.lastHeartbeatAt());
         row.put("retryCount",snapshot==null?0:snapshot.retryCount());return row;
     }
@@ -66,7 +66,7 @@ public class DeviceStateServiceImpl implements DeviceStateService {
     }
     @Override public Map<String,Object> state(Long appId) {
         var app=applications.getById(appId);var result=summary(app);
-        if(app.getProtocol_revision_id()==null) {
+        if(app.getProtocol_id()==null) {
             result.put("faults",Map.of("supported",false,"quality","UNSUPPORTED","active",List.of(),"unconfiguredCodes",List.of()));
             result.put("points",List.of());result.put("serverTime",System.currentTimeMillis());result.put("staleAfterMs",6000);
             result.put("settingReason","应用尚未选定已发布协议，请先在应用所属协议下维护点位");return result;
@@ -168,7 +168,7 @@ public class DeviceStateServiceImpl implements DeviceStateService {
     @Override public Map<String,Object> set(Setting request) {
         return coordinator.exclusive(request.appId(),()->{
             var app=applications.getById(request.appId());
-            if(!Objects.equals(request.revisionId(),app.getProtocol_revision_id()) || !Objects.equals(request.configurationEpoch(),app.getConfiguration_epoch()))
+            if(!Objects.equals(request.protocolId(),app.getProtocol_id()) || !Objects.equals(request.configurationEpoch(),app.getConfiguration_epoch()))
                 throw new WcsException(409,"应用点位版本已变化，请刷新状态后重新设置");
             return connections.writePayload(request.appId(),request.payload());
         });

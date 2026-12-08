@@ -113,7 +113,9 @@ public class WebhookScanner {
         }
         for (BaseEntity row : rows) {
             String eventType = classify(source, statusOf(row));
-            if (eventType != null && wh.getEvent_types().contains(eventType) && scopeMatches(wh, source, row)) {
+            if (eventType != null && !(row instanceof TaskEntity task && task.getIdempotency_scope()!=null
+                    && task.getIdempotency_scope().startsWith("program:"))
+                    && wh.getEvent_types().contains(eventType) && scopeMatches(wh, source, row)) {
                 insertDelivery(wh, eventType, row.getId(), payload(source, eventType, row));
             }
         }
@@ -212,6 +214,10 @@ public class WebhookScanner {
                 m.put("appId", t.getApp_id());
                 m.put("status", t.getStatus());
                 m.put("errorCode", t.getError_code());
+                String effect=com.cayleywcs.task.TaskPublicView.effect(t);m.put("effect",effect);
+                if(Boolean.TRUE.equals(t.getEffect_scope_verified()) && !"UNKNOWN".equals(effect))m.put("effect_scope","WHOLE_TASK");
+                m.put("native_task_num",t.getNative_task_num());
+                m.put("handshakeStep",t.getHandshake_step());
                 m.put("chainId", t.getChain_id());
                 m.put("wmsRef", t.getWms_ref());
                 m.put("result",t.getResult());

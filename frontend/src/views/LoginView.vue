@@ -6,8 +6,8 @@ import { auth } from '../store/auth'
 import DesignIcon from '../components/DesignIcon.vue'
 
 const router = useRouter()
-const userName = ref('admin')
-const password = ref('1')
+const userName = ref('')
+const password = ref('')
 const error = ref('')
 const loading = ref(false)
 

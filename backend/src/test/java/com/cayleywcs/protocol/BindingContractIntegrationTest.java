@@ -29,6 +29,10 @@ import org.springframework.transaction.annotation.Transactional;
 @ActiveProfiles("test-flyway")
 @Transactional
 class BindingContractIntegrationTest {
+    @org.springframework.test.context.DynamicPropertySource
+    static void database(org.springframework.test.context.DynamicPropertyRegistry properties) {
+        CurrentProtocolMaintenanceTest.database(properties);
+    }
     @Autowired ProtocolService protocols;
     @Autowired ProtocolContractService contracts;
     @Autowired ApplicationService apps;
@@ -42,7 +46,7 @@ class BindingContractIntegrationTest {
     ProtocolEntity publish(String code) { var p=protocol(code); return protocols.publish(p.getId(),p.getRow_version()); }
     ApplicationEntity app(ProtocolEntity p,String direction,String type) {
         ApplicationEntity a=new ApplicationEntity(); a.setApp_code("contract-"+UUID.randomUUID());a.setApp_name("合同测试");
-        a.setDevice_type(type);a.setDirection(direction);a.setEnabled(true);a.setConn_params(Map.of());a.setMax_retry(1L);a.setHeartbeat_interval_ms(1000L); a=apps.create(a);var copy=protocols.cloneDraft(p.getId(),a.getId());copy=protocols.publish(copy.getId(),copy.getRow_version());a.setProtocol_id(copy.getId());a.setProtocol_revision_id(copy.getPublished_revision_id());return apps.update(a);
+        a.setDevice_type(type);a.setDirection(direction);a.setEnabled(true);a.setConn_params(Map.of());a.setMax_retry(1L);a.setHeartbeat_interval_ms(1000L); a=apps.create(a);var copy=protocols.cloneDraft(p.getId(),a.getId());copy=protocols.publish(copy.getId(),copy.getRow_version());a.setProtocol_id(copy.getId());return apps.update(a);
     }
     AppBindingEntity relation(ApplicationEntity up,ApplicationEntity down) { AppBindingEntity row=new AppBindingEntity();row.setUpstream_app_id(up.getId());row.setDownstream_app_id(down.getId());row.setEnabled(true);return row; }
 
@@ -51,7 +55,7 @@ class BindingContractIntegrationTest {
         ApplicationEntity down=app(publish("PALLET_SIM_OPCUA"),"downstream","stacker");
         var match=contracts.requireMatch(up,down); assertThat(match.compatible()).isTrue();
         var row=bindings.create(relation(up,down));
-        assertThat(row.getUpstream_revision_id()).isEqualTo(up.getProtocol_revision_id()); assertThat(row.getDownstream_revision_id()).isEqualTo(down.getProtocol_revision_id());
+        assertThat(row.getUpstream_protocol_id()).isEqualTo(up.getProtocol_id()); assertThat(row.getDownstream_protocol_id()).isEqualTo(down.getProtocol_id());
         assertThat(bindings.isAllowed(up.getId(),down.getId(),1L)).isTrue();
         bindings.delete(row.getId()); assertThat(bindings.isAllowed(up.getId(),down.getId(),1L)).isFalse();
         var restored=bindings.create(relation(up,down)); assertThat(restored.getId()).isEqualTo(row.getId());
@@ -76,11 +80,19 @@ class BindingContractIntegrationTest {
         ProtocolEntity physical=publish("DOOR_SIM"); ApplicationEntity down=app(physical,"downstream","auto_door");
         bindings.create(relation(up,down));
         assertThatThrownBy(()->bindings.create(relation(down,up))).hasMessageContaining("方向");
-        assertThatThrownBy(()->jdbc.update("update wcs_application set tenant_id=2 where id=?",down.getId())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
-        assertThatThrownBy(()->jdbc.update("update wcs_application set protocol_revision_id=? where id=?",up.getProtocol_revision_id(),down.getId())).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        // PostgreSQL keeps a transaction aborted after a constraint violation until rollback to a savepoint.
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) connection -> {
+            for(String statement:List.of("update wcs_application set tenant_id=2 where id="+down.getId(),
+                    "update wcs_application set protocol_id="+up.getProtocol_id()+" where id="+down.getId())) {
+                var sp=connection.setSavepoint();
+                try(var command=connection.createStatement()) {assertThatThrownBy(()->command.executeUpdate(statement)).isInstanceOf(java.sql.SQLException.class);}
+                finally {connection.rollback(sp);connection.releaseSavepoint(sp);}
+            }
+            return null;
+        });
         assertThat(bindings.isAllowed(up.getId(),down.getId(),2L)).isFalse();
         var newer=protocols.cloneDraft(down.getProtocol_id());newer=protocols.publish(newer.getId(),newer.getRow_version());
-        jdbc.update("update wcs_application set protocol_id=?,protocol_revision_id=? where id=?",newer.getId(),newer.getPublished_revision_id(),down.getId());
+        jdbc.update("update wcs_application set protocol_id=? where id=?",newer.getId(),down.getId());
         sessions.clearCache();
         assertThat(bindings.isAllowed(up.getId(),down.getId(),1L)).isFalse();
         ApplicationEntity changed=appRows.selectById(down.getId());assertThat(contracts.match(up,changed).compatible()).isTrue();

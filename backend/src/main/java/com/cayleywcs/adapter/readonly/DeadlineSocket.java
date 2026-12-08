@@ -26,7 +26,7 @@ public final class DeadlineSocket implements AutoCloseable {
         if (connected()) return;
         Socket candidate = new Socket(); socket = candidate;
         try {
-            candidate.connect(new InetSocketAddress(endpoint.host(), endpoint.port()), endpoint.timeoutMs());
+            candidate.connect(new InetSocketAddress(endpoint.host(), endpoint.port()), com.cayleywcs.adapter.ProtocolTimeout.current(endpoint.timeoutMs()));
             if (terminated) { candidate.close(); throw new IOException("session stopped"); }
             candidate.setTcpNoDelay(true); candidate.setSoTimeout(endpoint.timeoutMs());
         } catch (IOException ex) { close(); throw ex; }
@@ -46,10 +46,13 @@ public final class DeadlineSocket implements AutoCloseable {
 
     private <T> T exchange(byte[] request, com.cayleywcs.adapter.ExecutionStop.Dispatch dispatch, Reply<T> reply,
             boolean keepIdleTimeout) throws IOException {
+        int ms=com.cayleywcs.adapter.ProtocolTimeout.current(endpoint.timeoutMs());
+        long expires = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(ms);
         connect();
         Socket active = socket;
-        long expires = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(endpoint.timeoutMs());
-        var deadline = DEADLINES.schedule(() -> closeSocket(active), endpoint.timeoutMs(), TimeUnit.MILLISECONDS);
+        long left=expires-System.nanoTime();
+        if(left<=0) throw new SocketTimeoutException("connect consumed response deadline");
+        var deadline = DEADLINES.schedule(() -> closeSocket(active), left, TimeUnit.NANOSECONDS);
         try {
             if (terminated) throw new IOException("session stopped");
             dispatch.send(()->active.getOutputStream().write(request));

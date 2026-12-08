@@ -31,7 +31,7 @@ public class ConnectionController {
     @PostMapping("/connection/applications") public ApiResponse<List<Map<String,Object>>> applications() { return ApiResponse.success(deviceStates.applications()); }
     @PostMapping("/connection/state") public ApiResponse<Map<String,Object>> state(@RequestBody IdRequest request) { return ApiResponse.success(deviceStates.state(request.id())); }
     @PostMapping("/connection/state/set") public ApiResponse<Map<String,Object>> set(@RequestBody Map<String,Object> body) {
-        var request=RequestPayloads.parse(body,Set.of("appId","revisionId","configurationEpoch","payload"),DeviceStateService.Setting.class);
+        var request=RequestPayloads.parse(body,Set.of("appId","protocolId","configurationEpoch","payload"),DeviceStateService.Setting.class);
         return ApiResponse.success(deviceStates.set(request));
     }
 

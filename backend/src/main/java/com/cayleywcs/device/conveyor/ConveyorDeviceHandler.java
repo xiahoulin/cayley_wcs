@@ -81,6 +81,7 @@ public class ConveyorDeviceHandler extends AbstractDeviceHandler {
             return enterClearing(t);
         }
         if (st == 0) {
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("DEVICE_START_UNCONFIRMED","输送线启动后未返回原作业");
             // 启动后设备回空闲：疑似设备复位/启动丢失，连续多轮无进展判失败（避免无限空转）
             if (bumpStall(t) >= STALL_LIMIT) {
                 fail(t, "输送线启动后任务态回 0，疑似设备复位/启动丢失", 0);

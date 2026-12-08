@@ -13,7 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.paho.mqttv5.client.MqttCallback;
-import org.eclipse.paho.mqttv5.client.MqttClient;
+import org.eclipse.paho.mqttv5.client.MqttAsyncClient;
 import org.eclipse.paho.mqttv5.client.MqttConnectionOptions;
 import org.eclipse.paho.mqttv5.client.MqttDisconnectResponse;
 import org.eclipse.paho.mqttv5.client.IMqttToken;
@@ -29,7 +29,7 @@ public class MqttAdapter extends AbstractProtocolAdapter {
     private record Sample(byte[] body, long collectedAt) { }
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
     private final Map<String, Sample> latest = new ConcurrentHashMap<>();
-    private volatile MqttClient client;
+    private volatile MqttAsyncClient client;
     private int qos;
     private long timeoutMs;
     private int maxMessageBytes;
@@ -54,7 +54,7 @@ public class MqttAdapter extends AbstractProtocolAdapter {
 
     @Override protected void doConnect(AdapterContext ctx) throws Exception {
         qos = Math.toIntExact(ctx.connParamLong("qos", 1));
-        timeoutMs = ctx.connParamLong("requestTimeoutMs", 5000);
+        timeoutMs = ctx.timeoutMs();
         maxMessageBytes = Math.toIntExact(ctx.connParamLong("maxMessageBytes", 1048576));
         format = ctx.connParam("messageFormat", "point-json-v1");
         if (qos < 0 || qos > 2 || timeoutMs <= 0 || maxMessageBytes <= 0 || maxMessageBytes > 8388608
@@ -63,24 +63,28 @@ public class MqttAdapter extends AbstractProtocolAdapter {
         }
         latest.clear();
         subscriptions.clear();
-        client = new MqttClient(ctx.connParam("broker", "tcp://127.0.0.1:1883"),
+        client = new MqttAsyncClient(ctx.connParam("broker", "tcp://127.0.0.1:1883"),
                 ctx.connParam("clientId", "wcs-" + ctx.application().getApp_code()), new MemoryPersistence());
-        client.setTimeToWait(ctx.connParamLong("connectTimeoutMs", 5000));
+        var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs);
         client.setCallback(new ResponseCallback());
         var options = new MqttConnectionOptions();
-        options.setAutomaticReconnect(true);
+        options.setAutomaticReconnect(false);
+        options.setConnectionTimeout((int)((timeoutMs+999)/1000));
         options.setCleanStart(true);
         String username = ctx.connParam("username", "");
         if (!username.isBlank()) {
             options.setUserName(username);
             options.setPassword(ctx.connParam("password", "").getBytes(StandardCharsets.UTF_8));
         }
-        client.connect(options);
-        subscribe();
-        client.setTimeToWait(Math.max(1000, timeoutMs));
+        client.connect(options).waitForCompletion(budget.remaining());
+        subscribe(budget);
     }
 
-    private synchronized void subscribe() throws MqttException {
+    private final java.util.concurrent.locks.ReentrantLock topicsLock=new java.util.concurrent.locks.ReentrantLock(true);
+    private void subscribe() throws MqttException { subscribe(new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs)); }
+    private void subscribe(com.cayleywcs.adapter.ProtocolTimeout.Budget budget) throws MqttException {
+        budget.lock(topicsLock);
+        try {
         var points=collectionPoints==null?context.points():new java.util.ArrayList<>(collectionPoints);
         if(collectionPoints!=null && "point-json-v1".equals(format))points.addAll(context.points().stream().filter(p->"request".equals(p.getDirection())).toList());
         var desired=new java.util.LinkedHashSet<String>();
@@ -91,22 +95,25 @@ public class MqttAdapter extends AbstractProtocolAdapter {
                 desired.add(point.getAddress());
             }
         }
-        for(String topic:java.util.Set.copyOf(subscriptions))if(!desired.contains(topic)){client.unsubscribe(topic);subscriptions.remove(topic);latest.remove(topic);}
-        for(String topic:desired)subscribeTopic(topic);
+        for(String topic:java.util.Set.copyOf(subscriptions))if(!desired.contains(topic)){client.unsubscribe(topic).waitForCompletion(budget.remaining());subscriptions.remove(topic);latest.remove(topic);}
+        for(String topic:desired)subscribeTopic(topic,budget);
+        } finally {topicsLock.unlock();}
     }
-    private synchronized void subscribeTopic(String topic) throws MqttException {
-        validateTopic(topic);
-        if(!subscriptions.contains(topic)){client.subscribe(topic,qos);subscriptions.add(topic);}
+    private void subscribeTopic(String topic,com.cayleywcs.adapter.ProtocolTimeout.Budget budget) throws MqttException {
+        budget.lock(topicsLock);
+        try { validateTopic(topic);
+            if(!subscriptions.contains(topic)){client.subscribe(topic,qos).waitForCompletion(budget.remaining());subscriptions.add(topic);}
+        } finally {topicsLock.unlock();}
     }
 
     @Override protected void doDisconnect() throws Exception {
         failPending("MQTT 连接已关闭");
         latest.clear();
         subscriptions.clear();
-        MqttClient active = client;
+        MqttAsyncClient active = client;
         client = null;
         if (active != null) {
-            try { if (active.isConnected()) { active.disconnect(); } }
+            try { if (active.isConnected()) { active.disconnect(0).waitForCompletion(Math.max(1,timeoutMs)); } }
             finally { active.close(); }
         }
     }
@@ -139,7 +146,7 @@ public class MqttAdapter extends AbstractProtocolAdapter {
             try {
                 byte[] bytes = JSON.writeValueAsBytes(encoded);
                 checkLength(bytes);
-                client.publish(point.getAddress(), bytes, qos, false);
+                client.publish(point.getAddress(), bytes, qos, false).waitForCompletion(com.cayleywcs.adapter.ProtocolTimeout.current(timeoutMs));
             } catch (Exception ex) { throw ProtocolException.io(point.getField_name(), ex); }
         }
     }
@@ -148,11 +155,13 @@ public class MqttAdapter extends AbstractProtocolAdapter {
         CompletableFuture<PointMessage> reply = new CompletableFuture<>();
         pending.put(request.correlation_id(), new Pending(responseTopic(point), reply));
         try {
-            subscribeTopic(responseTopic(point));
+            var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs);
+            subscribeTopic(responseTopic(point),budget);
             byte[] bytes = request.bytes();
             checkLength(bytes);
-            client.publish(requestTopic(point), bytes, qos, false);
-            return reply.get(timeoutMs, TimeUnit.MILLISECONDS).responseValue(request, point.getField_name());
+            budget.remaining();
+            client.publish(requestTopic(point), bytes, qos, false).waitForCompletion(budget.remaining());
+            return reply.get(budget.remaining(), TimeUnit.MILLISECONDS).responseValue(request, point.getField_name());
         } catch (Exception ex) { throw ProtocolException.io(point.getField_name(), ex); }
         finally { pending.remove(request.correlation_id()); }
     }

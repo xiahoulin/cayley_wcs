@@ -102,6 +102,7 @@ public abstract class AbstractDeviceHandler implements DeviceHandler {
             }
             return dispatcher.dispatch(task, appId, step);
         } catch (RuntimeException ex) {
+            if(com.cayleywcs.adapter.ProtocolRecovery.managed())throw ex;
             log.warn("task {} {} 步异常，本步放弃下轮重试: {}", task.getTask_no(), step, ex.getMessage());
             return true;
         }
@@ -130,11 +131,13 @@ public abstract class AbstractDeviceHandler implements DeviceHandler {
 
     protected int readInt(Long appId, String field) {
         Object v = connectionManager.readPoint(appId, field);
+        if(!(v instanceof Number) && com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("FEEDBACK_MISSING","设备缺少 "+field);
         return v instanceof Number n ? n.intValue() : 0;
     }
 
     protected long readLong(Long appId, String field) {
         Object v = connectionManager.readPoint(appId, field);
+        if(!(v instanceof Number) && com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("FEEDBACK_MISSING","设备缺少 "+field);
         return v instanceof Number n ? n.longValue() : 0L;
     }
 
@@ -156,6 +159,14 @@ public abstract class AbstractDeviceHandler implements DeviceHandler {
                 return 0; // 点位不存在：无故障闸
             }
             throw ex;
+        }
+        if(com.cayleywcs.adapter.ProtocolRecovery.managed()){
+            var signals=new java.util.ArrayList<com.cayleywcs.adapter.FaultFeedback.Signal>();
+            var values=v instanceof Iterable<?> list?list:v==null?java.util.List.of():java.util.Collections.singletonList(v);
+            if(v==null)com.cayleywcs.adapter.ProtocolRecovery.anomaly("FAULT_FEEDBACK_UNKNOWN","缺少故障反馈");
+            for(var item:values){if(!(item instanceof Number))com.cayleywcs.adapter.ProtocolRecovery.anomaly("FAULT_FEEDBACK_INVALID","故障反馈格式无效");
+                long code=((Number)item).longValue();if(code!=0)signals.add(new com.cayleywcs.adapter.FaultFeedback.Signal(code,"error"));}
+            com.cayleywcs.adapter.ProtocolRecovery.assess(signals);return 0;
         }
         if (v instanceof Number n) {
             return n.intValue();

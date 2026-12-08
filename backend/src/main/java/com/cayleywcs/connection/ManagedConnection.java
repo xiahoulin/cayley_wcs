@@ -123,6 +123,7 @@ public class ManagedConnection {
         this.latest = latest;
     }
 
+    public com.cayleywcs.adapter.FaultFeedback faults() { return faults; }
     public void setFaults(com.cayleywcs.adapter.FaultFeedback faults) { this.faults=faults; }
 
     public ScheduledFuture<?> workerFuture() {

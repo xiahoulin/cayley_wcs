@@ -37,6 +37,7 @@ public class ProgramProjectService {
     }
     public Map<String,Object> view(Map<String,Object> row) {
         var result=new LinkedHashMap<>(row);result.remove("version");String path=text(row,"project_path");
+        result.put("definition",withTaskRoot(object(row.get("definition"))));
         result.put("directory",parent(path));result.put("projectPath","~/wcsdata/agv-script/"+path);return result;
     }
     private static String parent(String path){int slash=path.lastIndexOf('/');return slash<0?"":path.substring(0,slash);}
@@ -82,12 +83,14 @@ public class ProgramProjectService {
         }catch(IOException e){throw io(e);}
     }
     public synchronized Map<String,Object> save(long tenant,Map<String,Object> request) {
+        var normalized=new LinkedHashMap<>(request);
+        normalized.put("definition",withTaskRoot(object(request.get("definition"))));
         return transactions.execute(status->{
             String id=text(request,"id");Map<String,Object> old=id.isBlank()?Map.of():repository.program(id,tenant);
             boolean local="local".equals(text(request,"storage"));
             String name=part(text(request,"name").trim()),oldPath=text(old,"project_path");
             try {
-                var row=local?repository.save(request,tenant):null;
+                var row=local?repository.save(normalized,tenant):null;
                 String path;
                 if(local) {
                     // The browser owns the local folder; the runtime copy belongs to the program ID.
@@ -100,7 +103,7 @@ public class ProgramProjectService {
                 Path dir=resolve(tenant,parent(path));if(Files.exists(dir.resolve("steps.xml")))throw new WcsException(4223,"不能将工程保存到另一个工程内部");
                 boolean own=path.equals(old.get("project_path"));
                 if(!own&&(Files.exists(resolve(tenant,path))||repository.list(tenant).stream().anyMatch(p->path.equals(p.get("project_path")))))throw new WcsException(409,"该目录已有同名工程，请修改程序名或保存目录");
-                if(row==null)row=repository.save(request,tenant);
+                if(row==null)row=repository.save(normalized,tenant);
                 repository.projectPath(text(row,"id"),tenant,path);refresh(tenant);
                 if(!text(old,"project_path").isBlank()&&!own)afterCommit(()->removeGenerated(tenant,text(old,"project_path")));
                 return view(repository.program(text(row,"id"),tenant));
@@ -137,6 +140,50 @@ public class ProgramProjectService {
         return Map.of("program",view(row),"files",files(tenant,row));
     }
     public synchronized String source(long tenant,Map<String,Object> row){verify(tenant,row);return ProgramProjectCodec.javascript(object(row.get("definition")));}
+
+    /** Remove only this project's generated pair; other files in a shared classification directory are never removed. */
+    public synchronized void deleteGeneratedFiles(long tenant,Map<String,Object> row) {
+        if(!TransactionSynchronizationManager.isActualTransactionActive())throw new IllegalStateException("删除工程需要事务");
+        String path=text(row,"project_path"),id=text(row,"id");
+        if(path.isBlank())return;
+        String first=path.split("/",2)[0];
+        boolean privatePath=(".runtime/"+id).equals(path);
+        if((first.equals(".runtime")&&!privatePath)||(tenant==1 && first.matches("tenant-\\d+")))
+            throw new WcsException(409,"工程目录归属不一致，请核对后再删除");
+        try {
+            Path dir=resolve(tenant,path);
+            if(!Files.exists(dir,LinkOption.NOFOLLOW_LINKS))return;
+            Path expectedBase=root.toRealPath();
+            if(tenant!=1)expectedBase=expectedBase.resolve("tenant-"+tenant);
+            if(!Files.isDirectory(dir,LinkOption.NOFOLLOW_LINKS)||!dir.toRealPath().equals(expectedBase.resolve(path)))
+                throw new WcsException(409,"工程目录不在所属租户的工程根目录中");
+            var expected=files(tenant,row);
+            var owned=new LinkedHashMap<Path,byte[]>();
+            for(var file:expected.entrySet()) {
+                Path target=dir.resolve(file.getKey());
+                if(!Files.exists(target,LinkOption.NOFOLLOW_LINKS))continue;
+                byte[] bytes=file.getValue().getBytes(StandardCharsets.UTF_8);
+                if(!Files.isRegularFile(target,LinkOption.NOFOLLOW_LINKS)||Files.size(target)!=bytes.length
+                        ||!Arrays.equals(Files.readAllBytes(target),bytes))
+                    throw new WcsException(409,"工程文件与保存的任务不一致，已保留文件，请核对后再删除");
+                owned.put(target,bytes);
+            }
+            if(!privatePath && !owned.isEmpty() && !owned.containsKey(dir.resolve("steps.xml")))
+                throw new WcsException(409,"工程缺少标识文件 steps.xml，无法确认文件归属");
+            if(!privatePath && owned.isEmpty())return;
+            var removed=new LinkedHashMap<Path,byte[]>();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){
+                @Override public void afterCompletion(int status) {
+                    if(status==STATUS_ROLLED_BACK)try {
+                        Files.createDirectories(dir);
+                        for(var entry:removed.entrySet())atomic(entry.getKey(),entry.getValue());
+                    } catch(IOException ex){throw new IllegalStateException("删除工程文件回滚失败",ex);}
+                }
+            });
+            for(var entry:owned.entrySet()){Files.delete(entry.getKey());removed.put(entry.getKey(),entry.getValue());}
+            try{Files.delete(dir);}catch(DirectoryNotEmptyException ignored){/* keep unrelated user files */}
+        }catch(IOException e){throw io(e);}
+    }
     private void verify(long tenant,Map<String,Object> row) {
         try {Path dir=resolve(tenant,text(row,"project_path"));for(var file:files(tenant,row).entrySet())if(Files.isSymbolicLink(dir.resolve(file.getKey()))||!Files.readString(dir.resolve(file.getKey())).equals(file.getValue()))throw new WcsException(409,"工程文件与步骤不一致，请重新保存或导入配对的 JS/XML 工程");}
         catch(IOException e){throw io(e);}
@@ -172,7 +219,12 @@ public class ProgramProjectService {
         return transactions.execute(status->{
             String directory=relative(text(request,"directory"));var mapping=new LinkedHashMap<String,String>();for(var p:bundle.programs())mapping.put(text(p,"id"),UUID.randomUUID().toString());
             for(var p:bundle.programs()) {
-                var def=object(p.get("definition"));for(var n:flatten(def)) {
+                var def=withTaskRoot(object(p.get("definition")));
+                var task=taskRoot(def);
+                task.remove("ownerAppId");
+                task.remove("protocolAppId");
+                task.remove("protocolId");
+                for(var n:flatten(def)) {
                     if("CALL".equals(n.get("type"))&&!text(n,"programId").isBlank()){String replacement=mapping.get(text(n,"programId"));if(replacement==null)throw new WcsException(4223,"导入工程缺少被引用的子程序");n.put("programId",replacement);}
                     if("PROTOCOL".equals(n.get("type")))protocols.validateNode(n,tenant);
                 }

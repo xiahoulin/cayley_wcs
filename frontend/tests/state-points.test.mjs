@@ -10,7 +10,8 @@ async function moduleUrl(name) {
   for (const match of js.matchAll(/from ['"]\.\/(\w+)['"]/g)) js = js.replace(match[0], `from '${await moduleUrl(match[1])}'`)
   return `data:text/javascript;base64,${Buffer.from(js).toString('base64')}`
 }
-const { parseStatePointInput: parse, validateStatePointValue: validate, stateSettingPayload: payload, pointQuality } = await import(await moduleUrl('statePoints'))
+const { parseStatePointInput: parse, validateStatePointValue: validate, stateSettingPayload: payload, pointQuality,
+  pointValueLabel, pointReadingLabel } = await import(await moduleUrl('statePoints'))
 const point = (type, constraints = {}, extra = {}) => ({ field: 'parameter', type, constraints, writable: true, canSet: true, ...extra })
 
 test('numeric edits preserve zero, reject empty, fractional integers, range overflow and unsafe JSON integers', () => {
@@ -64,4 +65,23 @@ test('stale readings age using server time even if the browser clock differs', (
   const p = { readable: true, receivedAt: 99000, quality: 'GOOD' }, state = { serverTime: 100000, staleAfterMs: 6000 }
   assert.equal(pointQuality(p, state, 1000, 1000), 'GOOD')
   assert.equal(pointQuality(p, state, 1000, 7001), 'STALE')
+})
+test('AGV distance truncates to two fractional digits and fills a missing metre unit', () => {
+  const distance = point('FLOAT64', {}, { field: 'nav_target_dist', sourceField: 'target_dist', unit: '', value: 10.889638823631984 })
+  assert.equal(pointReadingLabel(distance), '10.88 m')
+  assert.equal(pointReadingLabel(distance, '9.999E-2'), '0.09 m')
+  assert.equal(pointReadingLabel(distance, 0), '0.00 m')
+  assert.equal(pointReadingLabel(distance, '1.15'), '1.15 m')
+  assert.equal(pointReadingLabel(distance, -1.239), '-1.23 m')
+  assert.equal(pointReadingLabel({ ...distance, sourceField: undefined, unit: 'mm' }), '10.88 mm')
+  assert.equal(pointReadingLabel(distance, null), '未提供')
+  assert.equal(distance.value, 10.889638823631984)
+})
+test('AGV telemetry expands numeric exponents and keeps station codes as text', () => {
+  const speed = point('FLOAT64', {}, { field: 'speed_vx', sourceField: 'vx', unit: 'm/s', value: 2.5e-7 })
+  assert.equal(pointReadingLabel(speed), '0.00000025 m/s')
+  assert.equal(pointValueLabel(speed, '2.5E-7'), '0.00000025')
+  assert.equal(pointValueLabel(speed, -1.01e21), '-1010000000000000000000')
+  assert.equal(pointValueLabel(speed, Number.MIN_VALUE), '0.' + '0'.repeat(323) + '5')
+  assert.equal(pointValueLabel(point('STRING', {}, { field: 'nav_target_id', value: '1E5' })), '1E5')
 })

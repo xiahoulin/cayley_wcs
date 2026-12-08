@@ -21,13 +21,19 @@ public final class PointContractValidator {
     private PointContractValidator() { }
 
     public static void definition(String protocol, ProtocolPointEntity point) {
+        definition(protocol, point, false);
+    }
+    public static void taskDefinition(ProtocolPointEntity point) {
+        definition("http", point, true);
+    }
+    private static void definition(String protocol, ProtocolPointEntity point, boolean task) {
         if (point.getField_name() == null || !point.getField_name().matches("[A-Za-z_][A-Za-z0-9_]{0,127}")) fail(4223, point, "字段编码无效");
-        if (point.getTemplate_code() == null || !DevicePointTemplates.CODES.contains(point.getTemplate_code())) fail(4223, point, "设备模板未实现");
-        if (point.getTemplate_version() == null || point.getTemplate_version() < 1) fail(4223, point, "模板版本必须为正整数");
+        if (!task && (point.getTemplate_code() == null || !DevicePointTemplates.CODES.contains(point.getTemplate_code()))) fail(4223, point, "设备模板未实现");
+        if (!task && (point.getTemplate_version() == null || point.getTemplate_version() < 1)) fail(4223, point, "模板版本必须为正整数");
         if (point.getDirection() == null || !Set.of("request", "response").contains(point.getDirection())) fail(4223, point, "方向必须为 request 或 response");
         if (point.getPoint_scope() == null || !Set.of("business", "internal").contains(point.getPoint_scope())) fail(4223, point, "用途必须为 business 或 internal");
         if (point.getOperation() == null || point.getOperation().isBlank()) fail(4223, point, "操作必填");
-        if (point.getAddress() == null || point.getAddress().isBlank()) fail(4223, point, "原生映射地址必填");
+        if (!task && (point.getAddress() == null || point.getAddress().isBlank())) fail(4223, point, "原生映射地址必填");
         if (point.getRequired() == null || point.getNullable() == null) fail(4223, point, "必填与空值规则必须明确");
         String nativeType;
         String logical;
@@ -39,7 +45,7 @@ public final class PointContractValidator {
         for (String key : List.of("byte_order", "word_order")) if (constraints.containsKey(key)) {
             if (!"modbus_tcp".equals(protocol) || !Set.of("BIG_ENDIAN", "LITTLE_ENDIAN").contains(String.valueOf(constraints.get(key)))) fail(4223, point, key + " 仅允许Modbus的BIG_ENDIAN或LITTLE_ENDIAN原生映射");
         }
-        nativeMapping(protocol, point, nativeType, constraints);
+        if(!task)nativeMapping(protocol, point, nativeType, constraints);
         boolean taskWord = H5uStackerContract.usesTaskWord(protocol, point) && "UINT16".equals(logical) && "INT16".equals(nativeType);
         if (!nativeType.equals(logical) && !taskWord && !integerCompatible(logical, nativeType, constraints)) fail(4224, point, "逻辑类型 " + logical + " 与原生类型 " + nativeType + " 不能无损映射");
         if (point.getScale() != null && point.getScale().compareTo(BigDecimal.ONE) != 0) fail(4224, point, "当前驱动未实现可逆缩放，发布要求 scale=1");

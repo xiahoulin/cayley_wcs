@@ -90,8 +90,11 @@ class ExternalPlcTransportTest {
         return point;
     }
     static AdapterContext context(String type, List<ProtocolPointEntity> points, Map<String,Object> params) {
+        return context(type,points,params,ProtocolTimeout.DEFAULT_MS);
+    }
+    static AdapterContext context(String type,List<ProtocolPointEntity> points,Map<String,Object> params,int protocolMs) {
         var app = new ApplicationEntity(); app.setApp_code("ISOLATED_TEST"); app.setConn_params(params);
-        var protocol = new ProtocolEntity(); protocol.setProtocol_type(type); protocol.setProtocol_code("TEST_"+type);
+        var protocol = new ProtocolEntity(); protocol.setProtocol_type(type); protocol.setProtocol_code("TEST_"+type); protocol.setTimeoutMs(protocolMs);
         return new AdapterContext(app, protocol, points);
     }
 }

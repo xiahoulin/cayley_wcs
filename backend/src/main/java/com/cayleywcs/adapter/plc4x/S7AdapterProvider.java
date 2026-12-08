@@ -15,7 +15,7 @@ public class S7AdapterProvider implements ProtocolAdapterProvider {
 
     @Override
     public ProtocolAdapter create(AdapterContext ctx) {
-        long timeout = ctx.connParamLong("requestTimeoutMs", 5000);
+        long timeout = ctx.timeoutMs();
         return new Plc4xAdapter("s7", Plc4xConnectionStrings.build("s7", ctx), timeout);
     }
 }

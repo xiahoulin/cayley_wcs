@@ -2,6 +2,7 @@ package com.cayleywcs.program;
 
 import java.util.List;
 import java.util.Map;
+import com.cayleywcs.task.entity.TaskEntity;
 
 public interface ProgramService {
     List<Map<String,Object>> list();
@@ -20,4 +21,7 @@ public interface ProgramService {
     Map<String,Object> importProject(Map<String,Object> request);
     Map<String,Object> exportProject(String id);
     Map<String,Object> current(String id);
+    OpenProgramRepository.Work startOpen(OpenProgramRepository.Work work, String programId,
+            Map<String,Object> snapshot, TaskEntity direct);
+    OpenProgramRepository.Command controlOpen(OpenProgramRepository.Work work, String action, String commandId, long controlVersion);
 }

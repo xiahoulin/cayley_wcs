@@ -44,8 +44,8 @@ public class CollectionServiceImpl implements CollectionService {
     private ProtocolAdapter applicationAdapter(ApplicationEntity app){return factory.create(definition(app,protocols.selectById(app.getProtocol_id())));}
     private AdapterContext definition(ApplicationEntity app,ProtocolEntity protocol) {
         if(protocol==null || !Objects.equals(protocol.getApp_id(),app.getId()) || !Objects.equals(protocol.getTenant_id(),app.getTenant_id()) || !Boolean.TRUE.equals(protocol.getIs_valid()) || Boolean.TRUE.equals(protocol.getSuperseded()))throw new WcsException(4223,"采集协议不属于当前应用");
-        if(!"enabled".equals(protocol.getStatus()) || protocol.getPublished_revision_id()==null)throw new WcsException(4223,"采集协议未启用或点位尚未就绪");
-        var snapshot=contracts.resolveRevision(protocol.getPublished_revision_id(),app.getDevice_type());
+        if(!"enabled".equals(protocol.getStatus()) || !"published".equals(protocol.getLifecycle_state()))throw new WcsException(4223,"采集协议未启用或点位尚未就绪");
+        var snapshot=contracts.resolveProtocol(protocol.getId(),app.getDevice_type());
         return new AdapterContext(app,protocol,snapshot.points());
     }
     @Override public long epoch(long appId){return jdbc.queryForObject("select collection_epoch from wcs_application where id=?",Long.class,appId);}
@@ -174,9 +174,9 @@ public class CollectionServiceImpl implements CollectionService {
         var ordered=new ArrayList<>(owned(app));
         ordered.sort(Comparator.<ProtocolEntity>comparingInt(p->Objects.equals(p.getId(),app.getProtocol_id())?0:1).thenComparing(ProtocolEntity::getId));
         for(var protocol:ordered) {
-            if(protocol.getPublished_revision_id()==null)continue;
+            if(!"published".equals(protocol.getLifecycle_state()))continue;
             List<ProtocolPointEntity> points;
-            try {points=contracts.resolveRevision(protocol.getPublished_revision_id(),app.getDevice_type()).points();}
+            try {points=contracts.resolveProtocol(protocol.getId(),app.getDevice_type()).points();}
             catch(WcsException ex) {
                 boolean selected=jdbc.queryForObject("select count(*) from wcs_collection_binding where app_id=? and protocol_id=? and enabled=true",Long.class,app.getId(),protocol.getId())>0;
                 if(selected)throw ex;

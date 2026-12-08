@@ -27,7 +27,7 @@ public class ApplicationEntity extends BaseEntity {
     private String app_key;
     private String app_secret;
     private Long protocol_id;
-    private Long protocol_revision_id;
+
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private Long configuration_epoch;
     @TableField(updateStrategy = FieldStrategy.NEVER)
@@ -102,8 +102,8 @@ public class ApplicationEntity extends BaseEntity {
         this.protocol_id = protocol_id;
     }
 
-    public Long getProtocol_revision_id() { return protocol_revision_id; }
-    public void setProtocol_revision_id(Long value) { protocol_revision_id = value; }
+    @Deprecated @com.fasterxml.jackson.annotation.JsonIgnore public Long getProtocol_revision_id() { return protocol_id; }
+    @Deprecated public void setProtocol_revision_id(Long ignored) { /* protocol_id is authoritative */ }
     public Long getConfiguration_epoch() { return configuration_epoch; }
     public void setConfiguration_epoch(Long value) { configuration_epoch = value; }
     public String getConfiguration_state() { return configuration_state; }

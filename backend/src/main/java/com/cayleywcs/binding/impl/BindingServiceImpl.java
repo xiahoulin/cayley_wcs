@@ -153,10 +153,9 @@ public class BindingServiceImpl implements BindingService {
         if (row == null) return false;
         try {
             var match = checkedMatch(upstreamAppId, downstreamAppId, tenantId);
-            return row.getContract_fingerprint() != null
-                    && row.getContract_fingerprint().equals(match.fingerprint())
-                    && java.util.Objects.equals(row.getUpstream_revision_id(), match.upstreamSnapshotId())
-                    && java.util.Objects.equals(row.getDownstream_revision_id(), match.downstreamSnapshotId());
+            return java.util.Objects.equals(row.getContract_fingerprint(),match.fingerprint())
+                    && java.util.Objects.equals(row.getUpstream_protocol_id(), match.upstreamSnapshotId())
+                    && java.util.Objects.equals(row.getDownstream_protocol_id(), match.downstreamSnapshotId());
         } catch (WcsException | IllegalArgumentException ex) {
             return false;
         }
@@ -303,8 +302,8 @@ public class BindingServiceImpl implements BindingService {
 
     private static void pin(AppBindingEntity row, ProtocolContractService.Match match) {
         if (row.getRow_version()==null) row.setRow_version(0L);
-        row.setUpstream_revision_id(match.upstreamSnapshotId());
-        row.setDownstream_revision_id(match.downstreamSnapshotId());
+        row.setUpstream_protocol_id(match.upstreamSnapshotId());
+        row.setDownstream_protocol_id(match.downstreamSnapshotId());
         row.setContract_fingerprint(match.fingerprint());
     }
 

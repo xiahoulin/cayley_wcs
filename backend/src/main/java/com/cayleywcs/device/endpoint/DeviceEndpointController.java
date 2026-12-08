@@ -28,7 +28,7 @@ public class DeviceEndpointController {
     }
 
     @PostMapping("/endpoint/save")
-    @Operation(summary = "新增或修改端点（ref/host/port/timeoutMs）")
+    @Operation(summary = "新增或修改端点（ref/host/port）")
     public ApiResponse<DeviceEndpointEntity> save(@RequestBody DeviceEndpointService.Save request) {
         return ApiResponse.success(service.save(request));
     }

@@ -91,6 +91,7 @@ public class AutoDoorDeviceHandler extends AbstractDeviceHandler {
             resetStall(t);
             return true;
         }
+        if(com.cayleywcs.adapter.ProtocolRecovery.managed())com.cayleywcs.adapter.ProtocolRecovery.anomaly("DEVICE_MOVEMENT_UNCONFIRMED","自动门未运动且不在目标态");
         // 停在错误终态（命令未生效/被复位）：有界重试后判死等
         if (bumpStall(t) >= STALL_LIMIT) {
             fail(t, "自动门停在非目标态未运动(status_DoorState=" + door + ")", 0);

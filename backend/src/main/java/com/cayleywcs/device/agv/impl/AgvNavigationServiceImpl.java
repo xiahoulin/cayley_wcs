@@ -58,8 +58,8 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
         return configuration.update(id,()->{
             var app=app(id);if(enabled(app))return state(id);configuration.assertIdle(app);
             var anchor=seerProtocols.initialize(app);seerProtocols.enableNavigation(app);
-            if(!Objects.equals(app.getProtocol_revision_id(),anchor.id())) {
-                boolean reopen="open".equals(app.getDesired_state());app.setProtocol_id(anchor.protocolId());app.setProtocol_revision_id(anchor.id());apps.update(app);
+            if(!Objects.equals(app.getProtocol_id(),anchor.id())) {
+                boolean reopen="open".equals(app.getDesired_state());app.setProtocol_id(anchor.protocolId());apps.update(app);
                 if(reopen){apps.updateDesiredState(id,"open");ResourceLifecycleGuard.afterCommit(()->connections.open(id));}
             }
             return state(id);
@@ -67,10 +67,10 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
     }
     @Override public Map<String,Object> state(Long id) {
         var app=app(id);Map<String,Object> result=new LinkedHashMap<>();
-        result.put("appId",id);result.put("revisionId",app.getProtocol_revision_id());result.put("configurationEpoch",app.getConfiguration_epoch());
-        var navigationBinding=jdbc.queryForList("select revision_id from wcs_seer_function_binding where app_id=? and api=3051",id);
-        if(!navigationBinding.isEmpty())result.put("revisionId",navigationBinding.getFirst().get("revision_id"));
-        result.put("navigationEnabled",app.getProtocol_revision_id()!=null && enabled(app));result.put("canOperate",canOperate());
+        result.put("appId",id);result.put("protocolId",app.getProtocol_id());result.put("configurationEpoch",app.getConfiguration_epoch());
+        var navigationBinding=jdbc.queryForList("select protocol_id from wcs_seer_function_binding where app_id=? and api=3051",id);
+        if(!navigationBinding.isEmpty())result.put("protocolId",navigationBinding.getFirst().get("protocol_id"));
+        result.put("navigationEnabled",app.getProtocol_id()!=null && enabled(app));result.put("canOperate",canOperate());
         var records=jdbc.queryForList("select * from wcs_agv_navigation_command where app_id=? order by id desc limit 1",id);
         result.put("lastCommand",records.isEmpty()?null:view(records.getFirst()));return result;
     }
@@ -97,28 +97,29 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
     @Override public Map<String,Object> send(Command request,Runnable onDispatchAttempt,ExecutionStop.Scope stop) {
         Objects.requireNonNull(onDispatchAttempt);
         operator();SeerNavigationSession.station(request.stationName());
-        if(request.appId()==null || request.revisionId()==null || request.configurationEpoch()==null || request.requestId()==null
+        if(request.appId()==null || request.protocolId()==null || request.configurationEpoch()==null || request.requestId()==null
                 || !request.requestId().matches("[A-Za-z0-9_-]{8,64}"))throw new WcsException(4223,"缺少有效请求编号或应用版本");
         return coordinator.exclusive(request.appId(),()->{
             var app=app(request.appId());
             var previous=find(app.getId(),request.requestId());
             if(previous!=null) {
                 if(!Objects.equals(previous.get("station_name"),request.stationName())
-                        || ((Number)previous.get("protocol_revision_id")).longValue()!=request.revisionId()
+                        || ((Number)previous.get("protocol_id")).longValue()!=request.protocolId()
                         || ((Number)previous.get("configuration_epoch")).longValue()!=request.configurationEpoch())
                     throw new WcsException(409,"相同请求编号不能用于不同的导航参数");
                 if(Set.of("sending","accepted","unknown").contains(previous.get("status")))onDispatchAttempt.run();
                 return view(previous);
             }
             boolean independent=seerProtocols.independent(app);
-            if(!Objects.equals(app.getConfiguration_epoch(),request.configurationEpoch()) || !independent && !Objects.equals(app.getProtocol_revision_id(),request.revisionId()))
+            if(!Objects.equals(app.getConfiguration_epoch(),request.configurationEpoch()) || !independent && !Objects.equals(app.getProtocol_id(),request.protocolId()))
                 throw new WcsException(409,"应用配置已变化，请重新打开导航窗口");
-            var selected=independent?seerProtocols.selected(app,request.revisionId()):contracts.resolve(app);
+            var selected=independent?seerProtocols.selected(app,request.protocolId()):contracts.resolve(app);
             if(independent && SeerFunctionCatalog.api(selected.points())!=3051)throw new WcsException(4223,"该协议不是3051导航指令");
             if(!Boolean.TRUE.equals(app.getEnabled()) || !"active".equals(app.getConfiguration_state()) || "paused".equals(app.getWork_mode()))
                 throw new WcsException(409,"应用停用、暂停或配置未就绪，不能下发导航");
             if(!enabled(app))throw new WcsException(409,"应用当前协议尚未启用站点导航");
             contracts.validatePayload(selected,Map.of(SeerPointCatalog.NAV_STATION,request.stationName()));
+            programLeases.assertWritableRoute(app.getId());
             var reconciliation=reconcileHistory(app,request.requestId());
             configuration.assertDispatchAllowed(app);
             var navigationResult=connections.withSeerNavigation(app.getId(),adapter->{
@@ -134,8 +135,8 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
                     if(unresolved(app.getId()))throw new WcsException(409,"上一条导航仍待核对，请确认车辆停稳后解除下发锁定");
                     // Retain the program lease even if the following transaction's commit outcome is unknown.
                     onDispatchAttempt.run();
-                    jdbc.update("insert into wcs_agv_navigation_command(app_id,protocol_revision_id,configuration_epoch,request_id,station_name,status,message,created_at,creator,tenant_id) values(?,?,?,?,?,'sending',?,?,?,?)",
-                            app.getId(),request.revisionId(),request.configurationEpoch(),request.requestId(),request.stationName(),
+                    jdbc.update("insert into wcs_agv_navigation_command(app_id,protocol_id,configuration_epoch,request_id,station_name,status,message,created_at,creator,tenant_id) values(?,?,?,?,?,'sending',?,?,?,?)",
+                            app.getId(),request.protocolId(),request.configurationEpoch(),request.requestId(),request.stationName(),
                             "导航已登记，发送结果待确认",System.currentTimeMillis(),String.valueOf(users.currentUser().userId()),app.getTenant_id());
                     return null;
                 });

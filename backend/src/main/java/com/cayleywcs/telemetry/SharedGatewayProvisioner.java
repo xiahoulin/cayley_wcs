@@ -24,17 +24,15 @@ public final class SharedGatewayProvisioner {
                 "device_type",SharedGatewayPoints.KIND,"direction","downstream","adapter_type","dr164_sensor","conn_params",map("gatewayId",gatewayId,"sensorKind",SharedGatewayPoints.KIND),
                 "enabled",enabled,"heartbeat_interval_ms",2000,"max_retry",5,"status","idle","configuration_state","active","desired_state",open?"open":"closed","collection_configured",true));
         long protocol=insert(db,"wcs_protocol",map("tenant_id",tenant,"creator","shared-gateway","app_id",app,"legacy_template",false,
-                "protocol_code",code,"protocol_name","共享网关整轮采集","protocol_type","tcp","status","enabled","version","1","lifecycle_state","draft","row_version",0,"data_format","{}","transport_template","{}"));
+                "protocol_code",code,"protocol_name","共享网关整轮采集","protocol_type","tcp","status","enabled","lifecycle_state","draft","row_version",0,"data_format","{}","transport_template","{}"));
         var points=SharedGatewayPoints.points(protocol);var ids=new ArrayList<Long>();
         for(var p:points) {
             p.setTenant_id(tenant);p.setCreator("shared-gateway");p.setIs_valid(true);p.setRow_version(0L);p.setActive_identity(PointContractValidator.identity(p));
             Map<String,Object> values=JSON.convertValue(p,Map.class);values.values().removeIf(Objects::isNull);
             long id=insert(db,"wcs_protocol_point",values);p.setId(id);ids.add(id);
         }
-        String encoded=JSON.writeValueAsString(points);
-        long revision=insert(db,"wcs_protocol_revision",map("tenant_id",tenant,"creator","shared-gateway","protocol_id",protocol,"revision",1,"protocol_type","tcp","fingerprint",ProtocolContractServiceImpl.hash(encoded),"points",encoded));
-        update(db,"update wcs_protocol set lifecycle_state='published',published_revision_id=?,row_version=1 where id=?",revision,protocol);
-        update(db,"update wcs_application set protocol_id=?,protocol_revision_id=? where id=?",protocol,revision,app);
+        update(db,"update wcs_protocol set lifecycle_state='published',row_version=1 where id=?",protocol);
+        update(db,"update wcs_application set protocol_id=? where id=?",protocol,app);
         update(db,"insert into wcs_sensor_application(app_id,gateway_id,sensor_kind,tenant_id) values(?,?,?,?)",app,gatewayId,SharedGatewayPoints.KIND,tenant);
         long interval=2000;
         for(var row:rows(db,"select b.interval_ms from wcs_collection_binding b join wcs_sensor_application s on s.app_id=b.app_id where s.gateway_id=? and s.app_id<>? and b.enabled=true",gatewayId,app))interval=Math.max(interval,((Number)row.get("interval_ms")).longValue());

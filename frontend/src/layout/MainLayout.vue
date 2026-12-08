@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, provide, ref, watch } from 'vue'
+import { computed, nextTick, provide, ref, shallowRef, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { auth } from '../store/auth'
 import { navigation, routeContexts } from './navigation'
+import { taskEditorKey, type TaskEditorHandle } from '../program/taskEditor'
 import DesignIcon from '../components/DesignIcon.vue'
 import { confirmAction } from '../utils/confirm'
 
 const route=useRoute(),router=useRouter()
 const opened=ref(['/dashboard'])
 const tabStrip=ref<HTMLElement>()
+provide(taskEditorKey,shallowRef<TaskEditorHandle|null>(null))
 const guards=new Map<string,()=>boolean>()
 provide('registerTabGuard',(path:string,guard?:()=>boolean)=>guard?guards.set(path,guard):guards.delete(path))
 const active=computed(()=>navigation.find(n=>n.to===route.path)||navigation[0]!)
-const componentNames:Record<string,string>={'/dashboard':'DashboardView','/task':'TaskView','/parameters':'ParameterView','/alarm':'AlarmView','/stats':'StatsView','/application':'ApplicationView','/protocol':'ProtocolView','/fault-code':'FaultCodeView','/connection':'ConnectionView','/binding-grant':'BindingGrantView','/binding-detail':'BindingDetailView','/webhook':'WebhookView','/dict':'DictView'}
+const componentNames:Record<string,string>={'/dashboard':'DashboardView','/task':'TaskView','/task-publication':'TaskPublicationView','/parameters':'ParameterView','/alarm':'AlarmView','/stats':'StatsView','/application':'ApplicationView','/protocol':'ProtocolView','/fault-code':'FaultCodeView','/connection':'ConnectionView','/binding-grant':'BindingGrantView','/binding-detail':'BindingDetailView','/webhook':'WebhookView','/dict':'DictView'}
 const cached=computed(()=>opened.value.map(p=>componentNames[p]!).filter(Boolean))
 watch(()=>route.path,async path=>{
   if(navigation.some(n=>n.to===path)&&!opened.value.includes(path))opened.value.push(path)
@@ -36,10 +38,9 @@ const icon=(i:number)=>`${routeContexts[route.path]||'task'}/${i?'imgFrame'+i:'i
       <nav>
         <template v-for="(n,i) in navigation" :key="n.to">
           <p v-if="i===0||n.group!==navigation[i-1]?.group" class="nav-group">{{n.group}}</p>
-          <RouterLink :to="n.to" class="nav-item" active-class="active"><DesignIcon :name="icon(i)" />{{n.label}}</RouterLink>
+          <RouterLink :to="n.to" class="nav-item" active-class="active"><svg v-if="n.to==='/task-publication'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><DesignIcon v-else :name="icon(n.frame)" />{{n.label}}</RouterLink>
         </template>
       </nav>
-      <footer class="side-footer"><span>REEFPLEX INDUSTRIAL</span><small>工业连接 · 任务编排</small></footer>
     </aside>
     <main class="main">
       <header class="topbar">
@@ -59,5 +60,5 @@ const icon=(i:number)=>`${routeContexts[route.path]||'task'}/${i?'imgFrame'+i:'i
 </template>
 
 <style scoped>
-.shell{display:flex;height:100dvh;overflow:hidden}.side{width:208px;flex:none;padding:16px;background:var(--nav);border-right:1px solid var(--border);display:flex;flex-direction:column;gap:8px;overflow:auto}.brand{display:flex;align-items:center;gap:10px;color:var(--text);margin-bottom:0;flex:none}.brand img{object-fit:contain}.brand strong{display:block;font-size:18px;line-height:28px}.brand small{font-size:12px;line-height:18px;color:var(--muted)}nav{display:flex;flex-direction:column;gap:8px}.nav-group{font-size:12px;line-height:18px;color:var(--muted);margin:0}.nav-item{height:38px;flex:none;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;color:var(--nav-text);white-space:nowrap}.nav-item:hover{background:var(--nav-hover)}.nav-item.active{background:var(--primary-soft);color:var(--primary-text)}.side-footer{margin-top:auto;padding-top:24px;display:grid;gap:8px;font-size:12px;color:var(--nav-text);flex:none}.side-footer small{color:var(--muted);font-size:12px}.main{flex:1;display:flex;flex-direction:column;min-width:0}.topbar{height:72px;flex:none;padding:0 24px;display:flex;align-items:center;gap:24px;background:var(--panel);z-index:10}.menu-tabs{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:auto;scrollbar-width:none;padding:4px}.menu-tabs::-webkit-scrollbar{display:none}.menu-tab{display:flex;align-items:center;height:34px;border:1px solid var(--border);border-radius:8px 8px 0 0;flex:none;padding:0 12px;gap:8px;transition:background .15s}.menu-tab.active{height:42px;background:var(--primary-soft);border-color:#9acdf8}.menu-tab>button{min-height:0;height:100%;padding:0;border:0;background:none;border-radius:0;font-size:14px;font-weight:700;color:var(--muted)}.menu-tab.active>button{color:var(--primary-text)}.menu-tab .close-tab{width:18px;height:18px;font-weight:400;font-size:18px;line-height:18px}.close-tab:hover{background:var(--nav-hover);border-radius:3px}.user-tools{display:flex;gap:16px;align-items:center;flex:none;font-size:13px}.alarm-link{line-height:0}.content{flex:1;min-height:0;overflow:auto;padding:24px;scrollbar-gutter:stable}@media(max-width:1000px){.side{width:184px;padding:12px}.brand img{width:42px;height:auto}.topbar{padding:0 16px;gap:12px}.content{padding:20px}.user-tools{gap:10px}}@media(max-width:700px){.side{width:64px;padding:12px 8px}.brand{justify-content:center}.brand img{width:40px}.brand span,.nav-group,.side-footer{display:none}.nav-item{font-size:0;padding:0;justify-content:center;gap:0}.user{display:none}.topbar{gap:8px;padding:0 10px}.content{padding:16px}}
+.shell{display:flex;height:100dvh;overflow:hidden}.side{width:208px;flex:none;padding:16px;background:var(--nav);border-right:1px solid var(--border);display:flex;flex-direction:column;gap:8px;overflow:auto}.brand{display:flex;align-items:center;gap:10px;color:var(--text);margin-bottom:0;flex:none}.brand img{object-fit:contain}.brand strong{display:block;font-size:18px;line-height:28px}.brand small{font-size:12px;line-height:18px;color:var(--muted)}nav{display:flex;flex-direction:column;gap:8px}.nav-group{font-size:12px;line-height:18px;color:var(--muted);margin:0}.nav-item{height:38px;flex:none;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:4px;font-size:13px;font-weight:500;color:var(--nav-text);white-space:nowrap}.nav-item:hover{background:var(--nav-hover)}.nav-item.active{background:var(--primary-soft);color:var(--primary-text)}.main{flex:1;display:flex;flex-direction:column;min-width:0}.topbar{height:72px;flex:none;padding:0 24px;display:flex;align-items:center;gap:24px;background:var(--panel);z-index:10}.menu-tabs{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:auto;scrollbar-width:none;padding:4px}.menu-tabs::-webkit-scrollbar{display:none}.menu-tab{display:flex;align-items:center;height:34px;border:1px solid var(--border);border-radius:8px 8px 0 0;flex:none;padding:0 12px;gap:8px;transition:background .15s}.menu-tab.active{height:42px;background:var(--primary-soft);border-color:#9acdf8}.menu-tab>button{min-height:0;height:100%;padding:0;border:0;background:none;border-radius:0;font-size:14px;font-weight:700;color:var(--muted)}.menu-tab.active>button{color:var(--primary-text)}.menu-tab .close-tab{width:18px;height:18px;font-weight:400;font-size:18px;line-height:18px}.close-tab:hover{background:var(--nav-hover);border-radius:3px}.user-tools{display:flex;gap:16px;align-items:center;flex:none;font-size:13px}.alarm-link{line-height:0}.content{flex:1;min-height:0;overflow:auto;padding:24px;scrollbar-gutter:stable}@media(max-width:1000px){.side{width:184px;padding:12px}.brand img{width:42px;height:auto}.topbar{padding:0 16px;gap:12px}.content{padding:20px}.user-tools{gap:10px}}@media(max-width:700px){.side{width:64px;padding:12px 8px}.brand{justify-content:center}.brand img{width:40px}.brand span,.nav-group{display:none}.nav-item{font-size:0;padding:0;justify-content:center;gap:0}.user{display:none}.topbar{gap:8px;padding:0 10px}.content{padding:16px}}
 </style>

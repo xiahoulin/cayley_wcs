@@ -7,7 +7,7 @@ import { navigationState, navigationEnable, navigationSend, navigationAcknowledg
 const props = defineProps<{ appId: number; appName: string }>()
 const emit = defineEmits<{ close: [] }>()
 const state = ref<NavigationState>(), station = ref(''), busy = ref(false), error = ref('')
-const attempt = ref<{ appId: number; revisionId: number; configurationEpoch: number; requestId: string; stationName: string }>()
+const attempt = ref<{ appId: number; protocolId: number; configurationEpoch: number; requestId: string; stationName: string }>()
 const statusNames = { sending: '发送结果待核实', accepted: '下发成功', rejected: '设备已拒绝', failed: '未发送', unknown: '发送结果待核实' }
 async function refresh() {
   try { state.value = await navigationState(props.appId) } catch (e) { error.value = e instanceof Error ? e.message : String(e) }
@@ -22,7 +22,7 @@ async function send() {
   busy.value = true; error.value = ''
   try {
     // Keep the exact request after an HTTP interruption; retrying must never create a second physical command.
-    attempt.value ??= { appId: props.appId, revisionId: state.value.revisionId, configurationEpoch: state.value.configurationEpoch,
+    attempt.value ??= { appId: props.appId, protocolId: state.value.protocolId, configurationEpoch: state.value.configurationEpoch,
       requestId: Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join(''), stationName: station.value.trim() }
     state.value.lastCommand = await navigationSend(attempt.value)
     attempt.value = undefined

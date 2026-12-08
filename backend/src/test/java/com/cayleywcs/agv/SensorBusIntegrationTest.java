@@ -34,12 +34,13 @@ class SensorBusIntegrationTest {
     static void endpoints(DynamicPropertyRegistry registry) {
         registry.add("cayleywcs.endpoints.sensor-bus.host", () -> "127.0.0.1");
         registry.add("cayleywcs.endpoints.sensor-bus.port", () -> SIM.modbus.getLocalPort());
-        registry.add("cayleywcs.endpoints.sensor-bus.timeout-ms", () -> 2000);
+        // A legacy deployment timeout is deliberately different and must have no effect.
+        registry.add("cayleywcs.endpoints.sensor-bus.timeout-ms", () -> 9000);
     }
 
     @Autowired JdbcTemplate jdbc;
     @Autowired SensorPollingService polling;
-    long appId, gatewayId;
+    long appId, gatewayId, sharedId;
 
     @BeforeAll
     void fixture() {
@@ -54,6 +55,11 @@ class SensorBusIntegrationTest {
                         + "infrared_min,infrared_max,config_version,tenant_id,creator) values(?,?,true,1,-20,100,1,1,'sensor-bus-test')",
                 appId, "sensor-bus");
         gatewayId = jdbc.queryForObject("select id from wcs_sensor_gateway where endpoint_ref=?", Long.class, "sensor-bus");
+        sharedId=jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Long>)db->{
+            try{return com.cayleywcs.telemetry.SharedGatewayProvisioner.provision(db,gatewayId,1);}
+            catch(Exception ex){throw new java.sql.SQLException(ex);}
+        });
+        jdbc.update("update wcs_protocol set timeout_ms=2000 where app_id=?",sharedId);
     }
 
     @AfterAll
@@ -62,6 +68,7 @@ class SensorBusIntegrationTest {
         SIM.noFullVibration.set(false);
         SIM.silence.set(false);
         polling.stop(gatewayId);
+        jdbc.update("delete from wcs_sensor_application where gateway_id=?",gatewayId);
         jdbc.update("delete from wcs_sensor_gateway where id=?", gatewayId);
         jdbc.update("delete from wcs_application where id=?", appId);
         SIM.close();
@@ -72,7 +79,7 @@ class SensorBusIntegrationTest {
         polling.reconcile();
         Map<String, Object> view = polling.collectShared(gatewayId);
         assertThat(view.get("connectionState")).as(String.valueOf(view)).isEqualTo("ONLINE");
-        assertThat(polling.staleAfterMs(gatewayId)).isEqualTo(11200);
+        assertThat(polling.staleAfterMs(gatewayId)).isEqualTo(6000);
         Map<?, ?> measurements = (Map<?, ?>) view.get("measurements");
         assertThat(measurements).hasSize(12);
         assertThat(value(measurements, "vibration_speed_x")).isEqualTo(600.0);

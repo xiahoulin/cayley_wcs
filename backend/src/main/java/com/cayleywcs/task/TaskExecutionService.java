@@ -10,6 +10,7 @@ import com.cayleywcs.common.exception.ErrorCode;
 import com.cayleywcs.common.exception.WcsException;
 import com.cayleywcs.connection.DeviceExecutionCoordinator;
 import com.cayleywcs.connection.ConnectionManager;
+import com.cayleywcs.program.ProgramJson;
 import com.cayleywcs.protocol.contract.ProtocolContractService;
 import com.cayleywcs.task.entity.TaskEntity;
 import com.cayleywcs.task.mapper.TaskMapper;
@@ -22,7 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 将来源、点位版本及原生任务号固定在任务上，设备写入之前再次验证。 */
+/** 将来源、协议标识及设备任务号固定在任务上，设备写入之前再次验证。 */
 @Service
 public class TaskExecutionService {
     private final ApplicationMapper applications;
@@ -54,7 +55,6 @@ public class TaskExecutionService {
         if ("agv".equals(app.getDevice_type())) throw new WcsException(4223, "AGV 当前仅开放只读状态，导航闭环尚未启用");
     }
 
-    public Long revisionId(Long appId) { return contracts.resolve(requiredApp(appId)).id(); }
 
     public void assertCandidate(Long caller,Long appId) {
         ApplicationEntity app=requiredApp(appId);
@@ -113,7 +113,7 @@ public class TaskExecutionService {
         boolean idle=state instanceof Number n && ("auto_door".equals(app.getDevice_type())?(n.longValue()==0 || n.longValue()==1):n.longValue()==0);
         if (!idle || hasFault(connections.readPoint(app.getId(),"status_ErrorCode"))) return; // 复位尚未确认，仍占用设备号。
         jdbc.update("delete from wcs_device_task_number_lease where app_id=? and task_id in (select id from wcs_task where app_id=? and status in ('failed','cancelled'))",app.getId(),app.getId());
-        jdbc.update("update wcs_task set physical_started=false,held_reason='设备复位已确认空闲' where app_id=? and status='failed'",app.getId());
+        jdbc.update("update wcs_task set effect_scope_verified=case when physical_started then false else effect_scope_verified end,physical_started=false,held_reason='设备复位已确认空闲' where app_id=? and status='failed'",app.getId());
     }
 
     private static boolean hasFault(Object value) {
@@ -125,24 +125,32 @@ public class TaskExecutionService {
     public void initialize(TaskEntity task,Long caller) {
         ApplicationEntity app=requiredApp(task.getApp_id());
         assertDispatchEnabled(app);
-        if ((caller==null || caller==0) && !Objects.equals(task.getTenant_id(),app.getTenant_id()))
-            throw new WcsException(ErrorCode.FORBIDDEN,"管理任务与设备不属于同一固定归属");
+        if (!Objects.equals(task.getTenant_id(),app.getTenant_id()))
+            throw new WcsException(ErrorCode.FORBIDDEN,"任务与设备不属于同一固定归属");
         Map<String,Object> original=task.getPayload() == null ? Map.of() : new LinkedHashMap<>(task.getPayload());
         var snapshot=contracts.resolve(app);
         task.setPayload(contracts.validatePayload(app,task.getPayload()));
         task.setOriginal_request(original);
         task.setCaller_app_id(caller);
         task.setTenant_id(app.getTenant_id());
-        task.setProtocol_revision_id(snapshot.id());
+        task.setProtocol_id(snapshot.protocolId());
         task.setExecution_epoch(app.getConfiguration_epoch());
         task.setHeld_reason("");
-        if (caller != null && caller > 0) {
+        boolean applicationCaller=caller!=null && caller>0;
+        if (applicationCaller && !hasProgramStepGrant(task)) {
             bindings.assertAllowed(caller, app.getId(), app.getTenant_id());
             AppBindingEntity row=bindingRows.selectOne(new QueryWrapper<AppBindingEntity>()
                     .eq("\"upstream_app_id\"",caller).eq("\"downstream_app_id\"",app.getId())
                     .eq("\"tenant_id\"",app.getTenant_id()).eq("\"is_valid\"",true).eq("\"enabled\"",true));
+            if (row==null || task.getContract_fingerprint()!=null
+                    && !Objects.equals(task.getContract_fingerprint(),row.getContract_fingerprint()))
+                throw new WcsException(ErrorCode.CONFLICT,"任务授权或点位配置已改变");
             task.setBinding_id(row.getId()); task.setContract_fingerprint(row.getContract_fingerprint());
-        } else task.setContract_fingerprint(snapshot.fingerprint());
+        } else {
+            task.setBinding_id(null);
+            if (!applicationCaller || task.getContract_fingerprint()==null)
+                task.setContract_fingerprint(snapshot.fingerprint());
+        }
         if (task.getPayload().get("cmd_TaskType") instanceof Number type) task.setTask_type(type.toString());
     }
 
@@ -180,19 +188,40 @@ public class TaskExecutionService {
     private void assertAuthority(TaskEntity task,ApplicationEntity app) {
         if (task.getCaller_app_id() == null) throw new WcsException(ErrorCode.FORBIDDEN,"任务缺少可信来源");
         if (!Boolean.TRUE.equals(app.getEnabled())) throw new WcsException(ErrorCode.FORBIDDEN,"设备应用已停用");
-        if (task.getCaller_app_id()>0) {
+        if (task.getCaller_app_id()>0 && !hasProgramStepGrant(task)) {
             bindings.assertAllowed(task.getCaller_app_id(),task.getApp_id(),task.getTenant_id());
             AppBindingEntity row=bindingRows.selectById(task.getBinding_id());
             if (row == null || !Objects.equals(row.getContract_fingerprint(),task.getContract_fingerprint()))
-                throw new WcsException(ErrorCode.CONFLICT,"任务绑定版本已改变");
+                throw new WcsException(ErrorCode.CONFLICT,"任务授权或点位配置已改变");
         }
+    }
+
+    private boolean hasProgramStepGrant(TaskEntity task) {
+        String scope=task.getIdempotency_scope();
+        if (scope==null || !scope.startsWith(TaskService.PROGRAM_RUN_SCOPE_PREFIX)) return false;
+        String runId=scope.substring(TaskService.PROGRAM_RUN_SCOPE_PREFIX.length());
+        var snapshots=jdbc.queryForList("""
+                select r.snapshot from wcs_open_work w
+                  join wcs_program_run r on r.id=w.run_id and r.tenant_id=w.tenant_id
+                  join wcs_application owner on owner.id=w.owner_app_id and owner.tenant_id=w.tenant_id
+                 where w.run_id=? and w.tenant_id=? and w.owner_app_id=? and w.mode='PROGRAM'
+                   and r.finished_at is null and owner.enabled and owner.is_valid and owner.direction='upstream'
+                """,String.class,runId,task.getTenant_id(),task.getCaller_app_id());
+        boolean matches=snapshots.stream().map(ProgramJson::object)
+                .flatMap(snapshot->ProgramJson.object(snapshot.get("programs")).values().stream())
+                .flatMap(program->ProgramJson.flatten(ProgramJson.object(program)).stream())
+                .anyMatch(node->"PROTOCOL".equals(node.get("type")) && "execute".equals(node.get("operation"))
+                        && task.getApp_id()==ProgramJson.number(node.get("appId"))
+                        && task.getProtocol_id()==ProgramJson.number(node.get("protocolId")));
+        if (!matches) throw new WcsException(ErrorCode.FORBIDDEN,"已发布任务的运行快照未授权此设备步骤");
+        return true;
     }
 
     private void assertVersion(TaskEntity task,ApplicationEntity app) {
         var snapshot=contracts.resolve(app);
-        if (!"active".equals(app.getConfiguration_state()) || !Objects.equals(task.getProtocol_revision_id(),snapshot.id())
+        if (!"active".equals(app.getConfiguration_state()) || !Objects.equals(task.getProtocol_id(),snapshot.protocolId())
                 || !Objects.equals(task.getExecution_epoch(),app.getConfiguration_epoch()))
-            throw new WcsException(ErrorCode.CONFLICT,"任务点位版本失配，请恢复原版本或受控转换");
+            throw new WcsException(ErrorCode.CONFLICT,"任务接收后的协议或点位配置已改变，请核对设备状态和当前配置");
         if (!connections.matchesConfiguration(app)) throw new WcsException(ErrorCode.CONFLICT,"设备连接配置代次不匹配");
     }
 

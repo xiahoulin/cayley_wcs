@@ -2,6 +2,7 @@ services:
   postgres:
     image: postgres:17
     container_name: cayleywcs-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${CAYLEYWCS_DB_NAME:-cayleywcs}
       POSTGRES_USER: ${CAYLEYWCS_DB_USER:-cayley}
@@ -19,6 +20,7 @@ services:
   redis:
     image: redis:7.4
     container_name: cayleywcs-redis
+    restart: unless-stopped
     ports:
       - "${CAYLEYWCS_REDIS_PORT:-6380}:6379"
     healthcheck:
@@ -34,12 +36,17 @@ services:
       args:
         CAYLEYWCS_BACKEND_PORT: ${CAYLEYWCS_BACKEND_INTERNAL_PORT:-20021}
     container_name: cayleywcs-backend
+    restart: ${CAYLEYWCS_BACKEND_RESTART:-unless-stopped}
     mem_limit: ${CAYLEYWCS_BACKEND_MEMORY:-8g}
     cpus: ${CAYLEYWCS_BACKEND_CPUS:-4}
     pids_limit: 512
+    # 默认禁用大体积原生 core dump（仍保留文本 hs_err 日志），需排查原生崩溃转储时改为 -1
+    ulimits:
+      core: 0
     init: true
     environment:
-      JAVA_TOOL_OPTIONS: ${CAYLEYWCS_JAVA_OPTIONS:--Xms512m -Xmx2g -Xss1m -XX:MaxDirectMemorySize=512m}
+      # 默认启用 -XX:TieredStopAtLevel=1（仅使用 C1 编译器）以规避 C2 优化期原生崩溃；如需在健康主机恢复完整 C2，可通过 .env 的 CAYLEYWCS_JAVA_OPTIONS 覆盖去掉该参数
+      JAVA_TOOL_OPTIONS: ${CAYLEYWCS_JAVA_OPTIONS:--Xms512m -Xmx2g -Xss1m -XX:MaxDirectMemorySize=512m -XX:+ExitOnOutOfMemoryError -XX:ErrorFile=/tmp/hs_err_pid%p.log -XX:TieredStopAtLevel=1}
       CAYLEYWCS_JS_HEAP_MB: ${CAYLEYWCS_JS_HEAP_MB:-128}
       CAYLEYWCS_PROGRAM_ROOT: /root/wcsdata/agv-script
       CAYLEYWCS_DB_POOL_SIZE: ${CAYLEYWCS_DB_POOL_SIZE:-20}
@@ -63,6 +70,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.CAYLEYWCS_BACKEND_PORT || '20021') + '/health', {signal:AbortSignal.timeout(4000)}).then(async r => {const v=await r.json();process.exit(r.ok && v.isSuccess && v.data?.status === 'UP' ? 0 : 1)}).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
   frontend:
     profiles: ["full"]
@@ -70,6 +88,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: cayleywcs-frontend
+    restart: unless-stopped
     environment:
       CAYLEYWCS_BACKEND_HOST: backend
       CAYLEYWCS_BACKEND_PORT: ${CAYLEYWCS_BACKEND_INTERNAL_PORT:-20021}
@@ -77,7 +96,13 @@ services:
     ports:
       - "${CAYLEYWCS_FRONTEND_PORT:-5184}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
 
 volumes:
   cayleywcs-postgres-data:

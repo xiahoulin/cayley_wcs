@@ -7,7 +7,7 @@ import java.util.List;
 
 public interface SeerProtocolService {
     Snapshot initialize(ApplicationEntity app);
-    Snapshot selected(ApplicationEntity app,long revisionId);
+    Snapshot selected(ApplicationEntity app,long protocolId);
     Snapshot binding(ApplicationEntity app,int api);
     boolean independent(ApplicationEntity app);
     boolean navigationEnabled(ApplicationEntity app);

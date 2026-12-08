@@ -28,7 +28,7 @@ public class Plc4xAdapter extends AbstractProtocolAdapter {
     private final String connectionString;
     private final long timeoutMs;
     private final PlcConnectionManager connectionManager = new DefaultPlcDriverManager();
-    private final Object channelLock = new Object();
+    private final java.util.concurrent.locks.ReentrantLock channelLock = new java.util.concurrent.locks.ReentrantLock(true);
     private volatile PlcConnection connection;
 
     public Plc4xAdapter(String protocolType, String connectionString, long timeoutMs) {
@@ -44,22 +44,26 @@ public class Plc4xAdapter extends AbstractProtocolAdapter {
 
     @Override
     protected void doConnect(AdapterContext ctx) throws Exception {
-        synchronized (channelLock) {
+        var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs);
+        budget.lock(channelLock);
+        try {
             connection = connectionManager.getConnection(connectionString);
             // PlcConnectionManager.getConnection already connects. A second connect recreates the S7 channel.
             if (!connection.isConnected()) { throw new IllegalStateException("PLC4X 连接未完成"); }
-        }
+        } finally { channelLock.unlock(); }
     }
 
     @Override
     protected void doDisconnect() throws Exception {
-        synchronized (channelLock) {
+        var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs);
+        budget.lock(channelLock);
+        try {
             PlcConnection conn = connection;
             connection = null;
             if (conn != null) {
                 conn.close();
             }
-        }
+        } finally { channelLock.unlock(); }
     }
 
     @Override
@@ -77,14 +81,16 @@ public class Plc4xAdapter extends AbstractProtocolAdapter {
     public Object read(ProtocolPointEntity point) {
         requireConnected();
         // PLC4X 连接非并发安全：worker 轮询与手动读写共用同一通道，须串行化，否则 OPC UA 通道序号错乱。
-        synchronized (channelLock) {
+        var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs);
+        budget.lock(channelLock);
+        try {
             try {
                 ModbusRegisterCodec registerCodec = "modbus_tcp".equals(protocolType) && ModbusRegisterCodec.configured(point)
                         ? new ModbusRegisterCodec(point) : null;
                 PlcReadRequest request = connection.readRequestBuilder()
                         .addTagAddress(point.getField_name(), registerCodec == null ? nativeAddress(point) : registerCodec.address(point))
                         .build();
-                PlcReadResponse response = request.execute().get(timeoutMs, TimeUnit.MILLISECONDS);
+                PlcReadResponse response = request.execute().get(budget.remaining(), TimeUnit.MILLISECONDS);
                 checkResponse(point, response.getResponseCode(point.getField_name()));
                 Object raw = response.getNumberOfValues(point.getField_name()) > 1
                         ? response.getAllObjects(point.getField_name()) : response.getObject(point.getField_name());
@@ -93,14 +99,16 @@ public class Plc4xAdapter extends AbstractProtocolAdapter {
             } catch (Exception ex) {
                 throw ProtocolException.io(point.getField_name(), ex);
             }
-        }
+        } finally { channelLock.unlock(); }
     }
 
     @Override
     public void write(ProtocolPointEntity point, Object value) {
         requireConnected();
         Object encoded = encodeValue(point, value);
-        synchronized (channelLock) {
+        var budget=new com.cayleywcs.adapter.ProtocolTimeout.Budget(timeoutMs);
+        budget.lock(channelLock);
+        try {
             try {
                 ModbusRegisterCodec registerCodec = "modbus_tcp".equals(protocolType) && ModbusRegisterCodec.configured(point)
                         ? new ModbusRegisterCodec(point) : null;
@@ -109,12 +117,12 @@ public class Plc4xAdapter extends AbstractProtocolAdapter {
                 PlcWriteRequest request = connection.writeRequestBuilder()
                         .addTagAddress(point.getField_name(), registerCodec == null ? nativeAddress(point) : registerCodec.address(point), values)
                         .build();
-                PlcWriteResponse response = request.execute().get(timeoutMs, TimeUnit.MILLISECONDS);
+                PlcWriteResponse response = request.execute().get(budget.remaining(), TimeUnit.MILLISECONDS);
                 checkResponse(point, response.getResponseCode(point.getField_name()));
             } catch (Exception ex) {
                 throw ProtocolException.io(point.getField_name(), ex);
             }
-        }
+        } finally { channelLock.unlock(); }
     }
 
     private void checkResponse(ProtocolPointEntity point, PlcResponseCode code) {

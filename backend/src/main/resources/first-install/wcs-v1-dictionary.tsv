@@ -1,0 +1,76 @@
+item	alarm_status	ack	已确认	ack	2		end
+item	alarm_status	cleared	已清除	cleared	3		end
+item	alarm_status	raised	已产生	raised	1		end
+item	app_direction	downstream	下位（PLC/设备）	downstream	2		end
+item	app_direction	upstream	上位（WMS/MES/ERP）	upstream	1		end
+item	conn_state	CLOSED	已关闭	CLOSED	8		end
+item	conn_state	CONNECTED	已连接	CONNECTED	3		end
+item	conn_state	CONNECTING	连接中	CONNECTING	2		end
+item	conn_state	DISCONNECTED	已断开	DISCONNECTED	5		end
+item	conn_state	FAILED	失败	FAILED	7		end
+item	conn_state	NEW	新建	NEW	1		end
+item	conn_state	RECONNECTING	重连中	RECONNECTING	6		end
+item	conn_state	RUNNING	运行中	RUNNING	4		end
+item	desired_state	closed	期望断开	closed	2	不自动恢复（默认）	end
+item	desired_state	open	期望连接	open	1	重启/失败后自动恢复到已连接	end
+item	device_type	agv	AGV	agv	9	预留：电量点位 status_Battery，充电调度后置	end
+item	device_type	auto_door	自动门	auto_door	5	M9 落地	end
+item	device_type	conveyor	输送线/滚筒线	conveyor	3	M9 落地	end
+item	device_type	infrared_sensor	红外温度传感器	infrared_sensor	23		end
+item	device_type	lift	提升机/电梯	lift	4	M9 落地	end
+item	device_type	noise_sensor	噪声传感器	noise_sensor	22		end
+item	device_type	none	无（上位系统）	none	10	不参与设备任务调度	end
+item	device_type	packer	打包机	packer	8	预留模板	end
+item	device_type	palletizer	码垛机	palletizer	2	复用堆垛机 handler	end
+item	device_type	robot_arm	机械手	robot_arm	7	预留模板	end
+item	device_type	sensor_gateway	共享采集网关	sensor_gateway	24		end
+item	device_type	shuttle	穿梭车	shuttle	6	预留：电量点位 status_Battery，充电调度后置	end
+item	device_type	stacker	堆垛机	stacker	1	6.18 三段握手	end
+item	device_type	vibration_sensor	振动传感器	vibration_sensor	21		end
+item	dispatch_strategy	fifo	先进先出	fifo	2	id asc	end
+item	dispatch_strategy	priority	优先级	priority	1	priority desc, id asc（默认）	end
+item	failure_policy	auto_retry	自动重试	auto_retry	2	退避后自动重派（上限=任务 max_retry>0 ? 任务级 : 应用 max_retry）	end
+item	failure_policy	manual	转人工	manual	1	失败保持终态，报警提示人工处理（默认）	end
+item	fault_level	error	错误	error	3		end
+item	fault_level	fatal	严重	fatal	4		end
+item	fault_level	info	提示	info	1		end
+item	fault_level	warn	警告	warn	2		end
+item	protocol_type	http	HTTP/REST	http	6		end
+item	protocol_type	modbus_tcp	Modbus TCP	modbus_tcp	2		end
+item	protocol_type	mqtt	MQTT	mqtt	5		end
+item	protocol_type	opcua	OPC UA	opcua	1		end
+item	protocol_type	s7	西门子 S7	s7	3		end
+item	protocol_type	sim	仿真设备	sim	7		end
+item	protocol_type	tcp	原始 TCP	tcp	4		end
+item	select_strategy	idle_first	空闲优先	idle_first	1	连接 RUNNING + work_mode=normal + 无在飞任务	end
+item	select_strategy	round_robin	轮询	round_robin	2	(chainId+seq) 取模，无状态	end
+item	task_status	cancelled	已取消	cancelled	6		end
+item	task_status	completed	已完成	completed	4		end
+item	task_status	dispatched	已下发	dispatched	2		end
+item	task_status	executing	执行中	executing	3		end
+item	task_status	failed	失败	failed	5		end
+item	task_status	pending	待调度	pending	1		end
+item	task_type	charge	充电（预留）	7	7	预留：AGV/穿梭车低电量充电任务，配合 status_Battery 点位，调度逻辑后置	end
+item	task_type	estop	急停	5	5		end
+item	task_type	inbound	入库	1	1		end
+item	task_type	move	移动	4	4		end
+item	task_type	none	无任务	0	0		end
+item	task_type	outbound	出库	2	2		end
+item	task_type	relocate	移库	3	3		end
+item	task_type	reset	解警	6	6		end
+item	work_mode	maintenance	维护	maintenance	3	维护模式：停新派工+选机排除（M11 完整语义）	end
+item	work_mode	normal	正常	normal	1	正常派工	end
+item	work_mode	paused	暂停派工	paused	2	停新派工，在飞任务跑完	end
+type	alarm_status	报警状态	4		end
+type	app_direction	对接方向	2		end
+type	conn_state	连接状态	7		end
+type	desired_state	连接期望态	15		end
+type	device_type	设备类型	10		end
+type	dispatch_strategy	派工策略	12		end
+type	failure_policy	失败处理策略	14		end
+type	fault_level	故障级别	3		end
+type	protocol_type	协议类型	1		end
+type	select_strategy	选机策略	13		end
+type	task_status	任务状态	6		end
+type	task_type	任务类型	5		end
+type	work_mode	工作模式	11		end

@@ -6,7 +6,6 @@ import com.cayleywcs.common.api.PageData;
 import com.cayleywcs.common.api.PageSearch;
 import com.cayleywcs.protocol.entity.ProtocolEntity;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
-import com.cayleywcs.protocol.entity.ProtocolRevisionEntity;
 import com.cayleywcs.adapter.PointTypeRegistry;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -91,6 +90,15 @@ public class ProtocolController {
     public record TypeRequest(String protocol_type) { }
     public record TypePairRequest(String source_type, String target_type) { }
     public record CloneRequest(Long id, Long app_id) { }
+    public record H5uAlignmentRequest(Long id, Long row_version, Long device_app_id,
+                                      Long device_protocol_id, Long device_row_version, Boolean publish) { }
+
+    @PostMapping("/protocol/h5u/align")
+    @Operation(summary = "按堆垛机选定版本预览或发布 HTTP 业务点位")
+    public ApiResponse<ProtocolService.H5uAlignment> alignH5u(@RequestBody H5uAlignmentRequest request) {
+        return ApiResponse.success(protocolService.alignH5u(request.id(), request.row_version(),
+                request.device_app_id(), request.device_protocol_id(), request.device_row_version(), Boolean.TRUE.equals(request.publish())));
+    }
 
     @PostMapping("/protocol/clone")
     public ApiResponse<ProtocolEntity> cloneDraft(@RequestBody CloneRequest request) {
@@ -99,10 +107,6 @@ public class ProtocolController {
     @PostMapping("/protocol/publish")
     public ApiResponse<ProtocolEntity> publish(@RequestBody PublishRequest request) {
         return ApiResponse.success(protocolService.publish(request.id(), request.row_version()));
-    }
-    @PostMapping("/protocol/revisions")
-    public ApiResponse<List<ProtocolRevisionEntity>> revisions(@RequestBody IdRequest request) {
-        return ApiResponse.success(protocolService.revisions(request.id()));
     }
     @PostMapping("/protocol/type/options")
     public ApiResponse<List<String>> typeOptions(@RequestBody TypeRequest request) {

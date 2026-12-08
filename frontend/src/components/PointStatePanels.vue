@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import StructuredSensorValue from './StructuredSensorValue.vue'
-import { computed } from 'vue'
+import { computed, toDisplayString } from 'vue'
 import type { ApplicationState, StatePoint } from '../api/deviceState'
-import { pointGroup, pointQuality, pointValueLabel, qualityLabel } from '../utils/statePoints'
+import { pointGroup, pointQuality, pointReadingLabel, pointUnitLabel, pointValueLabel, qualityLabel } from '../utils/statePoints'
 import { pointTypeDescription } from '../utils/pointTypes'
 
 const props = defineProps<{ state: ApplicationState; points: StatePoint[]; now: number; fetchedAt: number; locked: boolean }>()
@@ -18,6 +18,9 @@ const groups = computed(() => {
 })
 const quality = (point: StatePoint) => pointQuality(point, props.state, props.fetchedAt, props.now)
 const date = (value?: number | null) => value == null ? '尚未接收数据' : new Date(value).toLocaleString()
+const sampleReading = (point: StatePoint, value: unknown) => props.state.deviceType === 'agv'
+  ? pointReadingLabel(point, value)
+  : toDisplayString(value) + ' ' + point.unit
 </script>
 
 <template>
@@ -34,13 +37,17 @@ const date = (value?: number | null) => value == null ? '尚未接收数据' : n
           <StructuredSensorValue v-if="point.type==='OBJECT'" :point="point" :quality="quality(point)"/>
           <div v-else :class="['point-value', { unavailable: quality(point) !== 'GOOD', 'text-value': typeof point.value !== 'number' && typeof point.value !== 'boolean' }]">
             <template v-if="quality(point) === 'GOOD' && point.value != null">
-              <span>{{ pointValueLabel(point) }}</span><small v-if="point.unit" class="unit">{{ point.unit }}</small>
+              <span>{{ pointValueLabel(point) }}</span> <small v-if="pointUnitLabel(point)" class="unit">{{ pointUnitLabel(point) }}</small>
             </template><span v-else>—</span>
           </div>
           <div class="point-status"><span :class="['quality-dot', { good: quality(point) === 'GOOD', warning: !['GOOD', 'NO_READBACK', 'UNKNOWN'].includes(quality(point)) }]"></span>{{ qualityLabel(quality(point)) }}<span class="spacer"></span><span v-if="point.canSet" class="editable-label">可设置</span></div>
           <div class="received-at">{{ date(point.receivedAt) }}</div>
           <p v-if="point.writable && !point.canSet" class="gate-reason">{{ point.reason || '暂不可设置' }}</p>
-          <details v-if="point.type!=='OBJECT' && quality(point) !== 'GOOD' && (point.sampleValue != null || point.lastGood)" class="sample-detail"><summary>查看采集记录</summary><p v-if="point.sampleValue != null">最近接收值：{{ point.sampleValue }} {{ point.unit }}（{{ qualityLabel(quality(point)) }}）</p><p v-if="point.lastGood">上次有效值：{{ point.lastGood.value }} {{ point.unit }} · {{ date(point.lastGood.receivedAt) }}</p></details>
+          <details v-if="point.type!=='OBJECT' && quality(point) !== 'GOOD' && (point.sampleValue != null || point.lastGood)" class="sample-detail">
+            <summary>查看采集记录</summary>
+            <p v-if="point.sampleValue != null">最近接收值：{{ sampleReading(point, point.sampleValue) }}（{{ qualityLabel(quality(point)) }}）</p>
+            <p v-if="point.lastGood">上次有效值：{{ sampleReading(point, point.lastGood.value) }} · {{ date(point.lastGood.receivedAt) }}</p>
+          </details>
           <div class="point-meta"><span>{{ point.protocolName }} · {{ point.field }}</span><span :title="point.type">{{ pointTypeDescription(point.type) }}</span></div>
         </article>
       </div>

@@ -7,6 +7,9 @@ import java.util.Objects;
 
 public record H5uStackerConnectionSettings(OpcUaConnectionSettings opcUa, int taskNumberLimit) {
     public static H5uStackerConnectionSettings read(Map<String, Object> parameters) {
+        return read(parameters,com.cayleywcs.adapter.ProtocolTimeout.DEFAULT_MS);
+    }
+    public static H5uStackerConnectionSettings read(Map<String,Object> parameters,int timeoutMs) {
         var endpoint = OpcUaConnectionSettings.endpoint(parameters);
         boolean simulator = ("127.0.0.1".equals(endpoint.getHost()) || "localhost".equals(endpoint.getHost()))
                 && "/cayleywcs/stacker".equals(endpoint.getPath());
@@ -19,6 +22,6 @@ public record H5uStackerConnectionSettings(OpcUaConnectionSettings opcUa, int ta
             default -> throw new ProtocolException(4223, "请选择有效的汇川任务号编码");
         };
         return new H5uStackerConnectionSettings(
-                OpcUaConnectionSettings.read(parameters, endpoint, simulator ? "None" : "Basic256Sha256"), limit);
+                OpcUaConnectionSettings.read(parameters, endpoint, simulator ? "None" : "Basic256Sha256",timeoutMs), limit);
     }
 }

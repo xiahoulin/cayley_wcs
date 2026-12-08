@@ -8,15 +8,15 @@ export interface Protocol {
   legacy_template?: boolean
   protocol_code: string
   protocol_name: string
+  timeout_ms?: number
   target_system: string
   protocol_type: string
   data_format?: unknown
-  version?: string
+  transport_template?: unknown
   status?: string
   remark?: string
   lifecycle_state?: 'draft' | 'published' | 'retired'
   row_version?: number
-  published_revision_id?: number
 }
 
 export interface ProtocolPoint {
@@ -43,15 +43,6 @@ export interface ProtocolPoint {
   row_version?: number
 }
 
-export interface ProtocolRevision {
-  id: number
-  protocol_id: number
-  protocol_type?: string
-  revision?: number
-  version?: string
-  fingerprint?: string
-  points?: ProtocolPoint[]
-}
 
 
 export interface Application {
@@ -61,7 +52,6 @@ export interface Application {
   app_key?: string
   app_secret?: string
   protocol_id?: number | null
-  protocol_revision_id?: number | null
   direction: string
   device_type?: string
   adapter_type?: string
@@ -130,8 +120,8 @@ export interface MatchDifference {
 export interface BindingMatch {
   compatible: boolean
   fingerprint?: string
-  upstreamSnapshotId?: number
-  downstreamSnapshotId?: number
+  upstreamProtocolId?: number
+  downstreamProtocolId?: number
   differences: MatchDifference[]
 }
 
@@ -183,7 +173,7 @@ export interface ConnectionSnapshot {
   payload: Record<string, unknown>
   quality?: string
   capturedAt?: number | string
-  protocolRevisionId?: number
+  protocolId?: number
 }
 
 export interface SlotUsage { max: number; used: number }
@@ -214,16 +204,18 @@ export const protocolList = (pageIndex = 1, pageSize = 50) =>
 export const protocolAll = () => post<Protocol[]>('/protocol/all')
 export const protocolTemplates = () => post<Protocol[]>('/protocol/templates')
 export const protocolDetail = (id: number) => post<Protocol>('/protocol/detail', { id })
-export const protocolCreate = (p: Protocol) => post<Protocol>('/protocol/create', p)
-export const protocolUpdate = (p: Protocol) => post<Protocol>('/protocol/update', p)
+function protocolFields(p:Protocol) {
+  const {id,app_id,protocol_code,protocol_name,target_system,protocol_type,data_format,transport_template,status,remark,row_version,function_api,timeout_ms}=p
+  return {id,app_id,protocol_code,protocol_name,target_system,protocol_type,data_format,transport_template,status,remark,row_version,function_api,timeout_ms}
+}
+export const protocolCreate = (p: Protocol) => post<Protocol>('/protocol/create', protocolFields(p))
+export const protocolUpdate = (p: Protocol) => post<Protocol>('/protocol/update', protocolFields(p))
 export const protocolDelete = (id: number) => post<boolean>('/protocol/delete', { id })
 export const protocolPoints = (id: number) => post<ProtocolPoint[]>('/protocol/point/list', { id })
 export const protocolPointCreate = (p: ProtocolPoint) => post<ProtocolPoint>('/protocol/point/create', p)
 export const protocolPointUpdate = (p: ProtocolPoint) => post<ProtocolPoint>('/protocol/point/update', p)
 export const protocolPointDelete = (id: number, row_version: number) => post<boolean>('/protocol/point/delete', { id, row_version })
 export const protocolClone = (id: number, app_id?: number) => post<Protocol>('/protocol/clone', { id, app_id })
-export const protocolPublish = (id: number, row_version: number) => post<Protocol>('/protocol/publish', { id, row_version })
-export const protocolRevisions = (id: number) => post<ProtocolRevision[]>('/protocol/revisions', { id })
 export const protocolTypeOptions = (protocol_type: string) => post<string[]>('/protocol/type/options', { protocol_type })
 
 // ===== 应用 =====

@@ -6,6 +6,9 @@ import { agvCreate, agvList, agvUpgrade, gatewayApplications, gatewayList, gatew
 import { gatewayStateLabel, storageStateLabel, agvQualityLabel } from '../utils/agvLabels'
 import { endpointList, endpointSave, endpointTest, type DeviceEndpoint, type ProbeResult } from '../api/endpoint'
 
+import { protocolAll, type Protocol } from '../api/wcs'
+const probeProtocols = ref<Protocol[]>([])
+const probeProtocol = ref<number>()
 const vehicles = ref<AgvState[]>([])
 const props = defineProps<{ agvAppId?: number; sensorKind?: string }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -20,7 +23,7 @@ const refreshing = ref(false)
 const showCreate = ref(false)
 const showConfigure = ref(false)
 const createForm = reactive({ appCode: '', appName: '', endpointRef: '' })
-const gatewayForm = reactive({ endpointRef: '', host: '', port: 8899, timeoutMs: 3000, infraredOffset: 1, infraredMin: -20, infraredMax: 100 })
+const gatewayForm = reactive({ endpointRef: '', host: '', port: 8899, infraredOffset: 1, infraredMin: -20, infraredMax: 100 })
 const endpoints = ref<DeviceEndpoint[]>([])
 const probe = ref<ProbeResult>()
 const supplyAt = ref('')
@@ -96,15 +99,18 @@ async function editGateway() {
   if (!showConfigure.value) return
   probe.value = undefined
   try {
-    endpoints.value = await endpointList()
+    const [locations, protocols] = await Promise.all([endpointList(), protocolAll()])
+    endpoints.value = locations
+    probeProtocols.value = protocols.filter(p => p.status === 'enabled' && p.lifecycle_state === 'published')
+    probeProtocol.value = undefined
     const known = endpoints.value.find(item => item.ref === gatewayForm.endpointRef)
-    if (known) Object.assign(gatewayForm, { host: known.host, port: known.port, timeoutMs: known.timeout_ms })
+    if (known) Object.assign(gatewayForm, { host: known.host, port: known.port })
   } catch (ex) { error.value = ex instanceof Error ? ex.message : String(ex) }
 }
 async function testEndpoint() {
   if (busy.value) return
   busy.value = true; error.value = ''
-  try { probe.value = await endpointTest({ host: gatewayForm.host, port: gatewayForm.port, timeoutMs: gatewayForm.timeoutMs }) }
+  try { if(!probeProtocol.value) throw new Error("请先选择测试使用的执行协议"); probe.value = await endpointTest({ host: gatewayForm.host, port: gatewayForm.port, protocolId: probeProtocol.value }) }
   catch (ex) { probe.value = undefined; error.value = ex instanceof Error ? ex.message : String(ex) }
   finally { busy.value = false }
 }
@@ -112,7 +118,7 @@ async function saveGateway() {
   if (!selectedId.value) return
   await act(async () => {
     const known = endpoints.value.find(item => item.ref === gatewayForm.endpointRef)
-    await endpointSave({ id: known?.id, ref: gatewayForm.endpointRef, host: gatewayForm.host, port: gatewayForm.port, timeoutMs: gatewayForm.timeoutMs })
+    await endpointSave({ id: known?.id, ref: gatewayForm.endpointRef, host: gatewayForm.host, port: gatewayForm.port })
     const configured = await gatewayConfigure({ endpointRef: gatewayForm.endpointRef, infraredOffset: gatewayForm.infraredOffset,
       infraredMin: gatewayForm.infraredMin, infraredMax: gatewayForm.infraredMax,
       agvAppId: selectedId.value!, id: gateway.value?.id, expectedVersion: gateway.value?.config_version })
@@ -170,7 +176,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(refreshTimer) })
           <label>采集端点引用<input v-model="gatewayForm.endpointRef" required placeholder="如 dr164-1" /></label>
           <label>网关地址<input v-model="gatewayForm.host" required maxlength="128" placeholder="设备的 IP 地址或主机名" /></label>
           <label>端口<input v-model.number="gatewayForm.port" type="number" min="1" max="65535" required /></label>
-          <label>超时 ms<input v-model.number="gatewayForm.timeoutMs" type="number" min="100" max="10000" required /></label>
+          <label>探测使用的执行协议<select v-model="probeProtocol"><option :value="undefined">请选择协议</option><option v-for="p in probeProtocols" :key="p.id" :value="p.id">{{ p.protocol_name }} · {{ p.timeout_ms }} ms</option></select></label>
           <button type="button" :disabled="busy" @click="testEndpoint">测试连通</button>
           <span v-if="probe" class="muted">{{ probe.reachable ? `可连通 ${probe.latencyMs} ms` : probe.message }}</span>
           <label>红外语义寄存器<select v-model.number="gatewayForm.infraredOffset"><option :value="0">r0 环境</option><option :value="1">r1 目标</option></select></label>

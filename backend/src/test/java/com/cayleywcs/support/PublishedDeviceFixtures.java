@@ -48,7 +48,7 @@ public final class PublishedDeviceFixtures {
                 profile=protocols.getById(profile.getId());
             }
             if(!"published".equals(profile.getLifecycle_state()))profile=protocols.publish(profile.getId(),profile.getRow_version());
-            app.setProtocol_id(profile.getId());app.setProtocol_revision_id(profile.getPublished_revision_id());app.setDevice_type(type);app.setDirection("none".equals(type)?"upstream":"downstream");
+            app.setProtocol_id(profile.getId());app.setDevice_type(type);app.setDirection("none".equals(type)?"upstream":"downstream");
             app.setEnabled(true);app.setIs_valid(true);app.setStatus("idle");app.setConfiguration_state("active");if(app.getConfiguration_epoch()==null)app.setConfiguration_epoch(0L);
             if(app.getApp_key()==null||app.getApp_key().isBlank())app.setApp_key("fixture_"+appId+"_"+UUID.randomUUID());
             if(app.getApp_secret()==null||app.getApp_secret().isBlank())app.setApp_secret(UUID.randomUUID().toString());

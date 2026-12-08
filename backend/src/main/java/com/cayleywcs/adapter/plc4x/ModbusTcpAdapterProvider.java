@@ -15,7 +15,7 @@ public class ModbusTcpAdapterProvider implements ProtocolAdapterProvider {
 
     @Override
     public ProtocolAdapter create(AdapterContext ctx) {
-        long timeout = ctx.connParamLong("requestTimeoutMs", 5000);
+        long timeout = ctx.timeoutMs();
         return new Plc4xAdapter("modbus_tcp", Plc4xConnectionStrings.build("modbus_tcp", ctx), timeout);
     }
 }

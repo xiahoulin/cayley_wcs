@@ -23,6 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 @ActiveProfiles("test-flyway")
 @Transactional
 class ProtocolContractPublicationTest {
+    @org.springframework.test.context.DynamicPropertySource
+    static void database(org.springframework.test.context.DynamicPropertyRegistry properties) {
+        CurrentProtocolMaintenanceTest.database(properties);
+    }
     @Autowired ProtocolService service;
     @Autowired ProtocolContractService contracts;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
@@ -32,32 +36,32 @@ class ProtocolContractPublicationTest {
     @AfterEach void clear() { SecurityContextHolder.clearContext(); }
     ProtocolEntity protocol(String code) { return service.listAll().stream().filter(p -> code.equals(p.getProtocol_code())).findFirst().orElseThrow(); }
 
-    @Test void explicitMultiTemplateHttpSeedPublishesWithImmutableRevision() {
+    @Test void explicitMultiTemplateHttpUsesLivePointsAndIndependentCopy() {
         ProtocolEntity p = protocol("HTTP_DEVICE_CONTRACT");
         assertThat(service.listPoints(p.getId()).stream().map(ProtocolPointEntity::getTemplate_code).distinct()).containsExactlyInAnyOrder("stacker","conveyor","lift","auto_door");
         p = service.publish(p.getId(),p.getRow_version());
-        assertThat(p.getLifecycle_state()).isEqualTo("published"); assertThat(p.getPublished_revision_id()).isNotNull();
-        var revision = contracts.resolveRevision(p.getPublished_revision_id(),"auto_door");
+        assertThat(p.getLifecycle_state()).isEqualTo("published"); assertThat(p.getId()).isNotNull();
+        var revision = contracts.resolveRevision(p.getId(),"auto_door");
         assertThat(revision.points()).hasSize(5);
         assertThat(contracts.validatePayload(revision,Map.of("cmd_Open",1,"cmd_Close",0))).containsKey("cmd_Open");
         ProtocolEntity current = service.update(p);
         assertThat(current.getId()).isEqualTo(p.getId());
         ProtocolPointEntity point = service.listPoints(p.getId()).getFirst();
-        point.setDescription("原位维护，内部快照保留");
+        point.setDescription("原位维护点位");
         var saved=service.updatePoint(point);
         assertThat(saved.getId()).isEqualTo(point.getId());
-        assertThatThrownBy(() -> service.deletePoint(saved.getId(),saved.getRow_version())).isInstanceOf(com.cayleywcs.common.exception.WcsException.class);
         ProtocolEntity draft = service.cloneDraft(p.getId());
-        assertThat(draft.getLifecycle_state()).isEqualTo("draft"); assertThat(draft.getPublished_revision_id()).isNull();
+        assertThat(draft.getLifecycle_state()).isEqualTo("published"); assertThat(draft.getId()).isNotEqualTo(p.getId());
         assertThat(service.listPoints(draft.getId())).hasSize(service.listPoints(p.getId()).size());
-        assertThat(contracts.resolveRevision(p.getPublished_revision_id(),"auto_door").fingerprint()).isEqualTo(revision.fingerprint());
+        assertThat(contracts.resolveRevision(p.getId(),"auto_door").fingerprint()).isEqualTo(revision.fingerprint());
+        assertThatThrownBy(() -> service.deletePoint(saved.getId(),saved.getRow_version())).isInstanceOf(com.cayleywcs.common.exception.WcsException.class);
     }
     @Test void physicalTaskNumberContradictionStillCannotPublishWithoutAccessFlags() {
         ProtocolEntity physical = protocol("STACKER_STD");
         jdbc.update("update wcs_protocol_point set address='ns=2;s='||field_name where protocol_id=?",physical.getId());
         assertThatThrownBy(() -> service.publish(physical.getId(),physical.getRow_version())).hasMessageContaining("cmd_TaskNum");
         ProtocolEntity sim = protocol("PALLET_SIM_OPCUA");
-        assertThat(service.publish(sim.getId(),sim.getRow_version()).getPublished_revision_id()).isNotNull();
+        assertThat(service.publish(sim.getId(),sim.getRow_version()).getId()).isNotNull();
     }
     @Test void pointsCanBeCreatedUpdatedAndPublishedWithoutRetiredPointMetadata() throws Exception {
         ProtocolEntity source = protocol("DOOR_SIM");
@@ -67,7 +71,7 @@ class ProtocolContractPublicationTest {
         }
         ProtocolPointEntity point = service.listPoints(draft.getId()).getFirst(); point.setDescription("没有独立读写权限配置"); service.updatePoint(point);
         ProtocolEntity current = service.getById(draft.getId()); ProtocolEntity published = service.publish(current.getId(),current.getRow_version());
-        var revision = contracts.resolveRevision(published.getPublished_revision_id(),"auto_door");
+        var revision = contracts.resolveRevision(published.getId(),"auto_door");
         assertThat(revision.points()).hasSize(service.listPoints(source.getId()).size());
         var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
         for (var row : revision.points()) {
@@ -88,7 +92,7 @@ class ProtocolContractPublicationTest {
         ProtocolEntity current = service.getById(draft.getId());
         assertThatThrownBy(() -> service.publish(current.getId(),current.getRow_version())).isInstanceOf(com.cayleywcs.common.exception.WcsException.class).hasMessageContaining(field)
                 .satisfies(ex -> assertThat(((com.cayleywcs.common.exception.WcsException)ex).getCode()).isEqualTo(4223));
-        assertThat(service.revisions(draft.getId())).isEmpty();
+        assertThat(service.getById(draft.getId()).getLifecycle_state()).isEqualTo("draft");
     }
     @Test void publicationStillRejectsMissingDriverPointAndWrongBusinessDirection() {
         ProtocolEntity missing = service.cloneDraft(protocol("PALLET_SIM_OPCUA").getId());
@@ -128,11 +132,11 @@ class ProtocolContractPublicationTest {
         ProtocolEntity second=new ProtocolEntity();second.setApp_id(owner.getId());second.setProtocol_code("OWNER2_HTTP");second.setProtocol_name("第二固定归属协议");second.setProtocol_type("http");second=service.create(second);
         for(ProtocolPointEntity point:points) {point.setId(null);point.setProtocol_id(second.getId());service.createPoint(point);}
         second=service.getById(second.getId());second=service.publish(second.getId(),second.getRow_version());
-        var app=new com.cayleywcs.application.entity.ApplicationEntity();app.setId(owner.getId());app.setTenant_id(2L);app.setProtocol_id(second.getId());app.setProtocol_revision_id(second.getPublished_revision_id());app.setEnabled(true);app.setIs_valid(true);app.setDirection("downstream");app.setDevice_type("auto_door");
+        var app=new com.cayleywcs.application.entity.ApplicationEntity();app.setId(owner.getId());app.setTenant_id(2L);app.setProtocol_id(second.getId());app.setEnabled(true);app.setIs_valid(true);app.setDirection("downstream");app.setDevice_type("auto_door");
         SecurityContextHolder.clearContext();
         assertThat(contracts.resolve(app).protocolId()).isEqualTo(second.getId());
         assertThat(service.getById(second.getId()).getTenant_id()).isEqualTo(2L);
-        app.setProtocol_revision_id(original.getPublished_revision_id());assertThatThrownBy(()->contracts.resolve(app)).hasMessageContaining("归属");
+        app.setProtocol_id(original.getId());assertThatThrownBy(()->contracts.resolve(app)).hasMessageContaining("归属");
         app.setProtocol_id(original.getId());assertThatThrownBy(()->contracts.resolve(app)).hasMessageContaining("归属");
     }
     @ParameterizedTest
@@ -144,7 +148,7 @@ class ProtocolContractPublicationTest {
         point.setConstraints(switch(logical){case "STRING"->Map.of("encoding","UTF-8","max_length",32);case "FLOAT32"->Map.of("min",0,"max",2.5);default->Map.of();});service.updatePoint(point);
         ProtocolEntity current=service.getById(draft.getId());
         assertThatThrownBy(()->service.publish(current.getId(),current.getRow_version())).isInstanceOf(com.cayleywcs.common.exception.WcsException.class).hasMessageContaining(field).satisfies(ex->assertThat(((com.cayleywcs.common.exception.WcsException)ex).getCode()).isEqualTo(4223));
-        assertThat(service.revisions(draft.getId())).isEmpty();
+        assertThat(service.getById(draft.getId()).getLifecycle_state()).isEqualTo("draft");
     }
     @Test void publicationRequiresCompleteStatesAndFixedStackerFaultArrayShape() {
         ProtocolEntity draft=service.cloneDraft(protocol("CONVEYOR_SIM").getId());
@@ -164,26 +168,24 @@ class ProtocolContractPublicationTest {
         feedback.setConstraints(Map.of("min",0,"max",65534));service.updatePoint(feedback);
         ProtocolPointEntity number=service.listPoints(draft.getId()).stream().filter(p->p.getField_name().equals("cmd_TaskNum")).findFirst().orElseThrow();
         number.setData_type("INT32");number.setLogical_type("INT32");number.setConstraints(Map.of("min",1,"max",65534,"reserved_values",List.of(0,65535)));service.updatePoint(number);
-        ProtocolEntity current=service.getById(draft.getId());assertThat(service.publish(current.getId(),current.getRow_version()).getPublished_revision_id()).isNotNull();
+        ProtocolEntity current=service.getById(draft.getId());assertThat(service.publish(current.getId(),current.getRow_version()).getId()).isNotNull();
     }
-    @Test void existingUnpinnedApplicationCannotAdoptLatestPublishedRevisionOrConnect() {
+    @Test void applicationWithoutProtocolCannotConnect() {
         ProtocolEntity published=protocol("PALLET_SIM_OPCUA");published=service.publish(published.getId(),published.getRow_version());
         Long appId=jdbc.queryForObject("select id from wcs_application where app_code='PALLET_SIM'",Long.class);
-        jdbc.update("update wcs_application set protocol_revision_id=null,configuration_state='active',desired_state='closed' where id=?",appId);
+        jdbc.update("update wcs_application set protocol_id=null,configuration_state='active',desired_state='closed' where id=?",appId);
         var old=applications.getById(appId);
-        assertThatThrownBy(()->contracts.resolve(old)).hasMessageContaining("显式选择");
-        assertThatThrownBy(()->connections.open(appId)).hasMessageContaining("显式选择");
+        assertThatThrownBy(()->contracts.resolve(old)).hasMessageContaining("协议");
+        assertThatThrownBy(()->connections.open(appId)).hasMessageContaining("协议");
         assertThat(connections.isOpen(appId)).isFalse();
     }
     @Test void previouslyPublishedInvalidHandlerSnapshotCannotBeResolvedOrActivated() throws Exception {
         var app=new com.cayleywcs.application.entity.ApplicationEntity();app.setApp_code("INVALID_HISTORICAL_REVISION");app.setApp_name("旧版坏快照");app.setDevice_type("conveyor");app.setDirection("downstream");app.setEnabled(true);app=applications.create(app);
         ProtocolEntity draft=service.cloneDraft(protocol("CONVEYOR_SIM").getId(),app.getId());draft=service.publish(draft.getId(),draft.getRow_version());
-        var snapshot=service.revisions(draft.getId()).getFirst();
-        ProtocolPointEntity command=snapshot.getPoints().stream().filter(p->p.getField_name().equals("cmd_DestStation")).findFirst().orElseThrow();
-        command.setData_type("BOOL");command.setLogical_type("BOOL");command.setConstraints(Map.of());command.setDefault_value(null);
-        jdbc.update("update wcs_protocol_revision set points=? where id=?",new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules().writeValueAsString(snapshot.getPoints()),snapshot.getId());
-        assertThatThrownBy(()->contracts.resolveRevision(snapshot.getId(),"conveyor")).hasMessageContaining("cmd_DestStation");
-        app.setProtocol_id(draft.getId());app.setProtocol_revision_id(snapshot.getId());var invalidApp=app;
+        long pid=draft.getId();
+        jdbc.update("update wcs_protocol_point set data_type='BOOL',logical_type='BOOL',constraints='{}',default_value=null where protocol_id=? and field_name='cmd_DestStation'",pid);
+        assertThatThrownBy(()->contracts.resolveProtocol(pid,"conveyor")).hasMessageContaining("cmd_DestStation");
+        app.setProtocol_id(pid);var invalidApp=app;
         assertThatThrownBy(()->applications.update(invalidApp)).hasMessageContaining("cmd_DestStation");
         assertThat(applications.getById(app.getId()).getProtocol_id()).isEqualTo(draft.getId());
     }

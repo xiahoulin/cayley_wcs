@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class DeviceEndpoints {
     private static final RowMapper<Endpoint> STORED = (rs, row) -> new Endpoint(rs.getString(1), rs.getInt(2),
-            rs.getInt(3), false);
+            com.cayleywcs.adapter.ProtocolTimeout.DEFAULT_MS, false);
 
     private final Environment environment;
     private final JdbcTemplate jdbc;
@@ -67,24 +67,21 @@ public class DeviceEndpoints {
         if (jdbc == null) return null;
         try {
             List<Endpoint> rows = tenantId == null
-                    ? jdbc.query("select host,port,timeout_ms from wcs_device_endpoint"
+                    ? jdbc.query("select host,port from wcs_device_endpoint"
                             + " where ref=? and is_valid=true order by id limit 1", STORED, reference)
-                    : jdbc.query("select host,port,timeout_ms from wcs_device_endpoint"
+                    : jdbc.query("select host,port from wcs_device_endpoint"
                             + " where ref=? and tenant_id=? and is_valid=true order by id limit 1", STORED, reference, tenantId);
             return rows.isEmpty() ? null : rows.getFirst();
-        } catch (DataAccessException ex) {
-            // 端点表尚未迁移（旧库/夹具）时按未登记处理，继续走部署配置。
-            return null;
-        }
+        } catch (DataAccessException ex) { throw new WcsException(4223,"无法核对端点归属"); }
     }
 
     private java.util.Optional<Endpoint> configured(String reference) {
         String prefix = "cayleywcs.endpoints." + reference + ".";
         String host = environment.getProperty(prefix + "host", "");
         int port = environment.getProperty(prefix + "port", Integer.class, 0);
-        int timeout = environment.getProperty(prefix + "timeout-ms", Integer.class, 3000);
+        int timeout = com.cayleywcs.adapter.ProtocolTimeout.DEFAULT_MS;
         if (host.isBlank() && port == 0) return java.util.Optional.empty();
-        if (host.isBlank() || port < 1 || port > 65535 || timeout < 100 || timeout > 10000) {
+        if (host.isBlank() || port < 1 || port > 65535) {
             throw new WcsException(4223, "端点运行配置不存在或无效: " + reference);
         }
         return java.util.Optional.of(new Endpoint(host, port, timeout,

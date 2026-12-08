@@ -2,5 +2,4 @@ spring:
   flyway:
     enabled: true
     clean-disabled: true
-    postgresql:
-      transactional-lock: false
+    locations: classpath:db/h2

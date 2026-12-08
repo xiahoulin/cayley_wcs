@@ -93,14 +93,23 @@ public class SensorPollingService {
             var app=applications.selectById(config.getAgv_app_id());
             if(app==null || !Boolean.TRUE.equals(app.getEnabled()) || !Boolean.TRUE.equals(app.getIs_valid())
                     || !"agv".equals(app.getDevice_type()) || !Objects.equals(app.getTenant_id(),config.getTenant_id())) continue;
+            int protocolMs=com.cayleywcs.adapter.ProtocolTimeout.DEFAULT_MS;
+            if(collectionJdbc!=null) {
+                Long shared=sensorApplications.sharedApplication(config.getId());
+                var values=collectionJdbc.queryForList("select distinct p.timeout_ms from wcs_sensor_application sa join wcs_application a on a.id=sa.app_id and a.tenant_id=sa.tenant_id join wcs_protocol p on p.id=a.protocol_id and p.tenant_id=a.tenant_id where sa.gateway_id=? and sa.tenant_id=? and a.is_valid=true and a.enabled=true and p.is_valid=true and p.status='enabled'" + (shared==null?" and a.desired_state='open'":" and a.id=?"),Integer.class,
+                        shared==null?new Object[]{config.getId(),config.getTenant_id()}:new Object[]{config.getId(),config.getTenant_id(),shared});
+                if(values.size()!=1)continue;
+                protocolMs=com.cayleywcs.adapter.ProtocolTimeout.resolve(values.getFirst(),null);
+            }
             active.add(config.getId());
             RuntimeState state=running.get(config.getId());
-            if(state!=null && !Objects.equals(state.config.getConfig_version(),config.getConfig_version())) {
+            if(state!=null && (!Objects.equals(state.config.getConfig_version(),config.getConfig_version()) || state.frameBudgetMs!=protocolMs+ModbusReadSession.FRAME_GAP_MS)) {
                 state.close(); running.remove(config.getId()); state=null;
             }
             if(state==null && running.size()<MAX_GATEWAYS) {
                 try {
-                    var endpoint=endpoints.resolveForTenant(config.getEndpoint_ref(),config.getTenant_id());
+                    var loc=endpoints.resolveForTenant(config.getEndpoint_ref(),config.getTenant_id());
+                    var endpoint=new DeviceEndpoints.Endpoint(loc.host(),loc.port(),protocolMs,loc.allowMissingRetCode());
                     String key=endpoint.host().toLowerCase(Locale.ROOT)+":"+endpoint.port();
                     if(running.values().stream().anyMatch(other->other.endpointKey.equals(key))) continue;
                     state=new RuntimeState(config,endpoint);state.activeUnits=units;running.put(config.getId(),state);
@@ -132,7 +141,7 @@ public class SensorPollingService {
         long period=state.periodMs;
         // Include the collection interval and dispatch wait, plus one slave's retry budget.
         long normalGaps=NOISE_READS+SensorProfile.VIBRATION_SPLIT.size();
-        return Math.max(period*3,2*period+ATTEMPTS*state.frameBudgetMs+normalGaps*ModbusReadSession.FRAME_GAP_MS);
+        return Math.max(period*3,2*period+normalGaps*ModbusReadSession.FRAME_GAP_MS);
     }
 
     public Observations observations(Long id) {

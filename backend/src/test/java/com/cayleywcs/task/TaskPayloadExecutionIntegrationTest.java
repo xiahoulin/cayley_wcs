@@ -46,6 +46,9 @@ import org.springframework.test.context.ActiveProfiles;
         "cayleywcs.connection.max-connections=64","cayleywcs.connection.heartbeat-stale-ms=1000000000"})
 @ActiveProfiles("test-flyway")
 class TaskPayloadExecutionIntegrationTest {
+    @org.springframework.test.context.DynamicPropertySource static void isolatedDatabase(org.springframework.test.context.DynamicPropertyRegistry r){
+        if(System.getenv("WCS_TEST_DB_URL")!=null){r.add("spring.datasource.url",()->System.getenv("WCS_TEST_DB_URL"));r.add("spring.datasource.username",()->System.getenv("WCS_TEST_DB_USER"));r.add("spring.datasource.password",()->System.getenv("WCS_TEST_DB_PASSWORD"));r.add("spring.datasource.driver-class-name",()->"org.postgresql.Driver");r.add("spring.data.redis.port",()->System.getenv("WCS_TEST_REDIS_PORT"));}
+    }
     @Autowired ProtocolService protocols;
     @Autowired ApplicationService apps;
     @Autowired BindingService bindings;
@@ -79,8 +82,8 @@ class TaskPayloadExecutionIntegrationTest {
     ProtocolEntity publish(ProtocolEntity p) { return "published".equals(p.getLifecycle_state())?p:protocols.publish(p.getId(),p.getRow_version()); }
     ApplicationEntity app(ProtocolEntity p,String direction,String type) {
         ApplicationEntity a=new ApplicationEntity();a.setApp_code("execution-"+UUID.randomUUID());a.setApp_name("点位业务仿真");a.setDirection(direction);a.setDevice_type(type);
-        a.setEnabled(true);a.setConn_params(Map.of());a.setMax_retry(1L);a.setHeartbeat_interval_ms(1000000000L);
-        a=apps.create(a);var copy=protocols.cloneDraft(p.getId(),a.getId());copy=protocols.publish(copy.getId(),copy.getRow_version());a.setProtocol_id(copy.getId());a.setProtocol_revision_id(copy.getPublished_revision_id());return apps.update(a);
+        a.setEnabled(true);a.setConn_params(Map.of());a.setMax_retry(1L);a.setHeartbeat_interval_ms(60000L);
+        a=apps.create(a);var copy=protocols.cloneDraft(p.getId(),a.getId());copy=protocols.publish(copy.getId(),copy.getRow_version());a.setProtocol_id(copy.getId());return apps.update(a);
     }
     Fixture fixture(String type) { return fixture(type,null); }
     Fixture fixture(String type,DeviceSim replacement) {
@@ -103,7 +106,7 @@ class TaskPayloadExecutionIntegrationTest {
     }
     TaskEntity dispatch(Fixture f,String no,Map<String,Object> payload) {
         var row=new TaskEntity();row.setApp_id(f.down().getId());row.setTask_no(no);row.setPayload(payload);
-        row=tasks.create(row);execution.initialize(row,f.up().getId());tasks.save(row);return row;
+        return tasks.createForCaller(row,f.up().getId(),f.up().getTenant_id());
     }
     DeviceSim device(Fixture f) { return sims.find(f.down().getId()).orElseThrow(); }
     TaskEntity complete(Fixture f,TaskEntity t) {
@@ -174,13 +177,13 @@ class TaskPayloadExecutionIntegrationTest {
         execution.cleanupUnstarted(t);t.setStatus("cancelled");assertThat(tasks.save(t)).isTrue();assertThat(jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where task_id=?",Long.class,t.getId())).isZero();
         assertThat(writes(f)).isEqualTo(before);
     }
-    @Test void activeInvocationPreventsVersionSwitchAndStaleSnapshotIsRejected() {
+    @Test void activeInvocationPreventsSwitchAndChangedProtocolIsRejected() {
         Fixture f=fixture("conveyor");TaskEntity t=dispatch(f,"VERSION-"+UUID.randomUUID(),payload("conveyor"));
-        ProtocolEntity newer=publish(protocols.cloneDraft(f.profile().getId()));ApplicationEntity next=apps.getById(f.down().getId());next.setProtocol_id(newer.getId());next.setProtocol_revision_id(newer.getPublished_revision_id());
+        ProtocolEntity newer=publish(protocols.cloneDraft(f.profile().getId()));ApplicationEntity next=apps.getById(f.down().getId());next.setProtocol_id(newer.getId());
         assertThatThrownBy(()->apps.update(next)).isInstanceOf(WcsException.class).hasMessageContaining("活动任务");
         jdbc.update("update wcs_task set status='failed',handshake_step='FAILED' where id=?",t.getId());
         apps.update(next);
-        assertThat(execution.prepare(t)).isFalse();assertThat(t.getHeld_reason()).contains("版本");
+        assertThat(execution.prepare(t)).isFalse();assertThat(t.getHeld_reason()).contains("配置");
     }
     @Test void retiredQueueEndpointsCannotCreateTasksOrWriteDevices()throws Exception {
         Fixture f=fixture("stacker");

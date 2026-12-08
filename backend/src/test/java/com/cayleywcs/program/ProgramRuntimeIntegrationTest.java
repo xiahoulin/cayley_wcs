@@ -37,10 +37,13 @@ class ProgramRuntimeIntegrationTest {
         if(System.getenv("WCS_TEST_DB_URL")!=null){r.add("spring.datasource.url",()->System.getenv("WCS_TEST_DB_URL"));r.add("spring.datasource.username",()->System.getenv("WCS_TEST_DB_USER"));r.add("spring.datasource.password",()->System.getenv("WCS_TEST_DB_PASSWORD"));r.add("spring.datasource.driver-class-name",()->"org.postgresql.Driver");r.add("spring.data.redis.port",()->System.getenv("WCS_TEST_REDIS_PORT"));}
     }
     @Autowired ProgramService service;
+    @Autowired TaskPublicationService publications;
+    @Autowired com.cayleywcs.binding.BindingService bindings;
     @Autowired ProgramProjectService projects;
     @org.springframework.beans.factory.annotation.Value("${cayleywcs.program.root}") String projectRoot;
     @Autowired ProgramRepository repository;
     @Autowired ProgramApplicationLease leases;
+    @Autowired com.cayleywcs.faultcode.FaultCodeResolver faultNames;
     @Autowired ProgramReferenceGuard references;
     @Autowired ProtocolService protocols;
     @Autowired ApplicationMapper apps;
@@ -73,8 +76,320 @@ class ProgramRuntimeIntegrationTest {
         assertThat(check.getAsBoolean()).as("condition within %dms; runs=%s",timeout,repository.runs(1)).isTrue();
     }
     ApplicationEntity device(){var a=PublishedDeviceFixtures.ensure(protocols,apps,APP_IDS.incrementAndGet(),"conveyor");connections.open(a.getId());opened.add(a.getId());return a;}
-    Map<String,Object> protocol(ApplicationEntity a,String id){return node(id,"PROTOCOL","appId",a.getId(),"revisionId",a.getProtocol_revision_id(),"operation","execute","timeoutMs",10000,"inputs",Map.of("cmd_DestStation",7),"outputs",Map.of("status_Position","task.arrived"));}
+    Map<String,Object> protocol(ApplicationEntity a,String id){return node(id,"PROTOCOL","appId",a.getId(),"protocolId",a.getProtocol_id(),"operation","execute","timeoutMs",10000,"inputs",Map.of("cmd_DestStation",7),"outputs",Map.of("status_Position","task.arrived"));}
     long leaseCount(Long app){return jdbc.queryForObject("select count(*) from wcs_program_app_lease where app_id=?",Long.class,app);}
+
+    @Test void inheritedDeviceTimeoutIsFrozenAndTransientFaultClearsWithoutSecondTask() throws Exception {
+        var a=device();var n=protocol(a,"recover");n.remove("timeoutMs");
+        jdbc.update("update wcs_protocol set timeout_ms=4000 where id=?",a.getProtocol_id());
+        jdbc.update("insert into wcs_fault_code(app_id,code,level,name,tenant_id) values(?,7007,'warn','isolated advisory',1)",a.getId());faultNames.invalidate();
+        var sim=sims.find(a.getId()).orElseThrow();sim.injectFault(7007);
+        String run=start(save(List.of(n)));
+        await(()->"WAITING_RECOVERY".equals(object(detail(run).get("protocol_operation")).get("phase")),6500,false);
+        var op=object(detail(run).get("protocol_operation"));assertThat(op).containsEntry("rawCode","7007").containsEntry("severity","warn").containsEntry("timeoutMs",4000).containsEntry("timeoutSource","PROTOCOL");
+        assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=? and physical_started",Long.class,a.getId())).isZero();
+        sim.clearFault();assertThat(end(run)).containsEntry("state","completed");
+        assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=? and status='completed'",Long.class,a.getId())).isEqualTo(1);
+    }
+    @Test void restartPreservesExistingExceptionDeadlineAndQuarantinesTheOldOperation() throws Exception {
+        String id=UUID.randomUUID().toString();long start=System.currentTimeMillis()-2000;
+        var pr=save(List.of(node("nothing","WAIT","durationMs",10)));
+        repository.createRun(id,1,text(pr,"id"),UUID.randomUUID().toString(),Map.of("parameters",Map.of()));
+        jdbc.update("update wcs_program_run set protocol_operation=?, effect='UNKNOWN' where id=?",encode(Map.of("phase","WAITING_RECOVERY","operationId","original-test","startedAt",start,"deadlineAt",start+350)),id);
+        repository.recover();repository.expireRecovered();
+        var row=repository.run(id,1);assertThat(row).containsEntry("state","failed").containsEntry("error_code","PROTOCOL_EXCEPTION_TIMEOUT").containsEntry("effect","UNKNOWN");
+        assertThat(object(row.get("protocol_operation"))).containsEntry("operationId","original-test");
+        assertThat(jdbc.queryForList("select id from wcs_task where idempotency_scope=?", "operator:run:"+id)).isEmpty();
+    }
+    @Test void openProgramAndDirectReadTheirOwnDurableTerminalBeforeStopReceipt() throws Exception{
+        var device=device();var caller=PublishedDeviceFixtures.ensure(protocols,apps,4L,"none");bindings.grant(caller.getId(),List.of(device.getId()),"dispatch");String token=openToken(caller);
+        String direct=UUID.randomUUID().toString(),program=UUID.randomUUID().toString(),directNo=UUID.randomUUID().toString(),programNo=UUID.randomUUID().toString();
+        String taskId=UUID.randomUUID().toString();var saved=save(List.of(node("wait","WAIT","durationMs",5)));
+        repository.createRun(direct,1,null,UUID.randomUUID().toString(),Map.of("parameters",Map.of()));repository.createRun(program,1,text(saved,"id"),UUID.randomUUID().toString(),Map.of("parameters",Map.of()));
+        long id=jdbc.queryForObject("insert into wcs_task(task_no,app_id,caller_app_id,status,handshake_step,physical_started) values(?,?,?,'running','EXECUTING',true) returning id",Long.class,directNo,device.getId(),caller.getId());
+        jdbc.update("insert into wcs_open_work(tenant_id,owner_app_id,client_task_no,mode,run_id,device_app_id,request_key,direct_task_id) values(1,?,?,'DIRECT',?,?,'sample',?)",caller.getId(),directNo,direct,device.getId(),id);
+        jdbc.update("insert into wcs_open_work(tenant_id,owner_app_id,client_task_no,mode,run_id,device_app_id,request_key) values(1,?,?,'PROGRAM',?,?,'sample')",caller.getId(),programNo,program,device.getId());
+        long cutoff=System.currentTimeMillis();var op=Map.of("phase","EXCEPTION_TIMEOUT","operationId",taskId,"rawCode","7008","severity","warn","businessFinishedAt",cutoff,"physicalDisposition","RECONCILIATION_REQUIRED","nodeId","deep");
+        jdbc.update("update wcs_program_run set effect='UNKNOWN',protocol_operation=?,last_step=? where id=?",encode(op),encode(Map.of("nodeId","deep","path",List.of("main","call","deep"))),program);
+        var view=object(openHttp("/open/program-task/status",caller,token,Map.of("clientTaskNo",programNo)).get("data"));
+        assertThat(view).containsEntry("status","FAULTED").containsEntry("physicalDisposition","RECONCILIATION_REQUIRED");assertThat(object(view.get("fault"))).containsEntry("rawCode","7008");assertThat(view.get("allowedActions")).isEqualTo(List.of());
+        var before=nodes(object(openHttp("/open/task/query",caller,token,Map.of("appId",device.getId(),"taskNos",List.of(directNo))).get("data")).get("rows")).getFirst();assertThat(before.get("status")).isNotEqualTo("failed");
+        jdbc.update("update wcs_program_run set protocol_operation=? where id=?",encode(op),direct);
+        var after=nodes(object(openHttp("/open/task/query",caller,token,Map.of("appId",device.getId(),"taskNos",List.of(directNo))).get("data")).get("rows")).getFirst();
+        assertThat(after).containsEntry("status","failed").containsEntry("effect","UNKNOWN").containsEntry("physicalDisposition","RECONCILIATION_REQUIRED");assertThat(object(after.get("fault"))).containsEntry("code","PROTOCOL_EXCEPTION_TIMEOUT");
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program_run where id in (?,?) and finished_at is null",Long.class,program,direct)).isEqualTo(2);
+        repository.finish(program,"failed","PROTOCOL_EXCEPTION_TIMEOUT","engine","fixture cleanup",null);repository.finish(direct,"failed","PROTOCOL_EXCEPTION_TIMEOUT","engine","fixture cleanup",null);
+    }
+    @Test void stoppedReconciliationPreservesUnknownEffectAndCannotRestartMotion(){
+        String id=UUID.randomUUID().toString();long start=System.currentTimeMillis();
+        var pr=save(List.of(node("noReplay","WAIT","durationMs",50)));
+        repository.createRun(id,1,text(pr,"id"),UUID.randomUUID().toString(),Map.of("parameters",Map.of()));
+        jdbc.update("update wcs_program_run set state='reconciling_after_restart',protocol_operation=?,effect='UNKNOWN' where id=?",encode(Map.of("phase","WAITING_RECOVERY","operationId","original-only","startedAt",start,"deadlineAt",start+10000)),id);
+        service.control(id,"stop");
+        assertThat(repository.run(id,1)).containsEntry("state","cancelled").containsEntry("effect","UNKNOWN");
+        assertThatThrownBy(()->service.control(id,"resume")).isInstanceOf(WcsException.class);
+    }
+    @Test void healthyMotionCanOutliveAnExplicitProtocolOverride() throws Exception {
+        var a=device();var n=protocol(a,"long");n.put("timeoutMs",300);
+        String run=start(save(List.of(n)));await(()->jdbc.queryForObject("select count(*) from wcs_task where app_id=? and physical_started",Long.class,a.getId())==1,5000,false);
+        Thread.sleep(650);assertThat(detail(run).get("finished_at")).isNull();
+        assertThat(end(run)).containsEntry("state","completed");
+    }
+    @Test void sustainedFaultExpiresAtOriginalDeadlineBeforeAnyPhysicalDispatch() throws Exception {
+        var a=device();var n=protocol(a,"down");n.put("timeoutMs",350);sims.find(a.getId()).orElseThrow().injectFault(7008);
+        String run=start(save(List.of(n)));assertThat(end(run)).containsEntry("state","failed").containsEntry("error_code","PROTOCOL_EXCEPTION_TIMEOUT");
+        assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=? and physical_started",Long.class,a.getId())).isZero();
+        assertThat(leaseCount(a.getId())).isZero();
+    }
+    @Test void operatorProgramProtectsCurrentPointsBeforeTheFirstDeviceCommand() throws Exception {
+        var device=device();long protocolId=device.getProtocol_id();
+        var move=protocol(device,"move");
+        var p=save(List.of(node("wait","WAIT","durationMs",60000),move));
+        String run=start(p);
+        try {
+            await(()->"wait".equals(detail(run).get("current_node")),5000,false);
+            assertThat(leaseCount(device.getId())).isZero();
+            var point=protocols.listPoints(protocolId).getFirst();
+            String label="current-"+UUID.randomUUID();point.setDescription(label);
+            assertThatThrownBy(()->protocols.updatePoint(point)).isInstanceOf(WcsException.class).hasMessageContaining("运行");
+            assertThat(protocols.listPoints(protocolId).getFirst().getDescription()).isNotEqualTo(label);
+        } finally {service.control(run,"stop");}
+        await(()->detail(run).get("finished_at")!=null,5000,false);
+        assertThat(leaseCount(device.getId())).isZero();
+        var point=protocols.listPoints(protocolId).getFirst();point.setDescription("空闲后保存");
+        protocols.updatePoint(point);
+        assertThat(protocols.listPoints(protocolId).getFirst().getDescription()).isEqualTo("空闲后保存");
+    }
+
+    @Test void warehouseDisplayTracksOperatorStartedTaskThroughRunningAndCompletion() throws Exception {
+        var device = device();
+        var caller = PublishedDeviceFixtures.ensure(protocols, apps, 4L, "none");
+        bindings.grant(caller.getId(), List.of(device.getId()), "dispatch");
+        var program = save(List.of(node("root", "TASK", "ownerAppId", caller.getId(), "taskName", "仓库搬运",
+                "children", List.of(protocol(device, "move")))));
+        var token = openToken(caller);
+        var appScope = Map.<String, Object>of("appIds", List.of(device.getId()));
+        var runId = start(program);
+        await(() -> "move".equals(detail(runId).get("current_node")) && leaseCount(device.getId()) == 1, 5000, false);
+        var response = openHttp("/open/program-task/display-active", caller, token, appScope);
+        assertThat(response.get("errcode")).isEqualTo(0);
+        assertThat(nodes(object(response.get("data")).get("rows"))).singleElement().satisfies(row -> {
+            assertThat(row).containsEntry("runId", runId).containsEntry("name", "仓库搬运")
+                    .containsEntry("status", "IN_PROGRESS");
+            assertThat(object(row.get("currentStep"))).containsKey("label");
+        });
+        assertThat(end(runId)).containsEntry("state", "completed");
+        var completed = openHttp("/open/program-task/display-active", caller, token, appScope);
+        assertThat(nodes(object(completed.get("data")).get("rows"))).isEmpty();
+    }
+
+    @Test void openProgramAndDirectShareBusinessIdentityAndReportDeviceCompletion() throws Exception {
+        var device=device();
+        var caller=PublishedDeviceFixtures.ensure(protocols,apps,4L,"none");
+        var outsider=PublishedDeviceFixtures.ensure(protocols,apps,APP_IDS.incrementAndGet(),"none");
+        bindings.grant(caller.getId(),List.of(device.getId()),"dispatch");
+        String code="OUT_"+APP_IDS.incrementAndGet();
+        publications.saveContract(1,Map.of("appId",caller.getId(),"code",code,"name","出库参数","points",List.of()));
+        var program=save(List.of(node("root","TASK","ownerAppId",caller.getId(),"taskCode",code,
+                "protocolCode",code,"children",List.of(protocol(device,"move")))));
+        var published=publications.publish(1,text(program,"id"));
+        var token=openToken(caller);
+        var otherToken=openToken(outsider);
+        var catalog=object(openHttp("/open/device/dispatch-options",caller,token,Map.of()).get("data"));
+        assertThat(UUID.fromString(text(catalog,"instanceId"))).isNotNull();
+        assertThat(nodes(catalog.get("rows"))).anySatisfy(row->
+                assertThat(number(row.get("deviceAppId"))).isEqualTo(device.getId()));
+        var otherCatalog=object(openHttp("/open/device/dispatch-options",outsider,otherToken,Map.of()).get("data"));
+        assertThat(otherCatalog).containsEntry("instanceId",catalog.get("instanceId"));
+        assertThat(nodes(otherCatalog.get("rows"))).isEmpty();
+        String client=UUID.randomUUID().toString();
+        var invoke=Map.of("clientTaskNo",client,"taskCode",code,"taskVersion",published.taskVersion(),
+                "deviceAppId",device.getId(),"parameters",Map.of());
+        var view=object(openHttp("/open/program-task/contract",caller,token,Map.of("taskCode",code,"taskVersion",published.taskVersion())).get("data"));
+        assertThat(view).containsEntry("protocolBinding","current").doesNotContainKeys("protocolRevision","downstreamRevision");
+        var stale=new LinkedHashMap<String,Object>(invoke);stale.put("expectedProtocolFingerprint","outdated");
+        assertThat(openHttp("/open/program-task/invoke",caller,token,stale).get("errcode")).isEqualTo(409);
+        var invokeResponse=openHttp("/open/program-task/invoke",caller,token,invoke);
+        assertThat(invokeResponse.get("errcode")).as("%s",invokeResponse).isEqualTo(0);
+        var run=object(invokeResponse.get("data"));
+        String id=text(run,"runId");started.add(id);
+        assertThat(object(openHttp("/open/program-task/invoke",caller,token,stale).get("data"))).containsEntry("runId",id);
+        assertThat(openHttp("/open/program-task/status",outsider,otherToken,Map.of("runId",id)).get("errcode")).isEqualTo(404);
+        var batch=Map.<String,Object>of("clientTaskNos",List.of(client,"unrelated"));
+        assertThat(nodes(object(openHttp("/open/program-task/status",caller,token,batch).get("data")).get("rows")))
+                .singleElement().satisfies(row->assertThat(row).containsEntry("runId",id));
+        assertThat(nodes(object(openHttp("/open/program-task/status",outsider,otherToken,batch).get("data")).get("rows"))).isEmpty();
+        var direct=Map.of("appId",device.getId(),"taskNo",client,"priority",0,"payload",Map.of("cmd_DestStation",8));
+        assertThat(openHttp("/open/task/dispatch",caller,token,direct).get("errcode")).isEqualTo(409);
+
+        await(()->"move".equals(detail(id).get("current_node")) && leaseCount(device.getId())==1,5000,false);
+        var current=object(openHttp("/open/program-task/status",caller,token,Map.of("runId",id)).get("data"));
+        assertThat(object(current.get("currentStep"))).containsEntry("nodeId","move");
+        assertThat(end(id)).containsEntry("state","completed");
+        var result=object(openHttp("/open/program-task/status",caller,token,Map.of("clientTaskNo",client)).get("data"));
+        assertThat(result).containsEntry("status","COMPLETED").containsEntry("effect","COMPLETE");
+        assertThat(object(object(result.get("result")).get("deviceCompletion"))).containsEntry("quality","good");
+        assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=? and status='completed'",Long.class,device.getId())).isEqualTo(1);
+
+        String directNo=UUID.randomUUID().toString();
+        var separateDirect=new LinkedHashMap<String,Object>(direct);
+        separateDirect.put("taskNo",directNo);
+        var directResponse=openHttp("/open/task/dispatch",caller,token,separateDirect);
+        assertThat(directResponse.get("errcode")).as("%s",directResponse).isEqualTo(0);
+        var directId=object(directResponse.get("data")).get("id");
+        assertThat(object(openHttp("/open/task/dispatch",caller,token,separateDirect).get("data"))).containsEntry("id",directId);
+        await(()->"completed".equals(jdbc.queryForObject("select status from wcs_task where id=?",String.class,directId)),15000,true);
+        var query=object(openHttp("/open/task/query",caller,token,Map.of("appId",device.getId(),"taskNos",List.of(directNo))).get("data"));
+        assertThat(nodes(query.get("rows"))).singleElement().satisfies(row->assertThat(row)
+                .containsEntry("id",directId).containsEntry("task_no",directNo).containsEntry("effect","COMPLETE"));
+        assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=? and status='completed'",Long.class,device.getId())).isEqualTo(2);
+    }
+
+    @Test void publishedTaskRunsItsSubprogramDevicesWithoutDirectGrants() throws Exception {
+        var primary=device();
+        var secondary=device();
+        var caller=PublishedDeviceFixtures.ensure(protocols,apps,4L,"none");
+        var outsider=PublishedDeviceFixtures.ensure(protocols,apps,APP_IDS.incrementAndGet(),"none");
+        String code="TASK_GRANT_"+APP_IDS.incrementAndGet();
+        publications.saveContract(1,Map.of("appId",caller.getId(),"code",code,"name","编排授权测试","points",List.of()));
+        var read=node("secondary-state","PROTOCOL","appId",secondary.getId(),
+                "protocolId",secondary.getProtocol_id(),"operation","read","timeoutMs",10000,
+                "outputs",Map.of("status_Position","task.secondaryPosition"));
+        var child=save(List.of(protocol(secondary,"secondary-step"),read));
+        var program=save(List.of(node("root","TASK","ownerAppId",caller.getId(),"taskCode",code,
+                "protocolCode",code,"children",List.of(
+                        protocol(primary,"primary-step"),node("child","CALL","programId",text(child,"id"))))));
+        var published=publications.publish(1,text(program,"id"));
+        var token=openToken(caller);
+        var otherToken=openToken(outsider);
+        var directOptions=object(openHttp("/open/device/dispatch-options",caller,token,Map.of()).get("data"));
+        assertThat(nodes(directOptions.get("rows"))).noneMatch(row->
+                Set.of(primary.getId(),secondary.getId()).contains(number(row.get("deviceAppId"))));
+        var filter=Map.<String,Object>of("deviceAppId",primary.getId());
+        var available=object(openHttp("/open/program-task/list",caller,token,filter).get("data"));
+        assertThat(nodes(available.get("rows"))).anySatisfy(row->assertThat(row).containsEntry("taskCode",code));
+        assertThat(nodes(object(openHttp("/open/program-task/list",outsider,otherToken,filter).get("data")).get("rows"))).isEmpty();
+        var invoke=Map.of("clientTaskNo",UUID.randomUUID().toString(),"taskCode",code,"taskVersion",published.taskVersion(),
+                "parameters",Map.of());
+        assertThat(openHttp("/open/program-task/invoke",outsider,otherToken,invoke).get("errcode")).isEqualTo(404);
+        var response=openHttp("/open/program-task/invoke",caller,token,invoke);
+        assertThat(response.get("errcode")).as("%s",response).isEqualTo(0);
+        String runId=text(object(response.get("data")),"runId");
+        started.add(runId);
+        assertThat(end(runId)).containsEntry("state","completed");
+        var completed=jdbc.queryForList("""
+                select app_id from wcs_task where idempotency_scope=? and caller_app_id=?
+                  and status='completed' and binding_id is null
+                """,Long.class,com.cayleywcs.task.TaskService.PROGRAM_RUN_SCOPE_PREFIX+runId,caller.getId());
+        assertThat(completed).containsExactlyInAnyOrder(primary.getId(),secondary.getId());
+        var direct=Map.of("appId",primary.getId(),"taskNo",UUID.randomUUID().toString(),"priority",0,"payload",Map.of("cmd_DestStation",8));
+        assertThat(openHttp("/open/task/dispatch",caller,token,direct).get("errcode")).isEqualTo(403);
+    }
+
+    @Test void stackerInputsRunRepeatedStepsOnAnotherDeviceWithoutAStackerReceipt() throws Exception {
+        var caller=PublishedDeviceFixtures.ensure(protocols,apps,4L,"none");
+        var dispatchContext=PublishedDeviceFixtures.ensure(protocols,apps,APP_IDS.incrementAndGet(),"stacker");
+        var performer=device();
+        String code="ROUTE_"+APP_IDS.incrementAndGet();
+        var program=save(List.of(node("root","TASK","ownerAppId",caller.getId(),"taskCode",code,
+                "protocolMode","stacker","protocolCode","stacker","protocolId",caller.getProtocol_id(),
+                "deviceAppId",dispatchContext.getId(),"children",List.of(node("roundtrip","REPEAT",
+                        "repeatMode","count","repeatCount",2,"children",List.of(protocol(performer,"move")))))));
+        var published=publications.publish(1,text(program,"id"));
+        assertThat(published.deviceAppId()).isNull();
+        String token=openToken(caller);
+        var catalog=openHttp("/open/program-task/list",caller,token,Map.of("deviceAppId",dispatchContext.getId()));
+        assertThat(nodes(object(catalog.get("data")).get("rows"))).anyMatch(row->code.equals(row.get("taskCode")));
+        var request=Map.<String,Object>of("clientTaskNo",UUID.randomUUID().toString(),"taskCode",code,
+                "taskVersion",published.taskVersion(),"deviceAppId",dispatchContext.getId(),
+                "parameters",PublishedDeviceFixtures.stackerPayload());
+        var accepted=openHttp("/open/program-task/invoke",caller,token,request);
+        assertThat(accepted.get("errcode")).as("%s",accepted).isEqualTo(0);
+        String runId=text(object(accepted.get("data")),"runId");started.add(runId);
+        assertThat(end(runId)).containsEntry("state","completed");
+        var replay=object(openHttp("/open/program-task/invoke",caller,token,request).get("data"));
+        assertThat(replay).containsEntry("runId",runId).containsEntry("status","COMPLETED");
+        assertThat(number(replay.get("deviceAppId"))).isEqualTo(dispatchContext.getId());
+        assertThat(object(replay.get("result"))).doesNotContainKey("deviceCompletion");
+        var movements=jdbc.queryForList("select device_app_id from wcs_open_movement where run_id=?",Long.class,runId);
+        assertThat(movements).containsExactly(performer.getId(),performer.getId());
+    }
+
+    @Test void repeatingTheSameWmsStockTransferCreatesOneDeviceOrder() throws Exception {
+        var caller=PublishedDeviceFixtures.ensure(protocols,apps,4L,"none");
+        var stacker=PublishedDeviceFixtures.ensure(protocols,apps,APP_IDS.incrementAndGet(),"stacker");
+        connections.open(stacker.getId());opened.add(stacker.getId());
+        var payload=PublishedDeviceFixtures.stackerPayload();
+        var move=node("transfer","PROTOCOL","appId",stacker.getId(),"protocolId",stacker.getProtocol_id(),
+                "operation","execute","inputs",payload,"timeoutMs",10000);
+        String code="STOCK_"+APP_IDS.incrementAndGet();
+        var program=save(List.of(node("root","TASK","ownerAppId",caller.getId(),"taskCode",code,
+                "protocolMode","stacker","protocolCode","stacker","protocolId",caller.getProtocol_id(),
+                "children",List.of(node("repeat","REPEAT","repeatMode","count","repeatCount",2,"children",List.of(move))))));
+        var published=publications.publish(1,text(program,"id"));
+        String token=openToken(caller);
+        var request=Map.<String,Object>of("clientTaskNo",UUID.randomUUID().toString(),"taskCode",code,
+                "taskVersion",published.taskVersion(),"deviceAppId",stacker.getId(),"parameters",payload);
+        var accepted=openHttp("/open/program-task/invoke",caller,token,request);
+        assertThat(accepted.get("errcode")).as("%s",accepted).isEqualTo(0);
+        String runId=text(object(accepted.get("data")),"runId");started.add(runId);
+        assertThat(end(runId)).containsEntry("state","failed").containsEntry("error_code","DUPLICATE_MOVEMENT");
+        var result=object(openHttp("/open/program-task/status",caller,token,Map.of("runId",runId)).get("data"));
+        var receipt=object(object(result.get("result")).get("deviceCompletion"));
+        assertThat(number(receipt.get("deviceAppId"))).isEqualTo(stacker.getId());
+        assertThat(receipt).containsEntry("quality","good");
+        assertThat(jdbc.queryForList("select status from wcs_task where app_id=?",String.class,stacker.getId()))
+                .containsExactly("completed");
+    }
+
+    @Test void commandsOnUnsupportedDeviceWaitForTheStepAndFaultsRetainTheirNode() throws Exception {
+        var device=device();
+        var caller=PublishedDeviceFixtures.ensure(protocols,apps,4L,"none");
+        String code="CONTROL_"+APP_IDS.incrementAndGet();
+        publications.saveContract(1,Map.of("appId",caller.getId(),"code",code,"name","控制参数","points",List.of()));
+        var program=save(List.of(node("root","TASK","ownerAppId",caller.getId(),"taskCode",code,
+                "protocolCode",code,"children",List.of(protocol(device,"move"),
+                        node("next","SCRIPT","script","throw Error('next step ran')")))));
+        var published=publications.publish(1,text(program,"id"));
+        String token=openToken(caller);
+        var request=new LinkedHashMap<String,Object>(Map.of("clientTaskNo",UUID.randomUUID().toString(),"taskCode",code,
+                "taskVersion",published.taskVersion(),"deviceAppId",device.getId(),"parameters",Map.of()));
+        var response=openHttp("/open/program-task/invoke",caller,token,request);
+        assertThat(response.get("errcode")).as("%s",response).isEqualTo(0);
+        String id=text(object(response.get("data")),"runId");started.add(id);
+        await(()->leaseCount(device.getId())==1 && "move".equals(detail(id).get("current_node")),5000,false);
+        int version=0;
+        for(String action:List.of("pause","resume")) {
+            var command=Map.<String,Object>of("runId",id,"controlVersion",version++,"commandId","test-"+action+"-"+id);
+            var receipt=openHttp("/open/program-task/"+action,caller,token,command);
+            assertThat(receipt.get("errcode")).as("%s",receipt).isEqualTo(0);
+            assertThat(object(receipt.get("data"))).containsEntry("commandStatus","PENDING_BOUNDARY");
+            assertThat(object(openHttp("/open/program-task/"+action,caller,token,command).get("data"))).containsEntry("commandStatus","PENDING_BOUNDARY");
+        }
+        assertThat(end(id)).containsEntry("state","failed").containsEntry("effect","COMPLETE");
+        assertThat(jdbc.queryForList("select state from wcs_open_control where run_id=? order by command_seq",String.class,id))
+                .containsExactly("CONFIRMED","CONFIRMED");
+        var status=object(openHttp("/open/program-task/status",caller,token,Map.of("runId",id)).get("data"));
+        assertThat(status).containsEntry("status","FAULTED").containsEntry("currentStep",null);
+        assertThat(object(object(status.get("fault")).get("step"))).containsEntry("nodeId","next");
+    }
+
+    String openToken(ApplicationEntity app) throws Exception {
+        var result=openHttp("/system/token",null,null,Map.of("app_id",app.getId().toString(),"app_key",app.getApp_key(),
+                "app_secret",app.getApp_secret(),"grant_type","client_credentials"));
+        assertThat(result.get("errcode")).isEqualTo(0);
+        return text(object(result.get("data")),"access_token");
+    }
+
+    Map<String,Object> openHttp(String path,ApplicationEntity app,String token,Map<String,Object> payload) throws Exception {
+        var body=app==null?payload:Map.of("app_id",app.getId().toString(),"app_key",app.getApp_key(),
+                "access_token",token,"request_id",UUID.randomUUID().toString(),"data",payload);
+        var request=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path)).header("Content-Type","application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(encode(body))).build();
+        var response=HttpClient.newHttpClient().send(request,HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return object(response.body());
+    }
     Map<String,Object> historicalReservation(ApplicationEntity app) {
         var program=save(List.of(protocol(app,"old")));String old=UUID.randomUUID().toString();
         repository.createRun(old,1,text(program,"id"),UUID.randomUUID().toString(),Map.of("nodes",List.of()));
@@ -104,9 +419,11 @@ class ProgramRuntimeIntegrationTest {
         assertThat(java.nio.file.Files.readString(path.resolve("program.js"))).contains("module.exports = async function","await wcs.step(","script");
         var xml=java.nio.file.Files.readString(path.resolve("steps.xml"));assertThat(xml).contains("<WcsProject","&lt;发货&gt;&amp;");
         assertThat(ProgramProjectCodec.parseXml(xml).programs().getFirst().get("definition")).isEqualTo(p.get("definition"));
-        long version=number(repository.program(text(p,"id"),1).get("version"));
+        long managementGeneration=number(repository.program(text(p,"id"),1).get("version"));
         var next=new LinkedHashMap<>(p);next.remove("version");next.put("definition",Map.of("nodes",List.of(node("value","SET","target","task.saved","value",7))));
-        var saved=service.save(next);assertThat(saved.get("id")).isEqualTo(p.get("id"));assertThat(number(repository.program(text(p,"id"),1).get("version"))).isEqualTo(version);
+        var saved=service.save(next);assertThat(saved.get("id")).isEqualTo(p.get("id"));assertThat(saved).doesNotContainKey("version");
+        assertThat(number(repository.program(text(p,"id"),1).get("version"))).isGreaterThan(managementGeneration);
+        assertThat(jdbc.queryForObject("select count(*) from wcs_program where id=?",Long.class,p.get("id"))).isOne();
         assertThat(java.nio.file.Files.readString(path.resolve("program.js"))).contains("value").doesNotContain("task.text");
         var run=end(start(saved));assertThat(object(run.get("parameters"))).containsEntry("saved",7);assertThat(object(run.get("snapshot"))).containsKey("sourceJs");
     }
@@ -116,7 +433,7 @@ class ProgramRuntimeIntegrationTest {
         var main=save(List.of(node("call","CALL","programId",child.get("id"),"inputs",Map.of("input",5),"outputs",Map.of("answer","task.answer"))));
         var exported=service.exportProject(text(main,"id"));var imported=service.importProject(Map.of("archive",exported.get("content")));
         assertThat(imported.get("id")).isNotEqualTo(main.get("id"));assertThat(text(imported,"name")).startsWith(text(main,"name")+" (");
-        var copied=flatten(object(imported.get("definition"))).getFirst();assertThat(copied.get("id")).isEqualTo("call");assertThat(copied.get("programId")).isNotEqualTo(child.get("id"));
+        var copied=executableNodes(object(imported.get("definition"))).getFirst();assertThat(copied.get("id")).isEqualTo("call");assertThat(copied.get("programId")).isNotEqualTo(child.get("id"));
         assertThat(repository.values(1,text(copied,"programId"))).containsEntry("offset",2);
         assertThat(object(end(start(imported)).get("parameters"))).containsEntry("answer",7);
         var files=object(service.project(text(imported,"id")).get("files"));assertThat(text(files,"steps.xml")).contains(text(copied,"programId"));
@@ -175,15 +492,16 @@ class ProgramRuntimeIntegrationTest {
         for(String id:started)service.control(id,"stop");
         for(String id:started)assertThat(end(id)).containsEntry("state","cancelled");
     }
-    @Test void waitingForActiveApplicationHasSeparateTimeoutAndDoesNotSend()throws Exception {
+    @Test void waitingForAnOwnedApplicationDoesNotConsumeExceptionBudget()throws Exception {
         var a=device();var ownerProgram=save(List.of(protocol(a,"owner")));String owner=start(ownerProgram);
         await(()->leaseCount(a.getId())==1,5000,false);
         var waitNode=protocol(a,"wait");waitNode.put("timeoutMs",300);String waiter=start(save(List.of(waitNode)));
-        await(()->detail(waiter).get("finished_at")!=null,5000,false);
-        assertThat(detail(waiter)).containsEntry("error_code","APPLICATION_WAIT_TIMEOUT");
+        Thread.sleep(650);
+        assertThat(detail(waiter).get("finished_at")).isNull();
         assertThat(repository.leases(waiter)).isEmpty();assertThat(leaseCount(a.getId())).isOne();
         assertThat(jdbc.queryForObject("select count(*) from wcs_task where app_id=?",Long.class,a.getId())).isOne();
         assertThat(end(owner)).containsEntry("state","completed");
+        assertThat(end(waiter)).containsEntry("state","completed");
     }
     @Test void pausePreservesStackAndParametersResumeFinishes()throws Exception {
         String id=start(save(List.of(node("set","SET","target","task.count","value",3),node("wait","WAIT","durationMs",1000),node("end","SET","target","task.count","value",Map.of("expr","task.count+1")))));
@@ -247,17 +565,22 @@ class ProgramRuntimeIntegrationTest {
         assertThat(jdbc.queryForObject("select status from wcs_task where app_id=?",String.class,app.getId())).isEqualTo("cancelled");
     }
     @Test void nativeFaultCodeIsPreservedAndLeaseNeedsPhysicalReconciliation()throws Exception {
-        var a=device();sims.find(a.getId()).orElseThrow().injectFault(18);String id=start(save(List.of(protocol(a,"fault"))));
-        assertThat(end(id)).containsEntry("state","failed").containsEntry("error_code","18").containsEntry("error_source","application");
+        var a=device();jdbc.update("insert into wcs_fault_code(app_id,code,level,name,tenant_id) values(?,17018,'fatal','isolated serious fault',1)",a.getId());faultNames.invalidate();
+        String id=start(save(List.of(protocol(a,"fault"))));
+        await(()->jdbc.queryForObject("select count(*) from wcs_task where app_id=? and physical_started",Long.class,a.getId())==1,5000,false);
+        sims.find(a.getId()).orElseThrow().injectFault(17018);
+        assertThat(end(id)).containsEntry("state","failed").containsEntry("error_code","17018").containsEntry("error_source","application");
         assertThat(leaseCount(a.getId())).isEqualTo(1);
         assertThatThrownBy(()->service.release(a.getId(),id)).isInstanceOf(WcsException.class);
         sims.find(a.getId()).orElseThrow().reset();service.release(a.getId(),id);assertThat(leaseCount(a.getId())).isZero();
         assertThat(end(start(save(List.of(protocol(a,"after_reset")))))).containsEntry("state","completed");
     }
     @Test void protocolTimeoutRetainsLeaseAndCannotAccidentallyReplay()throws Exception {
-        var a=device();var n=protocol(a,"timeout");n.put("timeoutMs",300);String id=start(save(List.of(n)));
-        await(()->detail(id).get("finished_at")!=null,5000,false);
-        assertThat(detail(id)).containsEntry("error_code","PROTOCOL_TIMEOUT");assertThat(leaseCount(a.getId())).isEqualTo(1);
+        var a=device();var n=protocol(a,"timeout");n.put("timeoutMs",2000);String id=start(save(List.of(n)));
+        await(()->jdbc.queryForObject("select count(*) from wcs_task where app_id=? and physical_started=true",Long.class,a.getId())==1,5000,false);
+        sims.find(a.getId()).orElseThrow().injectFault(7008);
+        await(()->detail(id).get("finished_at")!=null,6000,false);
+        assertThat(detail(id)).containsEntry("error_code","PROTOCOL_EXCEPTION_TIMEOUT");assertThat(leaseCount(a.getId())).isEqualTo(1);
         assertThatThrownBy(()->service.release(a.getId(),id)).isInstanceOf(WcsException.class);
         sims.find(a.getId()).orElseThrow().reset();service.release(a.getId(),id);assertThat(leaseCount(a.getId())).isZero();
         assertThat(jdbc.queryForObject("select count(*) from wcs_device_task_number_lease where app_id=?",Long.class,a.getId())).isZero();
@@ -289,7 +612,7 @@ class ProgramRuntimeIntegrationTest {
         assertThatThrownBy(()->save(List.of(node("same","BLOCK"),node("same","WAIT")))).isInstanceOf(WcsException.class);
         var a=device();save(List.of(protocol(a,"owned")));assertThatThrownBy(()->references.assertUnreferenced(Set.of(a.getId()),Set.of())).isInstanceOf(WcsException.class);
         var p=save(List.of());p.put("definition",Map.of("nodes",List.of(node("call","CALL","programId",p.get("id")))));assertThatThrownBy(()->service.save(p)).isInstanceOf(WcsException.class);
-        assertThat(nodes(object(repository.program(text(p,"id"),1).get("definition")).get("nodes"))).isEmpty();
+        assertThat(executableNodes(object(repository.program(text(p,"id"),1).get("definition")))).isEmpty();
     }
     @Test void generatedJavascriptExecutesNestedConditionsLoopsScriptsAndInlineCalls()throws Exception {
         var branch=node("choice","IF","condition","false","children",List.of(node("wrong","SET","target","task.wrong","value",true)),"branches",List.of(

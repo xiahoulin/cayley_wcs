@@ -37,6 +37,7 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "OpenReconcile")
 public class OpenReconcileController {
     private final TaskService taskService;
+    @org.springframework.beans.factory.annotation.Autowired private com.cayleywcs.task.DirectTaskFeedback directViews;
     private final AlarmService alarmService;
     private final ConnectionManager connectionManager;
     private final OpenAccessGuard accessGuard;
@@ -54,13 +55,21 @@ public class OpenReconcileController {
     public ApiResponse<ReconcileResult<Map<String,Object>>> queryTasks(@RequestBody ReconcileQuery q, HttpServletRequest http) {
         long now = System.currentTimeMillis();
         List<TaskEntity> rows;
-        if (q.appId() != null) {
+        if (q.taskNos()!=null) {
+            if (q.appId()==null || q.taskNos().size()>100 || q.taskNos().stream().anyMatch(n->n==null || n.isBlank() || n.length()>96))
+                throw new WcsException(ErrorCode.BAD_REQUEST,"批量查任务需指定设备及最多100个业务号");
+            accessGuard.assertCanReadAny(http,List.of(q.appId()),"task/query");
+            rows=q.taskNos().isEmpty()?List.of():taskService.queryByNumbers(accessGuard.resolveTenant(http),
+                    q.appId(),accessGuard.resolveCaller(http),q.taskNos());
+        } else if (q.appId() != null) {
             accessGuard.assertCanQuery(http, q.appId(), "task/query");
-            rows = taskService.queryReconcile(q.appId(), q.sinceMillis(), q.limit());
+            rows = taskService.queryForCaller(accessGuard.resolveTenant(http),List.of(q.appId()),
+                    accessGuard.resolveCaller(http),q.sinceMillis(),q.limit());
         } else {
-            rows = taskService.queryReconcile(accessGuard.visibleAppIds(http, "task/query"), q.sinceMillis(), q.limit());
+            rows = taskService.queryForCaller(accessGuard.resolveTenant(http),accessGuard.visibleAppIds(http, "task/query"),
+                    accessGuard.resolveCaller(http),q.sinceMillis(),q.limit());
         }
-        return ApiResponse.success(new ReconcileResult<>(now, rows.size(), rows.stream().map(TaskPublicView::of).toList()));
+        return ApiResponse.success(new ReconcileResult<>(now, rows.size(), directViews.rows(rows)));
     }
 
     @PostMapping("/alarm/query")
@@ -105,10 +114,16 @@ public class OpenReconcileController {
         }
         return ApiResponse.success(new SnapshotResult(now, publicConnection,
                 alarmService.listActive(q.appId()).stream().map(OpenPublicViews::alarm).toList(),
-                taskService.queryReconcile(q.appId(), 0, 50).stream().map(TaskPublicView::of).toList()));
+                taskService.queryForCaller(accessGuard.resolveTenant(http),List.of(q.appId()),
+                        accessGuard.resolveCaller(http),0,50).stream().map(TaskPublicView::of).toList()));
     }
 
-    public record ReconcileQuery(Long appId, long sinceMillis, int limit) {
+    public record ReconcileQuery(Long appId, Long sinceMillis, Integer limit,List<String> taskNos) {
+        public ReconcileQuery(Long appId,long sinceMillis,int limit) { this(appId,sinceMillis,limit,null); }
+        public ReconcileQuery {
+            if (sinceMillis==null) sinceMillis=0L;
+            if (limit==null) limit=0;
+        }
     }
 
     public record SnapshotQuery(Long appId) {

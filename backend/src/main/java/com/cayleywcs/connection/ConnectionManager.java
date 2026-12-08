@@ -61,7 +61,6 @@ public class ConnectionManager {
     private final AuditService auditService;
 
     private final int maxConnections;
-    private final int connectTimeoutSeconds;
     private final long heartbeatStaleMs;
     private final int reconnectMaxRetry;
     private final long resetPulseHoldMs;
@@ -71,6 +70,8 @@ public class ConnectionManager {
     private final ExecutorService connectPool;
     private final ScheduledExecutorService workerPool;
     private final Map<Long, ManagedConnection> connections = new ConcurrentHashMap<>();
+    // A driver ignoring interruption must finish cleanup before another connect for that app.
+    private final Set<Long> establishing=ConcurrentHashMap.newKeySet();
     /** 正在建连的 appId：串行化同一应用的并发 open（恢复器启动线程 vs 周期对账 vs 用户请求），防双 open 泄槽/孤儿 worker。 */
     private final Set<Long> opening = ConcurrentHashMap.newKeySet();
     private ProtocolContractService contracts;
@@ -93,14 +94,19 @@ public class ConnectionManager {
                 maxConnections, connectTimeoutSeconds, heartbeatStaleMs, reconnectMaxRetry, resetPulseHoldMs, 60000L);
     }
 
+    /** Older in-process callers may still pass the retired application-independent timeout. */
+    public ConnectionManager(ApplicationService apps,ProtocolService protocols,ProtocolAdapterFactory factory,
+                             ApplicationEventPublisher events,AuditService audits,int max,int unusedConnectionTimeout,
+                             long heartbeat,int retries,long reset,long cooldown) {
+        this(apps,protocols,factory,events,audits,max,heartbeat,retries,reset,cooldown);
+    }
     @Autowired
-    public ConnectionManager(ApplicationService applicationService,
+    private ConnectionManager(ApplicationService applicationService,
                              ProtocolService protocolService,
                              ProtocolAdapterFactory adapterFactory,
                              ApplicationEventPublisher eventPublisher,
                              AuditService auditService,
                              @Value("${cayleywcs.connection.max-connections:32}") int maxConnections,
-                             @Value("${cayleywcs.connection.connect-timeout-seconds:60}") int connectTimeoutSeconds,
                              @Value("${cayleywcs.connection.heartbeat-stale-ms:12000}") long heartbeatStaleMs,
                              @Value("${cayleywcs.connection.reconnect-max-retry:5}") int reconnectMaxRetry,
                              @Value("${cayleywcs.connection.reset-pulse-hold-ms:500}") long resetPulseHoldMs,
@@ -111,7 +117,6 @@ public class ConnectionManager {
         this.eventPublisher = eventPublisher;
         this.auditService = auditService;
         this.maxConnections = Math.max(1, maxConnections);
-        this.connectTimeoutSeconds = Math.max(1, connectTimeoutSeconds);
         this.heartbeatStaleMs = Math.max(1000, heartbeatStaleMs);
         this.reconnectMaxRetry = Math.max(0, reconnectMaxRetry);
         this.resetPulseHoldMs = Math.max(0, resetPulseHoldMs);
@@ -133,7 +138,7 @@ public class ConnectionManager {
         if (contracts != null) {
             if (!"active".equals(app.getConfiguration_state())) throw new WcsException(ErrorCode.CONFLICT,"应用配置正在切换");
             var revision=contracts.resolve(app);
-            app.setProtocol_revision_id(revision.id());
+
             points=revision.points();
         } else points=protocolService.listPoints(protocol.getId());
 
@@ -171,7 +176,6 @@ public class ConnectionManager {
                     throw new WcsException(ErrorCode.CONN_NOT_FOUND, "建连期间被关闭: appId=" + appId);
                 }
                 transition(mc, ConnectionState.CONNECTED, "connected");
-                defensiveClearResetPulse(mc); // 崩溃可能遗留 cmd_ResetFault 高电平，建连成功后防御性写 0
                 connections.put(appId, mc);
                 try {
                     refreshFeedback(mc);
@@ -221,19 +225,6 @@ public class ConnectionManager {
             applicationService.updateDesiredState(appId, state);
         } catch (RuntimeException ex) {
             log.warn("落库 desired_state={} 失败(appId={}): {}", state, appId, ex.getMessage());
-        }
-    }
-
-    /** 建连成功后把 cmd_ResetFault 复位到 0（若协议有该点位）：清除崩溃遗留的复位脉冲高电平。 */
-    private void defensiveClearResetPulse(ManagedConnection mc) {
-        ProtocolPointEntity point = findPointOrNull(mc, "cmd_ResetFault");
-        if (point == null) {
-            return;
-        }
-        try {
-            mc.adapter().write(point, 0);
-        } catch (RuntimeException ex) {
-            log.debug("防御性复位清零跳过(appId={}): {}", mc.application().getId(), ex.getMessage());
         }
     }
 
@@ -371,7 +362,7 @@ public class ConnectionManager {
         ApplicationEntity app=applicationService.getById(mc.application().getId());
         return "active".equals(app.getConfiguration_state())
                 && Objects.equals(app.getConfiguration_epoch(),mc.application().getConfiguration_epoch())
-                && Objects.equals(contracts.resolve(app).id(),mc.application().getProtocol_revision_id());
+                && Objects.equals(contracts.resolve(app).id(),mc.application().getProtocol_id());
     }
 
     private void ensureCurrent(ManagedConnection mc) {
@@ -398,16 +389,26 @@ public class ConnectionManager {
 
     /** Confirm two advancing device samples, including subscription source timestamps. Never writes a device. */
     public com.cayleywcs.adapter.ExecutionIdleFeedback confirmExecutionIdle(Long appId) {
+        return confirmExecutionIdle(appId,false);
+    }
+
+    public com.cayleywcs.adapter.ExecutionIdleFeedback confirmProgramRestartIdle(Long appId) {
+        return confirmExecutionIdle(appId,true);
+    }
+
+    private com.cayleywcs.adapter.ExecutionIdleFeedback confirmExecutionIdle(Long appId,boolean programRestart) {
         return coordinator.exclusive(appId,()->{
             var mc=require(appId);ensureCurrent(mc);
             if(mc.state()!=ConnectionState.RUNNING)throw new WcsException(409,"设备连接未就绪，不能核对历史占用");
-            var first=mc.adapter().executionIdle();
-            if(!first.fresh(System.currentTimeMillis()) || !first.idle())throw new WcsException(409,"设备未确认物理空闲、故障未解除或反馈不可用");
+            java.util.function.Supplier<com.cayleywcs.adapter.ExecutionIdleFeedback> sample=programRestart && mc.adapter() instanceof com.cayleywcs.adapter.seer.SeerTcpAdapter seer
+                    ?seer::restartIdle:mc.adapter()::executionIdle;
+            var first=sample.get();
+            if(!first.fresh(System.currentTimeMillis()) || !first.idle())throw new WcsException(409,Objects.toString(first.evidence().get("reason"),"设备未确认物理空闲、故障未解除或反馈不可用"));
             long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(6);
             while(System.nanoTime()<deadline) {
                 try {Thread.sleep(200);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new WcsException(409,"历史占用核对已中断");}
-                ensureCurrent(mc);var second=mc.adapter().executionIdle();
-                if(!second.fresh(System.currentTimeMillis()) || !second.idle() || !first.state().equals(second.state()))throw new WcsException(409,"设备状态仍在变化、执行中或故障反馈不可用");
+                ensureCurrent(mc);var second=sample.get();
+                if(!second.fresh(System.currentTimeMillis()) || !second.idle() || !first.state().equals(second.state()))throw new WcsException(409,Objects.toString(second.evidence().get("reason"),"设备状态仍在变化、执行中或故障反馈不可用"));
                 if(second.observedAt()>first.observedAt() && System.nanoTime()<=deadline)return second;
             }
             throw new WcsException(409,"尚未收到第二次新鲜空闲反馈，保留历史占用");
@@ -671,17 +672,17 @@ public class ConnectionManager {
             transition(mc, ConnectionState.FAILED, "reconnect retries exhausted");
             return;
         }
+        if(establishing.contains(mc.application().getId()))return;
         int attempt = mc.retryCount().incrementAndGet();
         transition(mc, ConnectionState.RECONNECTING, "reconnect attempt " + attempt);
         try {
             mc.adapter().disconnect();
             connectWithTimeout(mc);
-            defensiveClearResetPulse(mc);
             refreshFeedback(mc);
             mc.retryCount().set(0);
             transition(mc, ConnectionState.RUNNING, "reconnected");
         } catch (Exception ex) {
-            try {mc.adapter().disconnect();}catch(RuntimeException ignored){}
+            if(!establishing.contains(mc.application().getId()))try {mc.adapter().disconnect();}catch(RuntimeException ignored){}
             transition(mc, ConnectionState.DISCONNECTED, "reconnect failed: " + ex.getMessage());
         }
     }
@@ -690,25 +691,40 @@ public class ConnectionManager {
         // Configuration reload may be an after-commit callback with DB resources still bound
         // to the caller; compile here so a transport thread never waits on that caller's row lock.
         if(collections!=null)installCollection(mc,collections.plan(mc.application(),mc.adapter()));
-        Future<?> future = connectPool.submit(() -> {
-            mc.adapter().connect(mc.context());
-            return null;
-        });
+        int timeoutMs=mc.context().timeoutMs();
+        Long id=mc.application().getId();
+        if(!establishing.add(id))throw new WcsException(ErrorCode.CONN_TIMEOUT,"上次建连仍在回收");
+        var expired=new java.util.concurrent.atomic.AtomicBoolean();
+        var worker=new java.util.concurrent.atomic.AtomicReference<Thread>();
+        var delivered=new java.util.concurrent.CompletableFuture<Boolean>();
+        try { connectPool.execute(() -> {
+            try {
+                synchronized(worker){if(expired.get())return; worker.set(Thread.currentThread());}
+                mc.adapter().connect(mc.context());
+                // A completed future can lose to the caller's timeout. One party always owns cleanup.
+                if(!delivered.complete(true))mc.adapter().disconnect();
+            } catch(Exception failure) {
+                try {mc.adapter().disconnect();}finally{delivered.completeExceptionally(failure);}
+            } finally {synchronized(worker){worker.set(null);} establishing.remove(id);}
+        }); } catch(RuntimeException rejected) {establishing.remove(id);throw rejected;}
+        Future<?> future=delivered;
         try {
-            future.get(connectTimeoutSeconds, TimeUnit.SECONDS);
+            future.get(timeoutMs, TimeUnit.MILLISECONDS);
             ensureCurrent(mc);
         } catch (TimeoutException ex) {
-            future.cancel(true);
+            synchronized(worker){expired.set(true); if(worker.get()!=null)worker.get().interrupt();}
+            if(!delivered.cancel(false) && !delivered.isCompletedExceptionally())mc.adapter().disconnect();
             transition(mc, ConnectionState.FAILED, "connect timeout");
             throw new WcsException(ErrorCode.CONN_TIMEOUT,
-                    "建立连接超时(" + connectTimeoutSeconds + "s): " + mc.application().getApp_code());
+                    "建立连接超时(" + timeoutMs + "ms): " + mc.application().getApp_code());
         } catch (ExecutionException ex) {
             String msg = ex.getCause() == null ? ex.getMessage() : ex.getCause().getMessage();
             transition(mc, ConnectionState.FAILED, "connect failed: " + msg);
             throw new WcsException(ErrorCode.CONN_FAILED, "建立连接失败: " + msg);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            future.cancel(true);
+            synchronized(worker){expired.set(true); if(worker.get()!=null)worker.get().interrupt();}
+            if(!delivered.cancel(false) && !delivered.isCompletedExceptionally())mc.adapter().disconnect();
             throw new WcsException(ErrorCode.CONN_FAILED, "建立连接被中断");
         }
     }
@@ -754,6 +770,16 @@ public class ConnectionManager {
             if (contracts!=null && !isCurrentConfiguration(mc)) return;
             transition(mc, ConnectionState.DISCONNECTED, "poll error: " + ex.getMessage());
         }
+    }
+
+    /** Execution uses complete feedback (including warnings), independently of the display filter. */
+    public com.cayleywcs.adapter.FaultFeedback executionFaults(Long appId) {
+        var mc=connections.get(appId);
+        if(mc==null || mc.state()!=ConnectionState.RUNNING || !mc.adapter().isConnected()) return com.cayleywcs.adapter.FaultFeedback.unknown("connection");
+        if(mc.collection()!=null)return mc.collection().faults();
+        var f=mc.faults();
+        if(!f.supported())return f;
+        return f.receivedAt()!=null && System.currentTimeMillis()-f.receivedAt()<=heartbeatStaleMs ? f : com.cayleywcs.adapter.FaultFeedback.unknown(f.source());
     }
 
     private void refreshFeedback(ManagedConnection mc) {

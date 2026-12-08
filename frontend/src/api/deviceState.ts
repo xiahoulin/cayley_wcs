@@ -2,9 +2,8 @@ import { post } from './client'
 import type { Measurement } from './agv'
 
 export interface MonitoredApplication {
-  protocolId?: number
   appId: number; appCode: string; appName: string; deviceType: string; protocolType: string
-  revisionId: number; configurationEpoch: number; enabled: boolean; workMode: string
+  protocolId: number; configurationEpoch: number; enabled: boolean; workMode: string
   desiredState: string; state: string; connected: boolean; lastHeartbeatAt: number | null; retryCount: number
   gatewayId?: number; sensorKind?: string; agvAppId?: number
   adapterType?: string
@@ -28,4 +27,4 @@ export interface ApplicationState extends MonitoredApplication { points: StatePo
 export const monitoredApplications = () => post<MonitoredApplication[]>('/connection/applications')
 export const applicationState = (id: number) => post<ApplicationState>('/connection/state', { id })
 export const setApplicationState = (state: ApplicationState, payload: Record<string, unknown>) =>
-  post('/connection/state/set', { appId: state.appId, revisionId: state.revisionId, configurationEpoch: state.configurationEpoch, payload })
+  post('/connection/state/set', { appId: state.appId, protocolId: state.protocolId, configurationEpoch: state.configurationEpoch, payload })

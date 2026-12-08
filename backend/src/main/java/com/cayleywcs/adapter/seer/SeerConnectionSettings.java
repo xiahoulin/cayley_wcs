@@ -15,7 +15,6 @@ public final class SeerConnectionSettings {
             throw new WcsException(4223,"AGV IP 地址须为有效的 IPv4 地址");
         number(params,"statusPort",19204,1,65535);
         number(params,"navigationPort",19206,1,65535);
-        number(params,"timeoutMs",1000,100,10000);
     }
     private static boolean validIp(String ip) {
         if (!ip.matches("(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){3}")) return false;
@@ -24,6 +23,9 @@ public final class SeerConnectionSettings {
         return first>0 && first<224;
     }
     public static DeviceEndpoints.Endpoint endpoint(ApplicationEntity app,DeviceEndpoints endpoints,boolean navigation) {
+        return endpoint(app,endpoints,navigation,com.cayleywcs.adapter.ProtocolTimeout.DEFAULT_MS);
+    }
+    public static DeviceEndpoints.Endpoint endpoint(ApplicationEntity app,DeviceEndpoints endpoints,boolean navigation,int ms) {
         Map<String,Object> params=app.getConn_params()==null?Map.of():app.getConn_params();
         validate(params);
         String ref=String.valueOf(params.getOrDefault("endpointRef",""));
@@ -32,7 +34,7 @@ public final class SeerConnectionSettings {
         if(ip==null && legacy==null) throw new WcsException(4223,"请在仙工 AGV 应用中配置 IP 地址");
         return new DeviceEndpoints.Endpoint(ip!=null?ip:legacy.host(),
                 navigation?number(params,"navigationPort",19206,1,65535):number(params,"statusPort",legacy==null?19204:legacy.port(),1,65535),
-                number(params,"timeoutMs",legacy==null?1000:legacy.timeoutMs(),100,10000),
+                com.cayleywcs.adapter.ProtocolTimeout.current(ms),
                 !navigation && legacy!=null && legacy.allowMissingRetCode());
     }
     private static int number(Map<String,Object> params,String key,int fallback,int min,int max) {

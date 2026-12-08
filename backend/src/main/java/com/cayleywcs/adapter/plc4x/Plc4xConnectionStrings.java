@@ -12,15 +12,19 @@ public final class Plc4xConnectionStrings {
 
     public static String build(String protocolType, AdapterContext ctx) {
         String explicit = ctx.connParam("plc4xConnectionString", "");
-        if (!explicit.isBlank()) {
-            return explicit;
-        }
-        return switch (protocolType) {
+        com.cayleywcs.adapter.ProtocolTimeout.rejectApplicationKeys(ctx.connParams());
+        String url=!explicit.isBlank()?explicit:switch (protocolType) {
             case "opcua" -> opcua(ctx);
             case "modbus_tcp" -> modbus(ctx);
             case "s7" -> s7(ctx);
             default -> throw new IllegalArgumentException("unsupported plc4x type: " + protocolType);
         };
+        if("opcua".equals(protocolType)) {
+            // PLC4X configures one session-wide request budget. The per-call deadline is enforced in Plc4xAdapter.
+            return url+(url.contains("?")?"&":"?")+"negotiation-timeout="+ctx.timeoutMs()
+                    +"&request-timeout="+com.cayleywcs.adapter.ProtocolTimeout.MAX_MS;
+        }
+        return url;
     }
 
     private static String opcua(AdapterContext ctx) {

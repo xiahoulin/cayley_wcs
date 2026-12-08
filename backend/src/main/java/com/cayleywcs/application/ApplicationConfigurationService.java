@@ -64,12 +64,8 @@ public class ApplicationConfigurationService {
         var protocol=protocols.selectById(next.getProtocol_id());
         if(protocol==null || !Objects.equals(protocol.getApp_id(),old.getId()) || !Objects.equals(protocol.getTenant_id(),old.getTenant_id()))
             throw new WcsException(ErrorCode.CONFLICT,"请选择本应用下的协议（所属应用不匹配）");
-        // The protocol is the user's selection. Snapshot IDs are maintained internally.
-        next.setProtocol_revision_id(protocol.getPublished_revision_id());
-        var revision=contracts.resolve(next);
-        next.setProtocol_revision_id(revision.id());
+        contracts.resolve(next);
         boolean changed=!Objects.equals(old.getProtocol_id(),next.getProtocol_id())
-                || !Objects.equals(old.getProtocol_revision_id(),next.getProtocol_revision_id())
                 || !Objects.equals(old.getDevice_type(),next.getDevice_type())
                 || !Objects.equals(old.getAdapter_type(),next.getAdapter_type())
                 || !Objects.equals(old.getConn_params(),next.getConn_params());
@@ -88,18 +84,29 @@ public class ApplicationConfigurationService {
                 .eq("\"is_valid\"",true).eq("\"enabled\"",true)
                 .and(q->q.eq("\"upstream_app_id\"",old.getId()).or().eq("\"downstream_app_id\"",old.getId())));
         for (var row:rows) {
-            // 尚未核对的旧绑定没有授权效力；选定双方版本之后由管理端显式重新授权。
-            if (row.getContract_fingerprint()==null || row.getUpstream_revision_id()==null || row.getDownstream_revision_id()==null) continue;
+            // 尚未核对的旧绑定没有授权效力；选定双方协议之后由管理端显式重新授权。
+            if (row.getContract_fingerprint()==null || row.getUpstream_protocol_id()==null || row.getDownstream_protocol_id()==null) continue;
             ApplicationEntity up=Objects.equals(row.getUpstream_app_id(),old.getId())?next:apps.selectById(row.getUpstream_app_id());
             ApplicationEntity down=Objects.equals(row.getDownstream_app_id(),old.getId())?next:apps.selectById(row.getDownstream_app_id());
             var match=contracts.requireMatch(up,down);
-            row.setUpstream_revision_id(match.upstreamSnapshotId()); row.setDownstream_revision_id(match.downstreamSnapshotId());
+            row.setUpstream_protocol_id(match.upstreamSnapshotId()); row.setDownstream_protocol_id(match.downstreamSnapshotId());
             row.setContract_fingerprint(match.fingerprint());
             if (bindings.updateById(row)!=1) throw new WcsException(ErrorCode.CONFLICT,"绑定同时被修改，切换已取消");
         }
     }
 
-    /** Called inside update(appId, ...) after a complete definition has been snapshotted. */
+    /** Caller holds the configuration lock and transaction. Do not edit points, publish tasks or refresh grants. */
+    public void timeoutChanged(com.cayleywcs.protocol.entity.ProtocolEntity protocol) {
+        var app=apps.selectById(protocol.getApp_id());
+        assertIdle(app);
+        if(!Objects.equals(app.getProtocol_id(),protocol.getId()))return;
+        boolean reopen="open".equals(app.getDesired_state());
+        jdbc.update("update wcs_application set configuration_epoch=configuration_epoch+1 where id=?",app.getId());
+        if(connections.isOpen(app.getId()))connections.close(app.getId());
+        if(reopen)reopenAfterCommit(app.getId());
+    }
+
+    /** Called inside update(appId, ...) after validating the current definition. */
     public void useCurrentProtocol(com.cayleywcs.protocol.entity.ProtocolEntity protocol) {
         var old=apps.selectById(protocol.getApp_id());
         boolean main=Objects.equals(old.getProtocol_id(),protocol.getId())
@@ -110,15 +117,14 @@ public class ApplicationConfigurationService {
         if(!main && !function && !collection) return;
         assertIdle(old);
         var next=apps.selectById(old.getId());
-        if(main) {next.setProtocol_id(protocol.getId());next.setProtocol_revision_id(protocol.getPublished_revision_id());}
+        if(main) {next.setProtocol_id(protocol.getId());}
         if (main && ApplicationAdapterCatalog.usesH5u(next)) {
-            var revision = contracts.resolveRevision(protocol.getPublished_revision_id(), "stacker");
+            var revision = contracts.resolveProtocol(protocol.getId(), "stacker");
             ApplicationAdapterCatalog.validateContract(next, revision.protocolType(), revision.points());
         }
         collections.validateBindings(next);
         if(Boolean.TRUE.equals(old.getEnabled()) && "enabled".equals(protocol.getStatus()))refreshBindings(old,next);
-        if(function)jdbc.update("update wcs_seer_function_binding set revision_id=? where app_id=? and protocol_id=? and tenant_id=?",protocol.getPublished_revision_id(),old.getId(),protocol.getId(),old.getTenant_id());
-        if(main)jdbc.update("update wcs_application set protocol_id=?,protocol_revision_id=?,configuration_state='active' where id=?",protocol.getId(),protocol.getPublished_revision_id(),old.getId());
+        if(main)jdbc.update("update wcs_application set protocol_id=?,configuration_state='active' where id=?",protocol.getId(),old.getId());
         jdbc.update("update wcs_application set configuration_epoch=configuration_epoch+1 where id=?",old.getId());
         boolean reconnect=connections.isOpen(old.getId()) || "open".equals(old.getDesired_state());
         if(connections.isOpen(old.getId()))connections.close(old.getId());

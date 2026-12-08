@@ -35,7 +35,7 @@ const editingPoint = computed(() => state.value?.points.find(p => p.field === ed
 const editReason = computed(() => {
   if (!state.value || !editing.value || !editingPoint.value) return '点位已变化，请重新打开设置窗口。'
   const previous = editing.value.state, current = state.value, point = editingPoint.value
-  if (previous.appId !== current.appId || previous.revisionId !== current.revisionId || previous.configurationEpoch !== current.configurationEpoch) return '应用点位版本已变化，请重新打开设置窗口。'
+  if (previous.appId !== current.appId || previous.protocolId !== current.protocolId || previous.configurationEpoch !== current.configurationEpoch) return '应用点位配置已变化，请重新打开设置窗口。'
   if (stateError.value || now.value - fetchedAt.value >= 6000) return '状态更新中断，请刷新状态后重试。'
   if (!point.writable || !point.canSet) return point.reason || '该点位当前不可设置'
   const linked = linkedDoorPoint(current, point)
@@ -56,8 +56,8 @@ async function refreshState() {
   try {
     const next = await applicationState(id)
     if (disposed || id !== stateId.value || request !== stateRequest) return
-    if (state.value && (state.value.revisionId !== next.revisionId || state.value.configurationEpoch !== next.configurationEpoch)) {
-      closeEditor(); notice.value = '应用点位版本已更新，请重新打开点位设置。'
+    if (state.value && (state.value.protocolId !== next.protocolId || state.value.configurationEpoch !== next.configurationEpoch)) {
+      closeEditor(); notice.value = '应用点位配置已更新，请重新打开点位设置。'
     }
     state.value = next; fetchedAt.value = Date.now(); stateError.value = ''
   } catch (e) { if (!disposed && id === stateId.value && request === stateRequest) stateError.value = e instanceof Error ? e.message : String(e) }

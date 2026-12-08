@@ -1,16 +1,31 @@
 package com.cayleywcs.auth;
 
 import org.springframework.stereotype.Service;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 @Service
 public class PasswordService {
+    private static final String BCRYPT_PREFIX = "{bcrypt}";
+    private static final BCryptPasswordEncoder BCRYPT = new BCryptPasswordEncoder(12);
+
+    public static String encodeNew(String password) {
+        if (password.isBlank() || password.codePointCount(0, password.length()) < 12
+                || password.getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("Administrator password requires at least 12 characters and at most 72 UTF-8 bytes");
+        }
+        return BCRYPT_PREFIX + BCRYPT.encode(password);
+    }
 
     public boolean matches(String submittedPassword, String storedHash) {
         if (submittedPassword == null || storedHash == null) {
             return false;
+        }
+        if (storedHash.startsWith(BCRYPT_PREFIX)) {
+            return submittedPassword.getBytes(StandardCharsets.UTF_8).length <= 72
+                    && BCRYPT.matches(submittedPassword, storedHash.substring(BCRYPT_PREFIX.length()));
         }
         return storedHash.equalsIgnoreCase(submittedPassword)
                 || storedHash.equalsIgnoreCase(md5Hex(submittedPassword));

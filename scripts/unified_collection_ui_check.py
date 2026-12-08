@@ -11,9 +11,9 @@ BASE = 'http://127.0.0.1:5206'
 OUT = Path(__file__).resolve().parents[1] / 'docs/deployments/unified-collection-20261116'
 OUT.mkdir(parents=True, exist_ok=True)
 APPS = [dict(id=23, app_code='SEER_AGV_01', app_name='仙工 AGV 01', direction='downstream',
-             device_type='agv', adapter_type='seer_agv', enabled=True, protocol_id=102, protocol_revision_id=102, conn_params={})]
+             device_type='agv', adapter_type='seer_agv', enabled=True, protocol_id=102, conn_params={})]
 PROTOCOLS = [dict(id=id, app_id=23, protocol_name=name, protocol_code='SEER_23_'+str(api), protocol_type='tcp',
-                  target_system='AGV', function_api=api, version='1', status='enabled', lifecycle_state='published', row_version=1, published_revision_id=id)
+                  target_system='AGV', function_api=api, status='enabled', lifecycle_state='published', row_version=1)
              for id, api, name in [(101, 3051, '导航至站点'), (102, 1020, '导航状态查询'), (103, 1005, '速度查询')]]
 
 def point(id, proto, field, label, address, type='INT32', direction='response'):
@@ -40,7 +40,7 @@ def state():
     now = int(time.time()*1000)
     selected = {id for b in CONFIG['bindings'] if b['enabled'] for id in b['pointIds']}
     return dict(appId=23,appCode='SEER_AGV_01',appName='仙工 AGV 01',deviceType='agv',adapterType='seer_agv',protocolId=102,protocolType='tcp',
-                revisionId=102,configurationEpoch=1,enabled=True,workMode='normal',desiredState='open',state='RUNNING',connected=True,lastHeartbeatAt=now,retryCount=0,
+                configurationEpoch=1,enabled=True,workMode='normal',desiredState='open',state='RUNNING',connected=True,lastHeartbeatAt=now,retryCount=0,
                 serverTime=now,staleAfterMs=6000,settingReason='',faults=dict(supported=True,quality='GOOD',receivedAt=now,active=[],unconfiguredCodes=[]),
                 points=[dict(key='point:'+str(p['id']),pointId=p['id'],protocolId=proto,protocolName=next(v['protocol_name'] for v in PROTOCOLS if v['id']==proto),
                              collected=p['id'] in selected,field=p['field_name'],label=p['symbol_name'],type=p['logical_type'],scope='business',address=p['address'],description='',unit='',constraints={},

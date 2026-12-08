@@ -23,9 +23,7 @@ spring:
       port: ${CAYLEYWCS_REDIS_PORT:6379}
   flyway:
     enabled: true
-    postgresql:
-      # V15 使用 CREATE INDEX CONCURRENTLY；会话级 advisory lock 避免事务锁阻塞索引完成。
-      transactional-lock: false
+    ignore-migration-patterns: []
 
 management:
   endpoints:
@@ -53,7 +51,6 @@ cayleywcs:
   connection:
     # 连接治理
     max-connections: ${CAYLEYWCS_MAX_CONNECTIONS:32}
-    connect-timeout-seconds: ${CAYLEYWCS_CONNECT_TIMEOUT_SECONDS:60}
     reconnect-max-retry: ${CAYLEYWCS_RECONNECT_MAX_RETRY:5}
     watchdog-interval-ms: ${CAYLEYWCS_WATCHDOG_INTERVAL_MS:5000}
     heartbeat-stale-ms: ${CAYLEYWCS_HEARTBEAT_STALE_MS:12000}

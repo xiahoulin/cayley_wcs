@@ -12,14 +12,14 @@ assert BASE in {'http://127.0.0.1:5205','http://127.0.0.1:5186'}
 OUT=Path(__file__).resolve().parents[1]/'docs/deployments/application-context-20261116'
 OUT.mkdir(parents=True,exist_ok=True)
 PREFIX='deployed-' if BASE.endswith(':5186') else ''
-APPS=[{'id':23,'app_code':'AGV_A','app_name':'车辆 A','direction':'downstream','device_type':'agv','adapter_type':'seer_agv','enabled':True,'protocol_id':101,'protocol_revision_id':101,'conn_params':{'ip':'127.0.0.1'}},
-      {'id':24,'app_code':'SENSOR_A','app_name':'车辆 A · 振动传感器','direction':'downstream','device_type':'vibration_sensor','adapter_type':'dr164_sensor','enabled':True,'protocol_id':102,'protocol_revision_id':102,'conn_params':{}},
-      {'id':27,'app_code':'AGV_B','app_name':'车辆 B','direction':'downstream','device_type':'agv','adapter_type':'seer_agv','enabled':True,'protocol_id':103,'protocol_revision_id':103,'conn_params':{'ip':'127.0.0.1'}},
-      {'id':4,'app_code':'WMS','app_name':'WMS 上位应用','direction':'upstream','device_type':'none','adapter_type':'standard','enabled':True,'protocol_id':104,'protocol_revision_id':104,'conn_params':{}}]
-PROTOCOLS=[{'id':101,'app_id':23,'protocol_code':'NAV_A','protocol_name':'A 导航','protocol_type':'tcp','version':'1','row_version':1,'lifecycle_state':'published','status':'enabled','function_api':3051,'published_revision_id':101},
-           {'id':102,'app_id':24,'protocol_code':'SENSOR_A_POINTS','protocol_name':'振动点位','protocol_type':'modbus_tcp','version':'1','row_version':1,'lifecycle_state':'published','status':'enabled','published_revision_id':102},
-           {'id':103,'app_id':27,'protocol_code':'NAV_B','protocol_name':'B 导航','protocol_type':'tcp','version':'1','row_version':1,'lifecycle_state':'published','status':'enabled','function_api':3051,'published_revision_id':103}]
-MONITORED=[{'appId':a['id'],'appCode':a['app_code'],'appName':a['app_name'],'deviceType':a['device_type'],'adapterType':a['adapter_type'],'protocolType':'tcp','revisionId':a['protocol_revision_id'],'configurationEpoch':1,'enabled':True,'workMode':'normal','desiredState':'closed','state':'CONNECTED','connected':True,'lastHeartbeatAt':None,'retryCount':0,**({'sensorKind':'vibration_sensor','agvAppId':23,'gatewayId':201} if a['id']==24 else {})} for a in APPS if a['direction']=='downstream']
+APPS=[{'id':23,'app_code':'AGV_A','app_name':'车辆 A','direction':'downstream','device_type':'agv','adapter_type':'seer_agv','enabled':True,'protocol_id':101,'conn_params':{'ip':'127.0.0.1'}},
+      {'id':24,'app_code':'SENSOR_A','app_name':'车辆 A · 振动传感器','direction':'downstream','device_type':'vibration_sensor','adapter_type':'dr164_sensor','enabled':True,'protocol_id':102,'conn_params':{}},
+      {'id':27,'app_code':'AGV_B','app_name':'车辆 B','direction':'downstream','device_type':'agv','adapter_type':'seer_agv','enabled':True,'protocol_id':103,'conn_params':{'ip':'127.0.0.1'}},
+      {'id':4,'app_code':'WMS','app_name':'WMS 上位应用','direction':'upstream','device_type':'none','adapter_type':'standard','enabled':True,'protocol_id':104,'conn_params':{}}]
+PROTOCOLS=[{'id':101,'app_id':23,'protocol_code':'NAV_A','protocol_name':'A 导航','protocol_type':'tcp','row_version':1,'lifecycle_state':'published','status':'enabled','function_api':3051},
+           {'id':102,'app_id':24,'protocol_code':'SENSOR_A_POINTS','protocol_name':'振动点位','protocol_type':'modbus_tcp','row_version':1,'lifecycle_state':'published','status':'enabled'},
+           {'id':103,'app_id':27,'protocol_code':'NAV_B','protocol_name':'B 导航','protocol_type':'tcp','row_version':1,'lifecycle_state':'published','status':'enabled','function_api':3051}]
+MONITORED=[{'appId':a['id'],'appCode':a['app_code'],'appName':a['app_name'],'deviceType':a['device_type'],'adapterType':a['adapter_type'],'protocolType':'tcp','protocolId':a['protocol_id'],'configurationEpoch':1,'enabled':True,'workMode':'normal','desiredState':'closed','state':'CONNECTED','connected':True,'lastHeartbeatAt':None,'retryCount':0,**({'sensorKind':'vibration_sensor','agvAppId':23,'gatewayId':201} if a['id']==24 else {})} for a in APPS if a['direction']=='downstream']
 VEHICLES=[{'appId':a['id'],'appCode':a['app_code'],'appName':a['app_name'],'endpointRef':'fixture','motionEnabled':True,'connectionState':'CONNECTED','quality':'GOOD','ageMs':0,'queries':{}} for a in APPS if a['device_type']=='agv']
 def gateway(app):return {'id':201 if app==23 else 202,'agv_app_id':app,'endpoint_ref':'fixture-gateway','enabled':False,'infrared_offset':0,'infrared_min':0,'infrared_max':600,'power_on_at':None,'power_evidence':None,'config_version':1}
 def points(protocol):return [{'id':1001,'protocol_id':protocol,'template_code':'agv','template_version':4,'operation':'dispatch','direction':'request','point_scope':'business','field_name':'nav_station','symbol_name':'导航站点','logical_type':'STRING','data_type':'STRING','address':'3051:/id','required':True,'nullable':False,'row_version':1,'sort':1,'constraints':{'encoding':'UTF-8','max_length':128},'description':'站点'}]
@@ -43,7 +43,7 @@ def api(route):
     elif path=='/connection/status':data={'connections':[],'slots':{'max':10,'used':0}}
     elif path=='/connection/state':data={**next(a for a in MONITORED if a['appId']==body['id']),'points':[],'serverTime':0,'staleAfterMs':6000,'settingReason':''}
     elif path=='/agv/list':data=VEHICLES
-    elif path=='/agv/navigation/state':data={'appId':body['appId'],'revisionId':101,'configurationEpoch':1,'navigationEnabled':True,'canOperate':True,'lastCommand':None}
+    elif path=='/agv/navigation/state':data={'appId':body['appId'],'protocolId':101,'configurationEpoch':1,'navigationEnabled':True,'canOperate':True,'lastCommand':None}
     elif path=='/telemetry/gateway/list':data=[gateway(body['agvAppId'])]
     elif path=='/telemetry/latest':data={'applicationManaged':True,'activeUnits':[],'gatewayId':body['gatewayId'],'endpointConfigured':False,'connectionState':'CONNECTED','configVersion':1,'measurements':{},'storage':{'queued':0,'dropped':0,'persistence':'AVAILABLE'},'serverTime':0}
     elif path=='/telemetry/gateway/configure':WRITES.append({'path':path,'body':copy.deepcopy(body)});data=gateway(body['agvAppId'])
@@ -52,7 +52,7 @@ def api(route):
     elif path=='/fault-code/application/list':data=[f for f in FAULTS if f['app_id']==body.get('appId',body.get('id'))]
     elif path in {'/fault-code/create','/fault-code/update'}:WRITES.append({'path':path,'body':copy.deepcopy(body)});data={**body,'id':body.get('id',2)}
     elif path=='/program/list':data=[]
-    elif path=='/program/protocols':data=[{'app_id':a['id'],'app_name':a['app_name'],'protocol_id':a['protocol_id'],'protocol_name':'导航','revision_id':a['protocol_revision_id'],'revision_ids':[a['protocol_revision_id']],'function_api':3051,'available':True,'reason':'','inputs':[],'outputs':[],'operations':['execute']} for a in APPS if a['device_type']=='agv']
+    elif path=='/program/protocols':data=[{'app_id':a['id'],'app_name':a['app_name'],'protocol_id':a['protocol_id'],'protocol_name':'导航','function_api':3051,'available':True,'reason':'','inputs':[],'outputs':[],'operations':['execute']} for a in APPS if a['device_type']=='agv']
     elif path=='/webhook/list':data=[]
     elif path=='/binding/all':data=[]
     elif path=='/binding/check':data={'compatible':True,'fingerprint':'fixture','differences':[]}
