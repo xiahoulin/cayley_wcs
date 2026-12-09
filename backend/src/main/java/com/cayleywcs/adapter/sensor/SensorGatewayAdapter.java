@@ -2,6 +2,7 @@ package com.cayleywcs.adapter.sensor;
 
 import com.cayleywcs.adapter.*;
 import com.cayleywcs.adapter.readonly.DeviceEndpoints;
+import com.cayleywcs.faultcode.Dr164FaultCatalog;
 import com.cayleywcs.protocol.entity.ProtocolPointEntity;
 import com.cayleywcs.telemetry.SensorApplicationService;
 import com.cayleywcs.telemetry.mapper.SensorGatewayMapper;
@@ -31,21 +32,24 @@ public class SensorGatewayAdapter extends AbstractProtocolAdapter {
     @Override public boolean heartbeat(){return isConnected();}
     @Override public CollectionContract.Capability collectionCapability(AdapterContext definition) {
         var base=super.collectionCapability(definition);
-        return new CollectionContract.Capability(base.supported(),base.reason(),SharedGatewayPoints.KIND.equals(definition.application().getDevice_type())?List.of("POLL"):List.of("SUBSCRIBE","POLL"),base.points(),base.faults());
+        boolean shared=SharedGatewayPoints.KIND.equals(definition.application().getDevice_type());
+        return new CollectionContract.Capability(base.supported(),base.reason(),shared?List.of("POLL"):List.of("SUBSCRIBE","POLL"),base.points(),shared && base.supported());
     }
     @Override public CollectionContract.Operation planCollection(AdapterContext definition,long id,String operation,String mode,long interval) {
         if(SharedGatewayPoints.KIND.equals(definition.application().getDevice_type()) && interval<2000)throw new ProtocolException(4223,"共享总线采集周期不得小于2000毫秒");
         return super.planCollection(definition,id,operation,mode,interval);
     }
     @Override public CollectionContract.Sample collect(CollectionContract.Operation operation) {
-        var values=readAll(operation.points());var times=new LinkedHashMap<String,Long>();var qualities=new LinkedHashMap<String,String>();
+        requireConnected();
+        var live=polling.collectShared(link.gatewayId());
+        var values=readFrom(live,operation.points());var times=new LinkedHashMap<String,Long>();var qualities=new LinkedHashMap<String,String>();
         for(var point:operation.points()) {
             String field=point.getField_name();Object value=values.get(field);
             if(SharedGatewayPoints.KIND.equals(link.sensorKind()) && value instanceof Map<?,?> group) {
                 times.put(field,((Number)group.get("receivedAt")).longValue());qualities.put(field,group.get("quality").toString());
             } else times.put(field,collectionObservedAt(point));
         }
-        return new CollectionContract.Sample(values,times,FaultFeedback.unsupported(),qualities);
+        return new CollectionContract.Sample(values,times,operation.faults()?Dr164FaultCatalog.feedback(live):FaultFeedback.unsupported(),qualities);
     }
     @Override protected long collectionObservedAt(ProtocolPointEntity point) {
         var live=polling.live(link.gatewayId());
@@ -54,9 +58,10 @@ public class SensorGatewayAdapter extends AbstractProtocolAdapter {
     }
     @Override public Map<String,Object> readAll(List<ProtocolPointEntity> points) {
         requireConnected();
+        return readFrom(polling.collectShared(link.gatewayId()),points);
+    }
+    private Map<String,Object> readFrom(Map<String,Object> live,List<ProtocolPointEntity> points) {
         Map<String,Object> result=new LinkedHashMap<>();
-        var gateway=gateways.selectById(link.gatewayId());
-        var live=polling.collectShared(link.gatewayId());
         if(SharedGatewayPoints.KIND.equals(link.sensorKind())) {
             var groups=SharedGatewayPoints.assemble(live);
             for(var point:points) {
@@ -65,6 +70,7 @@ public class SensorGatewayAdapter extends AbstractProtocolAdapter {
             }
             return result;
         }
+        var gateway=gateways.selectById(link.gatewayId());
         Object data=Objects.equals(live.get("configVersion"),gateway.getConfig_version())?live.get("measurements"):null;
         for(var point:points) {
             if(!SensorPointCatalog.metrics(link.sensorKind()).contains(point.getField_name()) || !"response".equals(point.getDirection()))

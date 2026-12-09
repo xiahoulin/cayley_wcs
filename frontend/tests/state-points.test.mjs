@@ -14,6 +14,22 @@ const { parseStatePointInput: parse, validateStatePointValue: validate, stateSet
   pointValueLabel, pointReadingLabel } = await import(await moduleUrl('statePoints'))
 const point = (type, constraints = {}, extra = {}) => ({ field: 'parameter', type, constraints, writable: true, canSet: true, ...extra })
 
+test('shared gateway separates infrared warmup, partial sampling and a confirmed TCP failure', async () => {
+  const { deviceOperation } = await import(await moduleUrl('deviceOperation'))
+  const { deviceFaults } = await import(await moduleUrl('deviceFaults'))
+  const sensor = (field, label, quality) => ({ field, label, readable: true, receivedAt: 3000, value: quality === 'GOOD' ? {} : null, quality })
+  const state = { enabled: true, desiredState: 'open', state: 'ONLINE', serverTime: 3000, staleAfterMs: 6000,
+    adapterType: 'dr164_sensor', sensorKind: 'sensor_gateway', points: [sensor('vibration','振动','GOOD'),
+      sensor('noise','噪声','GOOD'),sensor('infrared_temperature','红外','WARMUP_UNKNOWN')] }
+  assert.equal(deviceOperation(state,3000,3000).label,'红外供电待确认')
+  state.points[0].quality = 'PARTIAL'
+  assert.equal(deviceOperation(state,3000,3000).label,'部分采集')
+  assert.match(deviceOperation(state,3000,3000).detail,/振动/)
+  state.state = 'OFFLINE'
+  state.faults = { supported: true, quality: 'GOOD', receivedAt: 3000, active: [{code:16401,level:'error',known:true}], unconfiguredCodes: [] }
+  assert.equal(deviceFaults(state,3000,3000).critical[0].code,16401)
+})
+
 test('numeric edits preserve zero, reject empty, fractional integers, range overflow and unsafe JSON integers', () => {
   assert.equal(parse(point('UINT16'), '0'), 0)
   assert.equal(parse(point('FLOAT64', { min: -5, max: 5 }), '-1.25'), -1.25)

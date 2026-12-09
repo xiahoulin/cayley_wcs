@@ -59,7 +59,7 @@ class SensorBusIntegrationTest {
             try{return com.cayleywcs.telemetry.SharedGatewayProvisioner.provision(db,gatewayId,1);}
             catch(Exception ex){throw new java.sql.SQLException(ex);}
         });
-        jdbc.update("update wcs_protocol set timeout_ms=2000 where app_id=?",sharedId);
+        jdbc.update("update wcs_protocol set timeout_ms=450 where app_id=?",sharedId);
     }
 
     @AfterAll
@@ -75,11 +75,12 @@ class SensorBusIntegrationTest {
     }
 
     @Test
-    void threeBlocksProduceTwelveMetricsAndRecoverIfFullVibrationDoesNotReply() throws Exception {
+    void isolatesMissingBlocksNativeExceptionsSilentBusAndTcpLoss() throws Exception {
+        SIM.noFullVibration.set(true);
         polling.reconcile();
         Map<String, Object> view = polling.collectShared(gatewayId);
         assertThat(view.get("connectionState")).as(String.valueOf(view)).isEqualTo("ONLINE");
-        assertThat(polling.staleAfterMs(gatewayId)).isEqualTo(6000);
+        assertThat(polling.staleAfterMs(gatewayId)).isEqualTo(8100);
         Map<?, ?> measurements = (Map<?, ?>) view.get("measurements");
         assertThat(measurements).hasSize(12);
         assertThat(value(measurements, "vibration_speed_x")).isEqualTo(600.0);
@@ -94,11 +95,13 @@ class SensorBusIntegrationTest {
         assertThat(reads).extracting(ReadOnlyProtocolSimulator.Request::unit, ReadOnlyProtocolSimulator.Request::offset,
                         ReadOnlyProtocolSimulator.Request::count)
                 .containsExactly(tuple(2, 0x0000, 1), tuple(2, 0x0000, 1), tuple(2, 0x0000, 1),
-                        tuple(3, 0x0000, 2), tuple(1, 0x003A, 13));
+                        tuple(3, 0x0000, 2), tuple(1, 0x003A, 3), tuple(1, 0x0040, 1),
+                        tuple(1, 0x0041, 3), tuple(1, 0x0044, 3));
+        for(int i=1;i<reads.size();i++)assertThat(reads.get(i).time()-reads.get(i-1).time()).isGreaterThanOrEqualTo(245_000_000L);
         assertThat(reads.stream().filter(read -> read.unit() == 2).count()).as("噪声连读 3 次取中位数").isEqualTo(3);
 
         // The two healthy channels become visible while the vibration retry is still in flight.
-        SIM.noFullVibration.set(true);
+        SIM.silentVibrationOffset.set(0x3A);
         waitForNextPoll(view);
         int framesBefore=reads.size();
         var poll=CompletableFuture.supplyAsync(()->polling.collectShared(gatewayId));
@@ -115,9 +118,15 @@ class SensorBusIntegrationTest {
         assertThat(value(degraded,"vibration_speed_x")).isNull();
         assertThat(((Map<?, ?>) degraded.get("noise")).get("quality")).isEqualTo("GOOD");
         assertThat(((Map<?, ?>) degraded.get("infrared_temperature")).get("quality")).isEqualTo("WARMUP_UNKNOWN");
-        assertThat(polling.live(gatewayId).get("connectionState")).isEqualTo("DEGRADED");
-        assertThat(reads.subList(framesBefore,reads.size()).stream().filter(read->read.unit()==1)).hasSize(3);
+        assertThat(result.get("connectionState")).isEqualTo("ONLINE");
+        assertThat(diagnostics(result).get("acquisitionState")).isEqualTo("PARTIAL");
+        assertThat(diagnostics(result).get("faultCodes")).isEqualTo(List.of());
+        assertThat(value(degraded,"vibration_frequency_z")).isEqualTo(70.0);
+        assertThat(reads.subList(framesBefore,reads.size()).stream().filter(r->r.unit()==1 && r.offset()==0x3a)).hasSize(3);
+        result=nextCycle(nextCycle(result));
+        assertThat(diagnostics(result).get("faultCodes")).isEqualTo(List.of(16411));
 
+        SIM.silentVibrationOffset.set(-1);
         waitForNextPoll(result);
         Map<?, ?> recovered = (Map<?, ?>) polling.collectShared(gatewayId).get("measurements");
         assertThat(((Map<?, ?>) recovered.get("vibration_speed_x")).get("quality")).isEqualTo("GOOD");
@@ -126,24 +135,54 @@ class SensorBusIntegrationTest {
                         ReadOnlyProtocolSimulator.Request::count)
                 .contains(tuple(1, 0x003A, 3), tuple(1, 0x0040, 1), tuple(1, 0x0041, 3), tuple(1, 0x0044, 3));
         assertThat(polling.live(gatewayId).get("connectionState")).isEqualTo("ONLINE");
+        assertThat(diagnostics(polling.live(gatewayId)).get("faultCodes")).isEqualTo(List.of());
+
+        // All three slaves return a valid exception: the gateway is demonstrably online with no readings.
+        SIM.exceptionUnit.set(-1);
+        var exception=nextCycle(polling.live(gatewayId));
+        assertThat(exception.get("connectionState")).isEqualTo("ONLINE");
+        assertThat(diagnostics(exception).get("faultCodes")).isEqualTo(List.of(2));
+        assertThat(diagnostics(exception).get("acquisitionState")).isEqualTo("NO_DATA");
+        assertThat(diagnostics(exception).get("generation")).isEqualTo(1L);
+        assertThat(((Map<?,?>)((Map<?,?>)diagnostics(exception).get("failedBlocks")).get("noise")).get("modbusException")).isEqualTo(2);
+        SIM.exceptionUnit.set(0);
+        assertThat(diagnostics(nextCycle(exception)).get("faultCodes")).isEqualTo(List.of());
 
         SIM.silence.set(true);
         Map<?,?> cycle=polling.live(gatewayId);
         for(int failedRound=1;failedRound<=3;failedRound++) {
             waitForNextPoll(cycle);
             cycle=polling.collectShared(gatewayId);
-            assertThat(cycle.get("connectionState")).isEqualTo(failedRound==3?"OFFLINE":"DEGRADED");
+            assertThat(cycle.get("connectionState")).isEqualTo(failedRound==3?"NO_RESPONSE":"AWAITING_REPLY");
+            assertThat(diagnostics(cycle).get("faultCodes")).isEqualTo(failedRound==3?List.of(16402):List.of());
             assertThat(((Map<?,?>)cycle.get("diagnostics")).get("consecutiveFailures")).isEqualTo(failedRound);
             var missing=(Map<?,?>)cycle.get("measurements");
             for (String metric:List.of("noise","infrared_temperature","vibration_speed_x")) {
                 assertThat(value(missing,metric)).isNull();
-                assertThat(((Map<?,?>)missing.get(metric)).get("quality")).isEqualTo("TIMEOUT");
+                assertThat(((Map<?,?>)missing.get(metric)).get("quality")).isIn("TIMEOUT","NOT_POLLED");
             }
         }
         SIM.silence.set(false);
-        waitForNextPoll(cycle);
-        assertThat(polling.collectShared(gatewayId).get("connectionState")).isEqualTo("ONLINE");
+        cycle=nextCycle(cycle);
+        assertThat(cycle.get("connectionState")).isEqualTo("ONLINE");
+        assertThat(diagnostics(cycle).get("generation")).isEqualTo(2L);
+        SIM.dropNextRequest.set(true);
+        cycle=nextCycle(cycle);
+        assertThat(cycle.get("connectionState")).isEqualTo("OFFLINE");
+        assertThat(diagnostics(cycle).get("faultCodes")).isEqualTo(List.of(16401));
+        cycle=nextCycle(cycle);
+        assertThat(diagnostics(cycle).get("faultCodes")).isEqualTo(List.of());
+        SIM.badTid.set(true);
+        cycle=nextCycle(cycle);
+        assertThat(cycle.get("connectionState")).isEqualTo("PROTOCOL_ERROR");
+        assertThat(diagnostics(cycle).get("faultCodes")).isEqualTo(List.of(16403));
     }
+
+    private Map<String,Object> nextCycle(Map<?,?> last) throws InterruptedException {
+        waitForNextPoll(last);
+        return polling.collectShared(gatewayId);
+    }
+    private static Map<?,?> diagnostics(Map<?,?> cycle) { return (Map<?,?>)cycle.get("diagnostics"); }
 
     private static void waitForNextPoll(Map<?, ?> view) throws InterruptedException {
         long next=((Number)((Map<?, ?>)view.get("diagnostics")).get("nextPollAt")).longValue();

@@ -31,6 +31,7 @@ const storageLabels: Record<string, string> = { OK: '正常', RETRYING: '写入�
 const qualityLabels: Record<string, string> = {
   GOOD: '有效', UNKNOWN: '未知', STALE: '数据已过期', WARMUP_UNKNOWN: '供电时间未知',
   WARMING_UP: '预热中', TIMEOUT: '通信超时', PROTOCOL_ERROR: '协议异常', OUT_OF_RANGE: '超出量程',
+  CONNECTION_ERROR: 'TCP 连接异常', NOT_POLLED: '本轮未读取',
 }
 
 // 任务枚举来自厂商历史协议；不将其套用到 running_status 或定位扩展状态。

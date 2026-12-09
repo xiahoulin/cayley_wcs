@@ -8,9 +8,9 @@ import { confirmAction } from '../utils/confirm'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
-  applicationList, applicationAll, applicationCreate, applicationUpdate, applicationDelete, applicationResetSecret,
+  applicationAll, applicationDetail, applicationCreate, applicationUpdate, applicationDelete, applicationResetSecret,
   protocolAll, protocolPoints, dictItems, type Application, type Protocol, type DictItem,
-  applicationAdapterOptions, type ApplicationAdapterOption,
+  applicationAdapterOptions, type ApplicationAdapterOption, type GatewayEndpoint,
 } from '../api/wcs'
 
 const rows = ref<Application[]>([])
@@ -30,6 +30,11 @@ const secret=ref('')
 const secretAppName=ref('')
 const connText = ref('{}')
 const seerIp = ref('')
+const defaultGatewayPort = 8899
+const gatewayEndpoint = ref<GatewayEndpoint>()
+const gatewayHost = ref('')
+const gatewayPort = ref<number | string>(defaultGatewayPort)
+const loadingGatewayEndpoint = ref(false)
 const physicalDeviceKey=ref('')
 const recoverySiteAccepted=ref(false), recoverySiteEvidence=ref('')
 const h5uAdapter = 'h5u_stacker'
@@ -43,6 +48,7 @@ const emptyRmConnection = () => ({rm_ip:'',rm_http_scheme:'http',rm_http_port:20
 const rmConnection = ref<Record<string,any>>(emptyRmConnection())
 const templateSummary = ref('')
 const saving = ref(false)
+const gatewayApplication = computed(() => editing.value?.device_type === 'sensor_gateway' && editing.value.adapter_type === 'dr164_sensor')
 const ownedProtocols = computed(() => protocols.value.filter(p => p.app_id === editing.value?.id && !p.superseded))
 const deviceTemplate = computed(() => editing.value?.device_type === 'palletizer' ? 'stacker' : editing.value?.device_type)
 
@@ -53,6 +59,29 @@ function deviceTypeName(code?: string) {
 
 function protocolName(id?: number | null) {
   return protocols.value.find((p) => p.id === id)?.protocol_name || id || '待配置'
+}
+
+function resetGatewayEndpoint() {
+  gatewayEndpoint.value = undefined
+  gatewayHost.value = ''
+  gatewayPort.value = defaultGatewayPort
+  loadingGatewayEndpoint.value = false
+}
+
+async function loadGatewayEndpoint(app: Application) {
+  if (!app.id) return
+  loadingGatewayEndpoint.value = true
+  try {
+    const detail = await applicationDetail(app.id)
+    if (editing.value !== app) return
+    gatewayEndpoint.value = detail.gateway_endpoint
+    gatewayHost.value = detail.gateway_endpoint?.host ?? ''
+    gatewayPort.value = detail.gateway_endpoint?.port ?? defaultGatewayPort
+  } catch (e: any) {
+    if (editing.value === app) error.value = e?.message || '读取网关地址失败'
+  } finally {
+    if (editing.value === app) loadingGatewayEndpoint.value = false
+  }
 }
 
 async function load() {
@@ -73,14 +102,18 @@ function openNew() {
     direction: 'downstream', device_type: 'stacker', adapter_type: 'standard', heartbeat_interval_ms: 5000, enabled: true,
   }
   connText.value = '{}'
+  resetGatewayEndpoint()
   seerIp.value = ''; physicalDeviceKey.value=''; recoverySiteAccepted.value=false; recoverySiteEvidence.value=''
   loadH5uConnection()
   rmConnection.value = emptyRmConnection()
   loadTemplates()
 }
 function openEdit(a: Application) {
+  error.value = ''
   editing.value = { ...a, adapter_type: a.adapter_type || 'standard' }
   connText.value = JSON.stringify(a.conn_params ?? {}, null, 2)
+  resetGatewayEndpoint()
+  if (gatewayApplication.value) void loadGatewayEndpoint(editing.value)
   seerIp.value = String((a.conn_params as Record<string, unknown> | undefined)?.ip ?? '')
   const old = a.conn_params as Record<string,any> || {}
   physicalDeviceKey.value=String(old.physicalDeviceKey ?? '')
@@ -107,7 +140,21 @@ function changeProtocol() {
   loadTemplates()
 }
 async function save() {
-  if (!editing.value) return
+  if (!editing.value || loadingGatewayEndpoint.value) return
+  delete editing.value.gateway_endpoint
+  const endpoint = gatewayEndpoint.value
+  if (gatewayApplication.value && endpoint) {
+    const host = gatewayHost.value.trim()
+    const port = gatewayPort.value
+    if (host !== endpoint.host || port !== (endpoint.port ?? defaultGatewayPort)) {
+      if (!host || /[\s/]/.test(host)) { error.value = '请输入网关 IP 地址或主机名'; return }
+      if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
+        error.value = '请输入 1–65535 之间的 TCP 端口'
+        return
+      }
+      editing.value.gateway_endpoint = { host, port, version: endpoint.version }
+    }
+  }
   try {
     editing.value.conn_params = JSON.parse(connText.value || '{}')
     if (editing.value.adapter_type === 'robot_manager') {
@@ -132,7 +179,7 @@ async function save() {
       }
       editing.value.conn_params = { ...(editing.value.conn_params as Record<string, unknown>), ip }
     }
-    if(editing.value.direction==='downstream' && editing.value.adapter_type!=='robot_manager'){
+    if(editing.value.direction==='downstream' && editing.value.adapter_type!=='robot_manager' && !gatewayApplication.value){
       const params=editing.value.conn_params as Record<string,unknown>
       if(recoverySiteAccepted.value && !recoverySiteEvidence.value.trim()){error.value='请填写现场签收记录编号';return}
       params.recoverySiteAccepted=recoverySiteAccepted.value
@@ -244,7 +291,7 @@ onMounted(async () => { await load(); const requested = rows.value.find(a => a.i
           <small style="color:var(--muted)">状态采集与站点导航共用此地址。保存后按原连接状态重新连接。</small>
         </div>
         <div v-if="['seer_agv','robot_manager'].includes(editing.adapter_type || '')" class="field"><label>物理设备编码</label><input v-model="physicalDeviceKey" maxlength="128" aria-label="物理设备编码" /><small>同一台 AGV 的直连与 RM 配置应使用相同编码，并且只启用一条写入路径。</small></div>
-        <template v-if="editing.direction==='downstream' && editing.adapter_type!=='robot_manager'"><label class="field"><span>异常恢复现场签收</span><span><input type="checkbox" v-model="recoverySiteAccepted" />已确认本设备可以跟踪原动作并验证完成</span></label><label v-if="recoverySiteAccepted" class="field">签收记录编号<input v-model="recoverySiteEvidence" maxlength="160" /><small>未签收设备发生异常后只允许核对。经 RM 执行的机器人在 RM 维护签收。</small></label></template>
+        <template v-if="editing.direction==='downstream' && editing.adapter_type!=='robot_manager' && !gatewayApplication"><label class="field"><span>异常恢复现场签收</span><span><input type="checkbox" v-model="recoverySiteAccepted" />已确认本设备可以跟踪原动作并验证完成</span></label><label v-if="recoverySiteAccepted" class="field">签收记录编号<input v-model="recoverySiteEvidence" maxlength="160" /><small>未签收设备发生异常后只允许核对。经 RM 执行的机器人在 RM 维护签收。</small></label></template>
         <H5uConnectionFields v-if="editing.adapter_type === h5uAdapter" v-model="h5uConnection" />
         <div v-else-if="editing.adapter_type==='robot_manager'" class="grid2">
           <div class="field"><label>RM 平台 IP</label><input aria-label="RM平台IP" v-model="rmConnection.rm_ip" placeholder="填写RM服务所在主机的IPv4地址" /><small>HTTP与TCP共用此IP，通过主机发布端口访问，不依赖容器名称。</small></div>
@@ -256,15 +303,27 @@ onMounted(async () => { await load(); const requested = rows.value.find(a => a.i
           <div class="field"><label>RM client_secret</label><input v-model="rmConnection.client_secret" type="password" autocomplete="new-password" /></div>
           <small style="grid-column:1 / -1;color:var(--muted)">建立连接只校验RM平台认证与心跳。目标机器人离线单独显示，不会断开平台连接。</small>
         </div>
+        <template v-else-if="gatewayApplication && editing.id">
+          <div v-if="gatewayEndpoint" class="grid2">
+            <label class="field" for="gateway-host">网关 IP 地址
+              <input id="gateway-host" v-model="gatewayHost" maxlength="128" autocomplete="off" placeholder="填写网关 IP 或主机名" />
+            </label>
+            <label class="field" for="gateway-port">网关 TCP 端口
+              <input id="gateway-port" v-model.number="gatewayPort" type="number" min="1" max="65535" step="1" />
+            </label>
+          </div>
+          <p v-else-if="loadingGatewayEndpoint" class="muted">正在读取网关地址…</p>
+          <p v-else-if="!error" class="muted">请先在采集档案中关联共享网关。</p>
+        </template>
         <div v-else class="field"><label>{{ editing.adapter_type === 'seer_agv' ? '高级连接参数（IP 以上方输入为准）' : '连接参数 conn_params (JSON)' }}</label>
           <textarea v-model="connText" rows="5" style="font-family:monospace"></textarea>
         </div>
         <div class="field"><label>备注</label><input aria-label="备注" v-model="editing.remark" /></div>
-        </div><aside class="editor-note"><h4>配置说明</h4><p>基础信息、适配器与连接设置分组维护。设备协议按应用独立配置。</p><hr/><span>配置范围</span><strong>仅当前应用</strong><hr/><span>连接地址</span><p>{{ editing.adapter_type === h5uAdapter ? '堆垛机命令和状态共用同一 OPC UA 连接。' : '状态采集和导航共用保存的设备地址。' }}</p></aside></div>
+        </div><aside class="editor-note"><h4>配置说明</h4><p>基础信息、适配器与连接设置分组维护。设备协议按应用独立配置。</p><hr/><span>配置范围</span><strong>仅当前应用</strong><hr/><span>连接地址</span><p>{{ gatewayApplication ? '振动、噪声和红外温度共用网关地址。保存后，已开启的采集使用新地址。' : editing.adapter_type === h5uAdapter ? '堆垛机命令和状态共用同一 OPC UA 连接。' : '状态采集和导航共用保存的设备地址。' }}</p></aside></div>
         <div class="toolbar" style="margin-top:8px">
           <span class="spacer"></span>
           <button @click="editing = null">取消</button>
-          <button class="accent" :disabled="saving" @click="save">{{ editing.id ? '保存' : '注册并配置协议' }}</button>
+          <button class="accent" :disabled="saving || loadingGatewayEndpoint" @click="save">{{ editing.id ? '保存' : '注册并配置协议' }}</button>
         </div>
       </div>
     </div>

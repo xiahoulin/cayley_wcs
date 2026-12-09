@@ -1,5 +1,5 @@
 import type { ApplicationState, StatePoint } from '../api/deviceState'
-import { pointQuality } from './statePoints'
+import { pointQuality, qualityLabel } from './statePoints'
 import { deviceFaults } from './deviceFaults'
 
 export interface DeviceOperation {
@@ -77,10 +77,19 @@ export function deviceOperation(state: ApplicationState, fetchedAt: number, now:
   if (state.adapterType === 'dr164_sensor') {
     const kind = state.sensorKind ?? state.deviceType
     if(kind==='sensor_gateway') {
-      const selected=state.points.filter(p=>p.collected!==false&&p.readable),valid=selected.filter(p=>fresh(p)&&p.value!=null)
-      if(valid.length)return operation('MEASURING',valid.length===selected.length?'采集中':'部分采集',valid.length===selected.length?'ok':'warn',`${valid.length}/${selected.length} 个逻辑点位有效；各指标质量单独显示`)
-      if(selected.some(p=>p.quality==='PARTIAL'))return operation('MEASURING','部分采集','warn','本轮部分指标有效')
-      if(selected.some(p=>p.quality==='WARMING_UP'))return operation('WARMING_UP','预热中','warn','红外温度传感器仍在预热')
+      const selected = state.points.filter(p => p.collected !== false && p.readable)
+      const valid = selected.filter(p => fresh(p) && p.value != null)
+      if (valid.length && valid.length === selected.length) return operation('MEASURING','采集中','ok','本轮所选测量均有效')
+      const pending = selected.filter(p => !valid.includes(p))
+      const quality = (p: StatePoint) => pointQuality(p, state, fetchedAt, now)
+      if (pending.length === 1 && pending[0].field === 'infrared_temperature') {
+        const ir = quality(pending[0])
+        if (ir === 'WARMUP_UNKNOWN' || ir === 'WARMING_UP')
+          return operation('WARMING_UP',ir === 'WARMUP_UNKNOWN' ? '红外供电待确认' : '红外预热中','warn',
+            `红外已应答，温度有效性待确认。其余有效点位 ${valid.length} 项。`)
+      }
+      if (valid.length || pending.some(p => quality(p) === 'PARTIAL'))
+        return operation('MEASURING','部分采集','warn',pending.map(p => p.label+'（'+qualityLabel(quality(p))+'）').join('、'))
       return unknown('尚未收到有效的本轮测量反馈')
     }
     const measurements = state.points.filter(point => point.collected !== false && point.readable && point.scope === 'business'

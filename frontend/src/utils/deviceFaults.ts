@@ -5,7 +5,8 @@ export function deviceFaults(state: ApplicationState, fetchedAt: number, now: nu
   const serverNow = state.serverTime + Math.max(0, now - fetchedAt)
   const fresh = !!feedback?.supported && feedback.quality === 'GOOD' && feedback.receivedAt != null
     && serverNow - feedback.receivedAt <= state.staleAfterMs && feedback.receivedAt <= serverNow + 1000
-    && state.enabled && state.desiredState === 'open' && ['RUNNING', 'ONLINE', 'DEGRADED'].includes(state.state)
+    && state.enabled && state.desiredState === 'open' && (['RUNNING', 'ONLINE', 'DEGRADED'].includes(state.state)
+      || (state.sensorKind === 'sensor_gateway' && ['AWAITING_REPLY','NO_RESPONSE','OFFLINE','PROTOCOL_ERROR'].includes(state.state)))
   const active = fresh ? feedback!.active.filter(fault => fault.known) : []
   const unconfigured = fresh ? feedback!.unconfiguredCodes : []
   const critical = active.filter(fault => ['fatal', 'error'].includes(fault.level))

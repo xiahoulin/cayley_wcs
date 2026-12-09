@@ -64,7 +64,11 @@ class UnifiedCollectionIntegrationTest {
     JsonNode ok(String path,Object body)throws Exception {var response=call(1,"admin",path,body);assertThat(response.path("isSuccess").asBoolean()).as(response.toString()).isTrue();return response.path("data");}
     long app()throws Exception {
         long app=ok("/agv/create",Map.of("appCode","COLLECT_"+UUID.randomUUID(),"appName","统一采集验证","endpointRef","collection-test")).path("appId").asLong();
-        var entity=(ObjectNode)ok("/application/detail",Map.of("id",app));((ObjectNode)entity.path("conn_params")).put("ip","127.0.0.1").put("navigationPort",SIM.navigation.getLocalPort()).put("timeoutMs",500);ok("/application/update",entity);return app;
+        var entity=(ObjectNode)ok("/application/detail",Map.of("id",app));
+        ((ObjectNode)entity.path("conn_params")).put("ip","127.0.0.1").put("navigationPort",SIM.navigation.getLocalPort());
+        ok("/application/update",entity);
+        jdbc.update("update wcs_protocol set timeout_ms=500 where app_id=?",app);
+        return app;
     }
     ObjectNode config(long app)throws Exception{return (ObjectNode)ok("/collection/configuration",Map.of("appId",app));}
     JsonNode protocol(JsonNode cfg,int api){for(var p:cfg.path("protocols"))if(p.path("code").asText().endsWith("_"+api))return p;throw new AssertionError("missing "+api);}
@@ -200,7 +204,7 @@ class UnifiedCollectionIntegrationTest {
         BUS.reads.clear();open(shared);
         await(()->BUS.reads.size()>=6);
         await(()->{try{return ok("/connection/state",Map.of("id",shared)).at("/points/0/quality").asText().equals("GOOD");}catch(Exception e){return false;}});
-        assertThat(BUS.reads.subList(0,6)).extracting(ReadOnlyProtocolSimulator.Request::unit).containsExactly(2,2,2,3,1,2);
+        assertThat(BUS.reads.subList(0,6)).extracting(ReadOnlyProtocolSimulator.Request::unit).containsExactly(2,2,2,3,1,1);
         assertThat(BUS.reads.subList(0,6)).extracting(ReadOnlyProtocolSimulator.Request::connection).containsOnly(BUS.reads.getFirst().connection());
         for(int i=1;i<6;i++)assertThat(BUS.reads.get(i).time()-BUS.reads.get(i-1).time()).isGreaterThanOrEqualTo(100_000_000L);
         var state=ok("/connection/state",Map.of("id",shared));assertThat(state.at("/points/0/value/values")).hasSize(10);

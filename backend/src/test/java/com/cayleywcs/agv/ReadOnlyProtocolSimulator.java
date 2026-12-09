@@ -16,6 +16,9 @@ public final class ReadOnlyProtocolSimulator implements AutoCloseable {
     public final List<Request> reads=new CopyOnWriteArrayList<>();
     public final AtomicBoolean silence=new AtomicBoolean(), badTid=new AtomicBoolean();
     public final AtomicBoolean noFullVibration=new AtomicBoolean();
+    public final java.util.concurrent.atomic.AtomicInteger silentVibrationOffset=new java.util.concurrent.atomic.AtomicInteger(-1);
+    public final java.util.concurrent.atomic.AtomicInteger exceptionUnit=new java.util.concurrent.atomic.AtomicInteger();
+    public final AtomicBoolean dropNextRequest=new AtomicBoolean();
     public final java.util.concurrent.atomic.AtomicInteger silentUnit=new java.util.concurrent.atomic.AtomicInteger();
     private final ExecutorService workers=Executors.newVirtualThreadPerTaskExecutor();
     private final Set<Socket> sockets=ConcurrentHashMap.newKeySet();
@@ -59,7 +62,14 @@ public final class ReadOnlyProtocolSimulator implements AutoCloseable {
                     int unit=Byte.toUnsignedInt(bytes.get()),fc=Byte.toUnsignedInt(bytes.get()),offset=Short.toUnsignedInt(bytes.getShort()),count=Short.toUnsignedInt(bytes.getShort());
                     if(protocol!=0 || len!=6 || fc!=3)throw new IOException("unexpected Modbus command");
                     reads.add(new Request(unit,offset,count,System.nanoTime(),connection));
+                    if(dropNextRequest.getAndSet(false))return;
                     if(silence.get() || silentUnit.get()==unit || (noFullVibration.get() && unit==1 && count==13))continue;
+                    if(unit==1 && offset==silentVibrationOffset.get())continue;
+                    if(exceptionUnit.get()==unit || exceptionUnit.get()==-1) {
+                        out.write(ByteBuffer.allocate(9).putShort((short)tid).putShort((short)0).putShort((short)3)
+                                .put((byte)unit).put((byte)0x83).put((byte)2).array());
+                        out.flush();continue;
+                    }
                     int[] values=unit==1 && offset==0x3a && count==13?new int[]{60000,123,456,0,0,0,2500,10,20,30,500,600,700}
                             :unit==1 && offset==0x3a?new int[]{60000,123,456}
                             :unit==1 && offset==0x40?new int[]{2500}

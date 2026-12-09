@@ -65,8 +65,13 @@ public final class SensorProfile {
                 new Block("infrared", 3, 0x0000, 2, infrared));
     }
 
-    /** Shared and per-sensor applications use the same metric definitions. */
-    public static List<Block> sharedPlan(int infraredOffset) { return plan(infraredOffset); }
+    /** Site unit mapping with only the documented vibration read ranges on the RS485 wire. */
+    public static List<Block> sharedPlan(int infraredOffset) {
+        var logical=plan(infraredOffset);
+        var blocks=new java.util.ArrayList<>(logical.subList(1,logical.size()));
+        blocks.addAll(VIBRATION_SPLIT);
+        return List.copyOf(blocks);
+    }
 
     public static Map<String,Measurement> decode(Block block, int[] raw, long receivedAt, Long powerOnAt,
             double infraredMin, double infraredMax, long revision, Map<String,Object> context) {

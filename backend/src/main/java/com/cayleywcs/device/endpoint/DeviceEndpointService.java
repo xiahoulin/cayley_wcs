@@ -11,10 +11,15 @@ public interface DeviceEndpointService {
     record Save(Long id, String ref, String host, Integer port, Integer timeoutMs) { }
     record Probe(String host, Integer port, Integer timeoutMs, Long protocolId) { }
     record ProbeResult(boolean reachable, long latencyMs, String message) { }
+    record GatewayEndpoint(String host, Integer port, Long version) { }
 
     List<DeviceEndpointEntity> list();
 
     DeviceEndpointEntity save(Save request);
+
+    GatewayEndpoint gatewayEndpoint(Long appId);
+
+    boolean updateGatewayEndpoint(Long appId, GatewayEndpoint request);
 
     boolean delete(Long id);
 

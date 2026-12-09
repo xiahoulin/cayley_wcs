@@ -11,8 +11,14 @@ import java.util.concurrent.TimeUnit;
 /** Minimal FC03-only transport for the DR164 bus. No retries, probes, or register writes. */
 public final class ModbusReadSession implements AutoCloseable {
     public static class InvalidReply extends IOException { public InvalidReply(String message) { super(message); } }
+    /** A matching FC03 exception is a complete, valid response on this TCP session. */
+    public static final class DeviceException extends IOException {
+        private final int code;
+        DeviceException(int code) { super("Modbus exception " + code); this.code = code; }
+        public int code() { return code; }
+    }
     private record Reply(int[] registers, Integer exception) { }
-    public static final long FRAME_GAP_MS = 120;
+    public static final long FRAME_GAP_MS = 250;
     private final DeadlineSocket channel;
     private int transaction;
     private long completedNanos;
@@ -32,8 +38,14 @@ public final class ModbusReadSession implements AutoCloseable {
             byte[] request = ByteBuffer.allocate(12).order(ByteOrder.BIG_ENDIAN).putShort((short) tid)
                     .putShort((short) 0).putShort((short) 6).put((byte) unit).put((byte) 3)
                     .putShort((short) offset).putShort((short) count).array();
-            Reply reply = channel.exchangeFramed(request, reader -> readReply(reader, tid, unit, count));
-            if (reply.exception() != null) throw new InvalidReply("Modbus exception " + reply.exception());
+            Reply reply;
+            try {
+                reply = channel.exchangeFramed(request, reader -> readReply(reader, tid, unit, count));
+            } catch (java.net.SocketTimeoutException timeout) {
+                if (!channel.connected()) throw new InvalidReply("Modbus response did not complete before deadline");
+                throw timeout;
+            }
+            if (reply.exception() != null) throw new DeviceException(reply.exception());
             return reply.registers();
         } catch (IOException ex) {
             if (!channel.connected()) reconnectNanos = System.nanoTime()
@@ -52,7 +64,8 @@ public final class ModbusReadSession implements AutoCloseable {
             byte[] pdu = reader.read(length - 1);
             if (responseTid < tid) continue; // Fully consume a late frame without borrowing its value for this request.
             if (responseUnit != unit) throw new InvalidReply("Modbus unit mismatch");
-            if (Byte.toUnsignedInt(pdu[0]) == 0x83 && length == 3) return new Reply(null, Byte.toUnsignedInt(pdu[1]));
+            if (Byte.toUnsignedInt(pdu[0]) == 0x83 && length == 3 && pdu[1] != 0)
+                return new Reply(null, Byte.toUnsignedInt(pdu[1]));
             if (pdu[0] != 3 || length != 3 + count * 2 || Byte.toUnsignedInt(pdu[1]) != count * 2)
                 throw new InvalidReply("Modbus function/byte-count mismatch");
             int[] registers = new int[count];
@@ -63,6 +76,8 @@ public final class ModbusReadSession implements AutoCloseable {
     }
 
     public long generation() { return generation; }
+    public boolean connected() { return channel.connected(); }
+    public void reconnectOnNextRead() { channel.close(); }
     public long reconnectAfterMs() {
         return reconnectNanos==0?0:Math.max(0, (reconnectNanos - System.nanoTime() + 999_999) / 1_000_000);
     }

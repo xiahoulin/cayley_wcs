@@ -120,6 +120,8 @@ public class SensorStreamBroadcaster {
         frame.put("startedAt", view.get("startedAt"));
         frame.put("finishedAt", view.get("finishedAt"));
         frame.put("connectionState", view.get("connectionState"));
+        if (view.get("diagnostics") instanceof Map<?,?> status && status.get("acquisitionState")!=null)
+            frame.put("acquisitionState",status.get("acquisitionState"));
         Map<String,Object> samples = new LinkedHashMap<>();
         Set<String> qualities = new LinkedHashSet<>();
         int good = 0, total = 0;

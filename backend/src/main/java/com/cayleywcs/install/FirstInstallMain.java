@@ -171,7 +171,9 @@ public final class FirstInstallMain {
     }
 
     private static String url(String database) {
-        return "jdbc:postgresql://127.0.0.1:5432/" + database + "?stringtype=unspecified";
+        String rawPort = System.getenv("CAYLEYWCS_DB_PORT");
+        String port = (rawPort != null && rawPort.trim().matches("\\d{1,5}")) ? rawPort.trim() : "5432";
+        return "jdbc:postgresql://127.0.0.1:" + port + "/" + database + "?stringtype=unspecified";
     }
 
     private static Connection connect(String db, String user, String password) throws SQLException {

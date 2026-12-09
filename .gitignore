@@ -28,3 +28,7 @@ __pycache__/
 
 # Local extraction output and temporary tool dependencies
 /tmp/
+
+# 本地文档、部署回执和浏览器测试产物
+/docs/
+/frontend/test-results/

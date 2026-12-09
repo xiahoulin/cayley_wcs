@@ -142,8 +142,18 @@ public class DisplayStatusServiceImpl implements DisplayStatusService {
                     ? String.valueOf(channel.get("state")) : "UNKNOWN";
         }
         return switch (state) {
-            case "ONLINE" -> target.row("online", at, "采集通信正常");
+            case "ONLINE" -> {
+                String detail=unit==null?"采集网关已应答":"采集通信正常";
+                if(unit==null && live.get("diagnostics") instanceof Map<?,?> diagnostic) {
+                    if("PARTIAL".equals(diagnostic.get("acquisitionState")))detail="网关已应答，部分读块缺测";
+                    if("NO_DATA".equals(diagnostic.get("acquisitionState")))detail="网关已应答，本轮没有完整读数";
+                }
+                yield target.row("online",at,detail);
+            }
             case "OFFLINE", "STOPPED" -> target.row("offline", at, "采集通信中断");
+            case "AWAITING_REPLY" -> target.row("unknown", at, "TCP 已建立，等待总线应答");
+            case "NO_RESPONSE" -> target.row("warning", at, "总线连续无应答");
+            case "PROTOCOL_ERROR" -> target.row("warning", at, "Modbus 应答帧异常");
             case "DEGRADED" -> target.row("unknown", at, "采集通信异常");
             default -> target.row("unknown", at, "等待传感器反馈");
         };

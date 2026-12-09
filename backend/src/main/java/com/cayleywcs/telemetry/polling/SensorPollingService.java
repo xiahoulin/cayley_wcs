@@ -5,6 +5,7 @@ import com.cayleywcs.adapter.readonly.DeviceEndpoints;
 import com.cayleywcs.application.mapper.ApplicationMapper;
 import com.cayleywcs.common.support.Audits;
 import com.cayleywcs.device.agv.AgvReadService;
+import com.cayleywcs.faultcode.Dr164FaultCatalog;
 import com.cayleywcs.telemetry.entity.*;
 import com.cayleywcs.telemetry.SensorApplicationService;
 import com.cayleywcs.telemetry.mapper.SensorGatewayMapper;
@@ -26,7 +27,7 @@ import org.springframework.stereotype.Component;
 public class SensorPollingService {
     @org.springframework.beans.factory.annotation.Autowired(required=false) private org.springframework.jdbc.core.JdbcTemplate collectionJdbc;
     private static final int MAX_GATEWAYS=32;
-    private static final long PERIOD_MS=2000, DRAIN_MS=3000;
+    private static final long PERIOD_MS=2000, DRAIN_MS=3000, MAX_FRESHNESS_GRACE_MS=12000;
     private static final int ATTEMPTS=3, NOISE_READS=3;
     public record Observations(long configVersion, Map<String,Object> samples, Map<String,Object> lastGood) { }
     private static final class RuntimeState {
@@ -38,6 +39,8 @@ public class SensorPollingService {
         final Map<String,Object> recent=new LinkedHashMap<>();
         final Map<String,Object> lastGood=new LinkedHashMap<>();
         final Map<String,Integer> blockFailures=new HashMap<>();
+        final Map<String,Integer> timeoutStreaks=new HashMap<>();
+        final Map<String,Integer> blockFaultCodes=new HashMap<>();
         final Map<Integer,Long> lastReply=new HashMap<>();
         volatile Observations observations;
         volatile Map<String,Object> view=Map.of();
@@ -46,10 +49,10 @@ public class SensorPollingService {
         volatile Set<Integer> activeUnits=SensorPointCatalog.ALL_UNITS;
         volatile long periodMs=PERIOD_MS;
         volatile long due=System.currentTimeMillis()+DRAIN_MS;
-        long planned, sent, valid, skipped, timeouts, protocolErrors, abortedBlocks, retries;
+        long planned, sent, valid, exceptions, skipped, timeouts, protocolErrors, abortedBlocks, retries;
         int failures;
-        int fullVibrationFailures;
-        boolean splitVibration;
+        int silentCycles;
+        boolean renewSilentSession;
         int nextVibrationBlock;
         RuntimeState(SensorGatewayEntity config,DeviceEndpoints.Endpoint endpoint) {
             this.config=config; this.bus=new ModbusReadSession(endpoint);
@@ -62,7 +65,9 @@ public class SensorPollingService {
         final SensorProfile.Block block;
         final List<Integer> noise=new ArrayList<>(NOISE_READS);
         int[] raw;
-        String error="TIMEOUT";
+        String error="NOT_POLLED";
+        int exceptionCode;
+        boolean invalidFrame;
         int failures;
         BlockRead(SensorProfile.Block block) { this.block=block; }
     }
@@ -140,8 +145,9 @@ public class SensorPollingService {
         if(state==null)return SensorProfile.STALE_MS;
         long period=state.periodMs;
         // Include the collection interval and dispatch wait, plus one slave's retry budget.
-        long normalGaps=NOISE_READS+SensorProfile.VIBRATION_SPLIT.size();
-        return Math.max(period*3,2*period+normalGaps*ModbusReadSession.FRAME_GAP_MS);
+        long normalGaps=NOISE_READS+1+SensorProfile.VIBRATION_SPLIT.size();
+        long grace=Math.min(MAX_FRESHNESS_GRACE_MS,ATTEMPTS*state.frameBudgetMs+normalGaps*ModbusReadSession.FRAME_GAP_MS);
+        return Math.max(period*3,2*period+grace);
     }
 
     public Observations observations(Long id) {
@@ -190,34 +196,41 @@ public class SensorPollingService {
 
     private void poll(RuntimeState state) {
         if(state.closed)return;
+        if(state.renewSilentSession) {
+            state.bus.reconnectOnNextRead();
+            state.renewSilentSession=false;
+        }
         long start=System.currentTimeMillis(); state.planned++;
-        long responsesBefore=state.valid;
+        long responsesBefore=state.valid+state.exceptions;
         var units=state.activeUnits;
         Map<String,SensorProfile.Measurement> measurements=new LinkedHashMap<>();
         Map<String,Object> diagnostics=new LinkedHashMap<>();
-        boolean split=state.splitVibration;
-        var profile=SensorProfile.plan(state.config.getInfrared_offset());
-        var plan=new ArrayList<>(profile.subList(1,profile.size()));
-        if(split) {
-            var blocks=new ArrayList<>(SensorProfile.VIBRATION_SPLIT);
-            Collections.rotate(blocks,-state.nextVibrationBlock);
-            plan.addAll(blocks);
-        } else plan.add(profile.getFirst());
+        var plan=new ArrayList<>(SensorProfile.sharedPlan(state.config.getInfrared_offset()));
+        Collections.rotate(plan.subList(plan.size()-SensorProfile.VIBRATION_SPLIT.size(),plan.size()),-state.nextVibrationBlock);
         var reads=plan.stream().filter(block->units.contains(block.unit())).map(BlockRead::new).toList();
         int vibrationFailures=0;
         for(int pass=0;pass<ATTEMPTS;pass++) {
             for(var read:reads) {
                 if(state.closed)return;
                 var block=read.block;
-                if(split && block.unit()==1 && vibrationFailures>=ATTEMPTS)continue;
+                if(block.unit()==1 && vibrationFailures>=ATTEMPTS)continue;
                 if(read.raw!=null || state.bus.reconnectAfterMs()>0)continue;
+                if(read.exceptionCode>=1 && read.exceptionCode<=3)continue;
                 Map<String,Object> context=agvs.context(state.config.getAgv_app_id());
                 if(pass>0)state.retries++;
                 try { readBlock(state,read); }
                 catch(InterruptedException ex) { Thread.currentThread().interrupt(); return; }
                 catch(IOException ex) {
                     read.failures++;
-                    read.error=ex instanceof ModbusReadSession.InvalidReply?"PROTOCOL_ERROR":"TIMEOUT";
+                    if(ex instanceof ModbusReadSession.DeviceException device) {
+                        read.exceptionCode=device.code();
+                        read.error="PROTOCOL_ERROR";
+                        state.exceptions++;
+                    } else if(ex instanceof ModbusReadSession.InvalidReply) {
+                        read.invalidFrame=true;
+                        read.error="PROTOCOL_ERROR";
+                    }
+                    else read.error=state.bus.connected()?"TIMEOUT":"CONNECTION_ERROR";
                     if(block.unit()==1)vibrationFailures++;
                     continue;
                 }
@@ -230,41 +243,75 @@ public class SensorPollingService {
                 measurements.putAll(decoded);
                 observe(state,decoded);
                 state.blockFailures.remove(block.name());
+                state.timeoutStreaks.remove(block.name());
+                state.blockFaultCodes.remove(block.name());
             }
             // When nothing on the bus replies, repeat the whole sweep on its next scheduled turn.
-            if(state.valid==responsesBefore || state.bus.reconnectAfterMs()>0 || reads.stream().allMatch(read->read.raw!=null))break;
+            if(state.valid+state.exceptions==responsesBefore || state.bus.reconnectAfterMs()>0 || reads.stream().allMatch(read->read.raw!=null))break;
         }
         if(state.closed)return;
         // Four compatible vibration blocks share the same slave. Start with a deferred block next round.
-        if(split && vibrationFailures>=ATTEMPTS) {
+        if(vibrationFailures>=ATTEMPTS) {
             reads.stream().filter(read->read.block.unit()==1 && read.raw==null && read.failures==0).findFirst()
                     .ifPresent(read->state.nextVibrationBlock=SensorProfile.VIBRATION_SPLIT.indexOf(read.block));
         }
         String error="";
-        boolean anyReply=state.valid>responsesBefore;
+        boolean anyReply=state.valid+state.exceptions>responsesBefore;
+        boolean connected=state.bus.connected();
+        var issues=new LinkedHashMap<String,Object>();
+        var faultCodes=new TreeSet<Integer>();
         for(var read:reads) {
             var block=read.block;
-            if(block.equals(SensorProfile.VIBRATION)) {
-                if(read.raw!=null)state.fullVibrationFailures=0;
-                else if(state.bus.reconnectAfterMs()==0) {
-                    state.fullVibrationFailures+=read.failures;
-                    if(state.fullVibrationFailures>=ATTEMPTS && (anyReply || units.size()==1))state.splitVibration=true;
+            if(read.raw!=null)continue;
+            if(read.failures==0) {
+                state.abortedBlocks++;
+            } else {
+                error=read.error;
+                if("PROTOCOL_ERROR".equals(error))state.protocolErrors++;
+                if(read.invalidFrame)faultCodes.add(Dr164FaultCatalog.INVALID_FRAME);
+                if(read.exceptionCode!=0) {
+                    state.blockFaultCodes.put(block.name(),read.exceptionCode);
+                    state.timeoutStreaks.remove(block.name());
+                }
+                if("TIMEOUT".equals(error))state.timeouts++;
+                if(anyReply && connected) {
+                    state.blockFailures.merge(block.name(),1,Integer::sum);
+                    if("TIMEOUT".equals(error) && state.timeoutStreaks.merge(block.name(),1,Integer::sum)>=3)
+                        state.blockFaultCodes.put(block.name(),Dr164FaultCatalog.unitTimeout(block.unit()));
                 }
             }
-            if(read.raw!=null)continue;
-            if(read.failures==0)state.abortedBlocks++;
-            error=read.error;
-            if("PROTOCOL_ERROR".equals(error))state.protocolErrors++;else state.timeouts++;
-            state.blockFailures.merge(block.name(),1,Integer::sum);
+            var issue=new LinkedHashMap<String,Object>();
+            issue.put("unit",block.unit()); issue.put("offset",block.offset()); issue.put("count",block.count());
+            issue.put("reason",read.error); issue.put("failedAttempts",read.failures);
+            if(read.exceptionCode!=0)issue.put("modbusException",read.exceptionCode);
+            issues.put(block.name(),issue);
             long observed=System.currentTimeMillis();
-            var missing=SensorProfile.failure(block,error,observed,state.config.getConfig_version(),
+            var missing=SensorProfile.failure(block,read.error,observed,state.config.getConfig_version(),
                     agvs.context(state.config.getAgv_app_id()));
             measurements.putAll(missing);
             observe(state,missing);
         }
         long end=System.currentTimeMillis();
         state.failures=anyReply?0:state.failures+1;
-        String connection=error.isEmpty()?"ONLINE":state.failures>=3?"OFFLINE":"DEGRADED";
+        state.silentCycles=connected && !anyReply?state.silentCycles+1:0;
+        String connection;
+        if(faultCodes.contains(Dr164FaultCatalog.INVALID_FRAME)) {
+            connection="PROTOCOL_ERROR";
+        } else if(!connected) {
+            connection="OFFLINE";
+            faultCodes.add(Dr164FaultCatalog.TCP_UNAVAILABLE);
+        } else if(anyReply) {
+            connection="ONLINE";
+        } else if(state.silentCycles>=3) {
+            connection="NO_RESPONSE";
+            faultCodes.add(Dr164FaultCatalog.BUS_SILENT);
+            state.renewSilentSession=state.silentCycles%3==0;
+        } else connection="AWAITING_REPLY";
+        String acquisition=issues.isEmpty()?"COMPLETE":reads.stream().anyMatch(r->r.raw!=null)?"PARTIAL":"NO_DATA";
+        for(var read:reads) {
+            Integer code=state.blockFaultCodes.get(read.block.name());
+            if(code!=null)faultCodes.add(code);
+        }
         long slots=Math.max(1,(end-start+state.periodMs-1)/state.periodMs);
         state.skipped+=slots-1;
         state.due=Math.max(start+slots*state.periodMs,end+state.bus.reconnectAfterMs());
@@ -272,7 +319,13 @@ public class SensorPollingService {
         for(int unit:plan.stream().map(SensorProfile.Block::unit).distinct().toList()) {
             int failures=plan.stream().filter(block->block.unit()==unit).mapToInt(block->state.blockFailures.getOrDefault(block.name(),0)).max().orElse(0);
             long last=state.lastReply.getOrDefault(unit,0L);
-            String status=last>=start?(failures==0?"ONLINE":"DEGRADED"):failures>=3?"OFFLINE":last>0?"DEGRADED":"UNKNOWN";
+            boolean missing=reads.stream().anyMatch(r->r.block.unit()==unit && r.raw==null);
+            boolean exceptionReply=reads.stream().anyMatch(r->r.block.unit()==unit && r.exceptionCode!=0);
+            String status="ONLINE";
+            if(missing) {
+                if(!anyReply)status=connected?connection:"UNKNOWN";
+                else status=failures>=3 && last<start && !exceptionReply?"NO_RESPONSE":"DEGRADED";
+            }
             if(!units.contains(unit))status="STOPPED";
             health.put(Integer.toString(unit),Map.of("state",status,"consecutiveFailures",failures,"lastReplyAt",last));
         }
@@ -281,13 +334,16 @@ public class SensorPollingService {
         diagnostics.put("generation",state.bus.generation()); diagnostics.put("error",error); diagnostics.put("nextPollAt",state.due);
         diagnostics.put("durationMs",end-start);
         diagnostics.put("timeouts",state.timeouts); diagnostics.put("protocolErrors",state.protocolErrors); diagnostics.put("abortedBlocks",state.abortedBlocks);
-        diagnostics.put("retries",state.retries); diagnostics.put("vibrationReadMode",split?"SPLIT":"BLOCK");
+        diagnostics.put("retries",state.retries); diagnostics.put("vibrationReadMode","SPLIT");
+        diagnostics.put("tcpConnected",connected); diagnostics.put("exceptionResponses",state.exceptions);
+        diagnostics.put("acquisitionState",acquisition); diagnostics.put("failedBlocks",issues);
+        diagnostics.put("faultCodes",List.copyOf(faultCodes)); diagnostics.put("sensorHealth",health);
         @SuppressWarnings("unchecked") Map<String,Object> samples=json.convertValue(measurements,Map.class);
         Map<String,Object> view=new LinkedHashMap<>();
         String cycleId=UUID.randomUUID().toString();view.put("cycleId",cycleId);view.put("startedAt",start);
         view.put("connectionState",connection); view.put("finishedAt",end); view.put("configVersion",state.config.getConfig_version());
         view.put("measurements",samples); view.put("lastGood",Map.copyOf(state.lastGood)); view.put("diagnostics",Map.copyOf(diagnostics));
-        view.put("sensorHealth",health); diagnostics.put("sensorHealth",health);
+        view.put("sensorHealth",health);
         state.view=Map.copyOf(view);
         streams.publish(state.config.getId(),state.view);
         TelemetryCycleEntity cycle=new TelemetryCycleEntity(); Audits.fillCreate(cycle,null); cycle.setTenant_id(state.config.getTenant_id());

@@ -51,6 +51,7 @@ public final class SharedGatewayProvisioner {
         }
         update(db,"update wcs_application set merged_into_app_id=?,desired_state='closed' where id in(select app_id from wcs_sensor_application where gateway_id=? and tenant_id=? and app_id<>?)",app,gatewayId,tenant,app);
         update(db,"update wcs_sensor_gateway set application_id=? where id=? and tenant_id=?",app,gatewayId,tenant);
+        com.cayleywcs.faultcode.Dr164FaultCatalog.seed(db,app,tenant);
         return app;
     }
     private static Map<String,Object> map(Object... args){var result=new LinkedHashMap<String,Object>();for(int i=0;i<args.length;i+=2)result.put(args[i].toString(),args[i+1]);return result;}

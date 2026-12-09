@@ -23,7 +23,7 @@ class SensorLiveReadTest {
         Map<String, SensorProfile.Measurement> measurements = new LinkedHashMap<>();
         Map<String, Object> diagnostics = new LinkedHashMap<>();
         try (var bus = new ModbusReadSession(endpoint)) {
-            for (var block : SensorProfile.plan(infraredOffset)) {
+            for (var block : SensorProfile.sharedPlan(infraredOffset)) {
                 int[] raw = null;
                 String error = null;
                 for (int attempt = 0; attempt < 3 && raw == null; attempt++) {

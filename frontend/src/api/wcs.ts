@@ -45,6 +45,12 @@ export interface ProtocolPoint {
 
 
 
+export interface GatewayEndpoint {
+  host: string
+  port: number | null
+  version: number
+}
+
 export interface Application {
   id?: number
   app_code: string
@@ -60,6 +66,7 @@ export interface Application {
   failure_policy?: string
   desired_state?: string
   conn_params?: unknown
+  gateway_endpoint?: GatewayEndpoint
   heartbeat_interval_ms?: number
   enabled?: boolean
   status?: string
@@ -222,6 +229,7 @@ export const protocolTypeOptions = (protocol_type: string) => post<string[]>('/p
 export const applicationList = (pageIndex = 1, pageSize = 50) =>
   post<PageData<Application>>('/application/list', { pageIndex, pageSize })
 export const applicationAll = (signal?: AbortSignal) => post<Application[]>('/application/all', {}, signal)
+export const applicationDetail = (id: number) => post<Application>('/application/detail', { id })
 export const applicationCreate = (a: Application) => post<Application>('/application/create', a)
 export const applicationUpdate = (a: Application) => post<Application>('/application/update', a)
 export const applicationDelete = (id: number) => post<boolean>('/application/delete', { id })

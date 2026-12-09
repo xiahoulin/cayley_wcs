@@ -5,6 +5,8 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler;
 import com.cayleywcs.common.entity.BaseEntity;
+import com.cayleywcs.device.endpoint.DeviceEndpointService.GatewayEndpoint;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.Map;
 
 /**
@@ -55,6 +57,18 @@ public class ApplicationEntity extends BaseEntity {
 
     @TableField(typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> conn_params;
+
+    @TableField(exist = false)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private GatewayEndpoint gateway_endpoint;
+
+    public GatewayEndpoint getGateway_endpoint() {
+        return gateway_endpoint;
+    }
+
+    public void setGateway_endpoint(GatewayEndpoint gatewayEndpoint) {
+        this.gateway_endpoint = gatewayEndpoint;
+    }
 
     private Long max_retry;
     private Long heartbeat_interval_ms;

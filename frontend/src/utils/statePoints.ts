@@ -4,7 +4,7 @@ import { formatDecimalReading } from './formatDecimalReading'
 import { parsePointJson } from './pointJson'
 
 export function pointQuality(point: StatePoint, state: ApplicationState, fetchedAt: number, now: number) {
-  if (state.sensorKind && ['TIMEOUT', 'PROTOCOL_ERROR'].includes(point.quality)) return point.quality
+  if (state.sensorKind && ['TIMEOUT', 'PROTOCOL_ERROR', 'CONNECTION_ERROR', 'NOT_POLLED'].includes(point.quality)) return point.quality
   const serverNow = state.serverTime + Math.max(0, now - fetchedAt)
   return point.readable && point.receivedAt != null && serverNow - point.receivedAt > (point.staleAfterMs ?? state.staleAfterMs) ? 'STALE' : point.quality
 }

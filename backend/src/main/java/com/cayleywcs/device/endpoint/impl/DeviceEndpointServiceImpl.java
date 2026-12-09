@@ -1,33 +1,49 @@
 package com.cayleywcs.device.endpoint.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.cayleywcs.adapter.readonly.DeviceEndpoints;
 import com.cayleywcs.common.exception.ErrorCode;
 import com.cayleywcs.common.exception.WcsException;
 import com.cayleywcs.common.support.Audits;
+import com.cayleywcs.common.support.ResourceLifecycleGuard;
 import com.cayleywcs.device.endpoint.DeviceEndpointService;
 import com.cayleywcs.device.endpoint.entity.DeviceEndpointEntity;
 import com.cayleywcs.device.endpoint.mapper.DeviceEndpointMapper;
 import com.cayleywcs.system.CurrentUserProvider;
+import com.cayleywcs.telemetry.polling.SensorPollingService;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DeviceEndpointServiceImpl implements DeviceEndpointService {
+    private record Gateway(long id, long tenantId, Long appId, String ref, long version) { }
+    private static final String GATEWAYS =
+            "select id,tenant_id,application_id,endpoint_ref,config_version from wcs_sensor_gateway where is_valid=true";
+    private static final RowMapper<Gateway> GATEWAY = (rs, row) -> new Gateway(
+            rs.getLong("id"), rs.getLong("tenant_id"), rs.getObject("application_id", Long.class),
+            rs.getString("endpoint_ref"), rs.getLong("config_version"));
 
     private final DeviceEndpointMapper endpoints;
     private final JdbcTemplate jdbc;
     private final CurrentUserProvider users;
+    private final DeviceEndpoints addresses;
+    private final SensorPollingService polling;
 
-    public DeviceEndpointServiceImpl(DeviceEndpointMapper endpoints, JdbcTemplate jdbc, CurrentUserProvider users) {
+    public DeviceEndpointServiceImpl(DeviceEndpointMapper endpoints, JdbcTemplate jdbc, CurrentUserProvider users,
+            DeviceEndpoints addresses, @Lazy SensorPollingService polling) {
         this.endpoints = endpoints;
         this.jdbc = jdbc;
         this.users = users;
+        this.addresses = addresses;
+        this.polling = polling;
     }
 
     @Override public List<DeviceEndpointEntity> list() {
@@ -46,20 +62,67 @@ public class DeviceEndpointServiceImpl implements DeviceEndpointService {
         if (duplicate != null && !Objects.equals(duplicate.getId(), request.id())) {
             throw new WcsException(ErrorCode.CONFLICT, "端点引用已存在: " + ref);
         }
-        DeviceEndpointEntity row;
-        if (request.id() == null) {
+        return saveAddress(request.id() == null ? null : required(request.id(), tenant), tenant, ref, host, port);
+    }
+
+    @Override public GatewayEndpoint gatewayEndpoint(Long appId) {
+        var rows = jdbc.query(GATEWAYS + " and application_id=? and tenant_id=?",
+                GATEWAY, appId, users.currentUser().tenantId());
+        if (rows.isEmpty()) return null;
+        var gateway = rows.getFirst();
+        return addresses.findForTenant(gateway.ref(), gateway.tenantId())
+                .map(address -> new GatewayEndpoint(address.host(), address.port(), gateway.version()))
+                .orElseGet(() -> new GatewayEndpoint("", null, gateway.version()));
+    }
+
+    @Override @Transactional public boolean updateGatewayEndpoint(Long appId, GatewayEndpoint request) {
+        Long tenant = users.currentUser().tenantId();
+        String host = normalizeHost(request.host());
+        if (host.indexOf('/') >= 0 || host.chars().anyMatch(Character::isWhitespace)) {
+            throw new WcsException(ErrorCode.BAD_REQUEST, "请输入网关 IP 地址或主机名");
+        }
+        int port = requirePort(request.port());
+        var configured = jdbc.query(GATEWAYS + " order by id for update", GATEWAY);
+        var gateway = configured.stream()
+                .filter(row -> Objects.equals(row.appId(), appId) && row.tenantId() == tenant)
+                .findFirst().orElseThrow(() -> new WcsException(ErrorCode.NOT_FOUND, "应用未关联采集网关"));
+        String reference = gateway.ref();
+        var current = addresses.findForTenant(reference, tenant);
+        if (current.filter(address -> matches(address, host, port)).isPresent()) return false;
+        if (!Objects.equals(request.version(), gateway.version())) {
+            throw new WcsException(ErrorCode.CONFLICT, "网关配置已变化，请重新打开应用编辑");
+        }
+        for (var other : configured) {
+            if (other.id() == gateway.id()) continue;
+            if (addresses.find(other.ref()).filter(address -> matches(address, host, port)).isPresent()) {
+                throw new WcsException(ErrorCode.CONFLICT, "该采集端点已被其他网关使用");
+            }
+        }
+        var row = endpoints.selectOne(new QueryWrapper<DeviceEndpointEntity>()
+                .eq("tenant_id", tenant).eq("ref", reference).last("for update"));
+        saveAddress(row, tenant, reference, host, port);
+        jdbc.update("update wcs_sensor_gateway set config_version=config_version+1, power_on_at=null,"
+                + " power_evidence=null, last_update_time=current_timestamp where id=?", gateway.id());
+        ResourceLifecycleGuard.afterCommit(() -> polling.stop(gateway.id()));
+        return true;
+    }
+
+    private static boolean matches(DeviceEndpoints.Endpoint endpoint, String host, int port) {
+        return endpoint.host().equalsIgnoreCase(host) && endpoint.port() == port;
+    }
+
+    private DeviceEndpointEntity saveAddress(DeviceEndpointEntity row, Long tenant, String ref, String host, int port) {
+        if (row == null) {
             row = new DeviceEndpointEntity();
             Audits.fillCreate(row, users.currentUser());
             row.setTenant_id(tenant);
-            row.setRef(ref);
-        } else {
-            row = required(request.id(), tenant);
-            row.setRef(ref);
         }
+        row.setIs_valid(true);
+        row.setRef(ref);
         row.setHost(host);
         row.setPort(port);
         Audits.touch(row);
-        if (request.id() == null) endpoints.insert(row);
+        if (row.getId() == null) endpoints.insert(row);
         else endpoints.updateById(row);
         return row;
     }

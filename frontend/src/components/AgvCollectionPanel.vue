@@ -185,7 +185,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(refreshTimer) })
           <button type="submit" :disabled="busy">保存档案</button>
         </form>
         <template v-if="gateway">
-          <p class="muted">现场档案：振动 Unit 1（0x003A×13）、噪声 Unit 2（0x0000×1）、红外 Unit 3（0x0000×2，r0 环境 / r1 目标），量程 -20~100℃；装机时按实际型号核实。</p>
+          <p class="muted">振动 Unit 1 分别读取速度、芯温、位移和频率。噪声使用 Unit 2，红外使用 Unit 3。总线按顺序读取，相邻请求间隔至少 250 ms。</p>
           <p v-if="telemetry && !telemetry.endpointConfigured" class="muted">已保存采集档案，等待为该端点引用填写网关地址。</p>
           <p class="muted">新读数按通道更新。<template v-if="telemetry">超过 {{ (telemetry.staleAfterMs / 1000).toFixed(1) }} 秒未收到新读数时标记为数据已过期。</template>红外预热需 40 分钟，网络重连不重置供电记录。</p>
           <details><summary>红外供电记录：{{ date(gateway.power_on_at) }}</summary>

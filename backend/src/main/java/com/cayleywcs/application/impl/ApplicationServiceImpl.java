@@ -12,7 +12,9 @@ import com.cayleywcs.common.exception.ErrorCode;
 import com.cayleywcs.common.exception.WcsException;
 import com.cayleywcs.common.support.Audits;
 import com.cayleywcs.device.DeviceHandlerRegistry;
+import com.cayleywcs.device.endpoint.DeviceEndpointService;
 import com.cayleywcs.system.CurrentUserProvider;
+import com.cayleywcs.telemetry.profile.SharedGatewayPoints;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
@@ -47,6 +49,7 @@ public class ApplicationServiceImpl implements ApplicationService {
     private com.cayleywcs.device.agv.SeerProtocolService seerProtocols;
     @Autowired @org.springframework.context.annotation.Lazy private com.cayleywcs.adapter.rm.RmProtocolService rmProtocols;
     @Autowired private com.cayleywcs.application.ResourceDeletionService deletion;
+    @Autowired private DeviceEndpointService endpoints;
     @Autowired
     void setConfiguration(ApplicationConfigurationService configuration,ProtocolContractService contracts) {
         this.configuration=configuration; this.contracts=contracts;
@@ -103,6 +106,8 @@ public class ApplicationServiceImpl implements ApplicationService {
     @Transactional
     public ApplicationEntity create(ApplicationEntity entity) {
         entity.setId(null);
+        if (entity.getGateway_endpoint() != null)
+            throw new WcsException(4223, "请先通过采集档案创建共享网关应用");
         if(entity.getProtocol_id()!=null)
             throw new WcsException(ErrorCode.BAD_REQUEST,"请先注册应用取得 AppID，再在该应用下创建协议并选择已发布版本");
         entity.setAdapter_type(com.cayleywcs.adapter.ApplicationAdapterCatalog.type(entity));
@@ -151,6 +156,16 @@ public class ApplicationServiceImpl implements ApplicationService {
         boolean h5u = com.cayleywcs.adapter.ApplicationAdapterCatalog.usesH5u(entity);
         if (h5u) com.cayleywcs.adapter.ApplicationAdapterCatalog.validate(entity, "opcua");
         entity.setTenant_id(existing.getTenant_id());
+        if (entity.getGateway_endpoint() != null) {
+            if (!SharedGatewayPoints.KIND.equals(existing.getDevice_type())
+                    || !SharedGatewayPoints.KIND.equals(entity.getDevice_type())
+                    || !"dr164_sensor".equals(entity.getAdapter_type()) || !"downstream".equals(entity.getDirection())) {
+                throw new WcsException(4223, "只有共享采集网关应用可以设置网关地址");
+            }
+            if (endpoints.updateGatewayEndpoint(existing.getId(), entity.getGateway_endpoint())) {
+                configuration.assertIdle(existing);
+            }
+        }
         configuration.prepareChange(existing,entity);
         // app_key / app_secret 不通过普通更新修改，沿用既有值（改密走 resetSecret）。
         entity.setApp_key(existing.getApp_key());

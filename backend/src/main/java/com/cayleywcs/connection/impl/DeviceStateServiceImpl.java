@@ -5,6 +5,8 @@ import com.cayleywcs.application.entity.ApplicationEntity;
 import com.cayleywcs.common.exception.WcsException;
 import com.cayleywcs.connection.*;
 import com.cayleywcs.adapter.seer.SeerPointCatalog;
+import com.cayleywcs.adapter.FaultFeedback;
+import com.cayleywcs.faultcode.Dr164FaultCatalog;
 import com.cayleywcs.device.agv.AgvReadService;
 import com.cayleywcs.protocol.ProtocolService;
 import com.cayleywcs.protocol.contract.*;
@@ -138,11 +140,12 @@ public class DeviceStateServiceImpl implements DeviceStateService {
             rows.add(row);
         }
         long feedbackStaleMs=link!=null?sensorStaleMs:"agv".equals(app.getDevice_type())?6000:staleMs;
-        result.put("faults",faultState(app,snapshot,fresh,now,feedbackStaleMs));
+        var feedback=shared ? Dr164FaultCatalog.feedback(live)
+                : snapshot==null || snapshot.faults()==null ? FaultFeedback.unsupported() : snapshot.faults();
+        result.put("faults",faultState(app,feedback,shared?sensorOpen:fresh,now,feedbackStaleMs));
         result.put("points",rows);result.put("serverTime",now);result.put("staleAfterMs",feedbackStaleMs);result.put("settingReason",gate);return result;
     }
-    private Map<String,Object> faultState(ApplicationEntity app,ConnectionSnapshot snapshot,boolean fresh,long now,long staleMs) {
-        var feedback=snapshot==null || snapshot.faults()==null?com.cayleywcs.adapter.FaultFeedback.unsupported():snapshot.faults();
+    private Map<String,Object> faultState(ApplicationEntity app,FaultFeedback feedback,boolean fresh,long now,long staleMs) {
         boolean valid=fresh && "open".equals(app.getDesired_state()) && feedback.valid() && now-feedback.receivedAt()<=staleMs;
         var result=new LinkedHashMap<String,Object>();
         result.put("supported",feedback.supported());result.put("quality",valid?"GOOD":feedback.supported()?(feedback.valid()?"STALE":"UNKNOWN"):"UNSUPPORTED");

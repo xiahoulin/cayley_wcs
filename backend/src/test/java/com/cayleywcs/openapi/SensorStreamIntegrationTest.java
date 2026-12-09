@@ -63,6 +63,7 @@ class SensorStreamIntegrationTest {
 
     @AfterAll
     void cleanup() {
+        broadcaster.close();
         jdbc.update("delete from wcs_app_binding where upstream_app_id=? and downstream_app_id=?", wms().getId(), sharedApp);
         jdbc.update("delete from wcs_sensor_gateway where id=?", gatewayId);
         jdbc.update("delete from wcs_application where id in (?,?)", sharedApp, agvApp);
@@ -95,6 +96,7 @@ class SensorStreamIntegrationTest {
         JsonNode payload = JSON.readTree(frame.substring(5).trim());
         assertThat(payload.path("gatewayId").asLong()).isEqualTo(gatewayId);
         assertThat(payload.path("quality").asText()).isEqualTo("GOOD");
+        assertThat(payload.path("acquisitionState").asText()).isEqualTo("COMPLETE");
         assertThat(payload.at("/measurements/noise/value").asDouble()).isEqualTo(71.3);
 
         ApplicationEntity stacker = apps.listAll().stream()
@@ -121,7 +123,7 @@ class SensorStreamIntegrationTest {
         view.put("finishedAt", 2L);
         view.put("connectionState", "ONLINE");
         view.put("measurements", Map.of("noise", sample));
-        view.put("diagnostics", Map.of("infrared_ambient", 13.8));
+        view.put("diagnostics", Map.of("infrared_ambient", 13.8, "acquisitionState", "COMPLETE"));
         return view;
     }
 
