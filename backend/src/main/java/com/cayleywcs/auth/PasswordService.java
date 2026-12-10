@@ -12,9 +12,9 @@ public class PasswordService {
     private static final BCryptPasswordEncoder BCRYPT = new BCryptPasswordEncoder(12);
 
     public static String encodeNew(String password) {
-        if (password.isBlank() || password.codePointCount(0, password.length()) < 12
+        if (password == null || password.isBlank()
                 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new IllegalArgumentException("Administrator password requires at least 12 characters and at most 72 UTF-8 bytes");
+            throw new IllegalArgumentException("Administrator password must not be blank and must be at most 72 UTF-8 bytes");
         }
         return BCRYPT_PREFIX + BCRYPT.encode(password);
     }

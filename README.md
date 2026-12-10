@@ -7,7 +7,7 @@ WCS 位于 WMS 等上位系统与现场设备之间。上位系统提交任务�
 | 层次 | 组成与职责 |
 | --- | --- |
 | 配置与操作 | [Vue 工作台](frontend/src/views/)用于管理应用与协议、编排程序、监看设备、查看告警和运行记录（[Nginx 反代模板](frontend/docker/nginx/default.conf.template)透传 `$http_host` 保留访问端口，保障局域网/异机同源访问与 WebSocket 连接）。 |
-| 任务与控制 | [Spring Boot 后端](backend/src/main/java/com/cayleywcs/)提供对外接口、任务调度、程序执行、状态查询和结果通知。 |
+| 任务与控制 | [Spring Boot 后端](backend/src/main/java/com/cayleywcs/)提供对外接口、任务调度、程序执行、状态查询、结果通知及独立首装初始化（[FirstInstallMain](backend/src/main/java/com/cayleywcs/install/FirstInstallMain.java) / [PasswordService](backend/src/main/java/com/cayleywcs/auth/PasswordService.java) 支持任意非空管理员密码 BCrypt 设密，无最小字符长度限制）。 |
 | 设备接入 | [适配器层](backend/src/main/java/com/cayleywcs/adapter/)连接机器人管理平台、AGV、堆垛机、PLC、传感器和采集网关。 |
 | 数据 | PostgreSQL 保存应用协议、程序、任务和运行记录。Redis 支持会话、设备状态缓存及服务协调。 |
 
