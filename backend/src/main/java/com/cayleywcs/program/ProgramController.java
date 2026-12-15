@@ -1,6 +1,8 @@
 package com.cayleywcs.program;
 
 import com.cayleywcs.common.api.ApiResponse;
+import com.cayleywcs.auth.AuthService;
+import org.springframework.http.ResponseEntity;
 import java.util.*;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
@@ -9,11 +11,23 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping(value="/program",consumes=MediaType.APPLICATION_JSON_VALUE,produces=MediaType.APPLICATION_JSON_VALUE)
 public class ProgramController {
     private final ProgramService service;
-    public ProgramController(ProgramService service){this.service=service;}
+    private final AuthService auth;
+    public ProgramController(ProgramService service, AuthService auth) {
+        this.service = service;
+        this.auth = auth;
+    }
     @PostMapping("/project") public ApiResponse<?> project(@RequestBody Map<String,Object> body){return ApiResponse.success(service.project(ProgramJson.text(body,"programId")));}
     @PostMapping("/directories") public ApiResponse<?> directories(@RequestBody Map<String,Object> body){return ApiResponse.success(service.directories(body));}
     @PostMapping("/import") public ApiResponse<?> importProject(@RequestBody Map<String,Object> body){return ApiResponse.success(service.importProject(body));}
-    @PostMapping("/export") public ApiResponse<?> exportProject(@RequestBody Map<String,Object> body){return ApiResponse.success(service.exportProject(ProgramJson.text(body,"programId")));}
+    @PostMapping("/export")
+    public ResponseEntity<ApiResponse<?>> exportProject(@RequestBody Map<String,Object> body,
+                                                        @RequestHeader("Authorization") String authorization) {
+        var archive = service.exportProject(ProgramJson.text(body,"programId"));
+        // A potentially long export must retain its final authorization check even without an activity hint.
+        if (!authorization.startsWith("Bearer ") || auth.authenticate(authorization.substring(7)).isEmpty())
+            return ResponseEntity.status(401).body(ApiResponse.error("session_expired", 401));
+        return ResponseEntity.ok(ApiResponse.success(archive));
+    }
     @PostMapping("/current") public ApiResponse<?> current(@RequestBody Map<String,Object> body){return ApiResponse.success(service.current(ProgramJson.text(body,"programId")));}
     @PostMapping("/list") public ApiResponse<?> list(@RequestBody Map<String,Object> body){return ApiResponse.success(service.list());}
     @PostMapping("/save") public ApiResponse<?> save(@RequestBody Map<String,Object> body){return ApiResponse.success(service.save(body));}

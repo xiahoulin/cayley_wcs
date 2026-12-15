@@ -1,0 +1,3 @@
+# Empty Compose mount only. Keep all real keys outside the repository.
+*
+!.gitignore

@@ -15,6 +15,7 @@ frontend/coverage/
 
 # Env
 .env
+*.key.pem
 
 # Logs and local agent state
 *.log

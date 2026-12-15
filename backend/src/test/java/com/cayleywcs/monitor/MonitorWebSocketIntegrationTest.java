@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.cayleywcs.alarm.AlarmService;
 import com.cayleywcs.alarm.entity.AlarmEntity;
+import com.cayleywcs.auth.AuthService;
 import com.cayleywcs.auth.JwtService;
+import org.springframework.context.annotation.Import;
 import com.cayleywcs.auth.JwtUser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,8 +30,13 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.ActiveProfiles;
 
 /** 真正经过 HTTP Upgrade、Origin 与票据拦截器，再接收报警生命周期帧。 */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "server.address=127.0.0.1",
+        "spring.datasource.url=jdbc:h2:mem:monitor_ws;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH",
+        "cayleywcs.monitor.push-interval-ms=3600000"
+})
 @ActiveProfiles("test-flyway")
+@Import(MonitorSecurityFixture.class)
 class MonitorWebSocketIntegrationTest {
     @Autowired private com.cayleywcs.protocol.ProtocolService fixtureProtocols;
     @Autowired private com.cayleywcs.application.mapper.ApplicationMapper fixtureApps;
@@ -39,7 +46,13 @@ class MonitorWebSocketIntegrationTest {
 
     @LocalServerPort private int port;
     @Autowired private JwtService jwtService;
+    @Autowired private AuthService auth;
+
+    private String login() {
+        return auth.login(MonitorSecurityFixture.LOGIN).orElseThrow().accessToken();
+    }
     @Autowired private MonitorPusher pusher;
+    @Autowired private MonitorWebSocketHandler handler;
     @Autowired private AlarmService alarms;
     @Autowired private MonitorWsTickets tickets;
 
@@ -48,7 +61,7 @@ class MonitorWebSocketIntegrationTest {
         URI bare = URI.create("ws://127.0.0.1:" + port + "/ws/monitor");
         assertRejected(403, () -> open(bare, new Frames()));
 
-        String token = jwtService.generateToken(new JwtUser(1L, "test", "test", "admin", 1L, 1L), 10);
+        String token = login();
         HttpResponse<String> unauthenticated = ticketRequest(null);
         assertThat(unauthenticated.statusCode()).isEqualTo(401);
         HttpResponse<String> issued = ticketRequest(token);
@@ -62,7 +75,12 @@ class MonitorWebSocketIntegrationTest {
         AlarmEntity alarm = null;
         try {
             assertRejected(403, () -> open(authorized, new Frames()));
+            // HTTP 101 can reach the client before Spring has registered the server-side session.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (handler.sessionCount() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
+            assertThat(handler.sessionCount()).isPositive();
             pusher.push();
+            assertThat(handler.sessionCount()).isPositive();
             assertThat(frames.next().path("type").asText()).isEqualTo("monitor");
 
             com.cayleywcs.support.PublishedDeviceFixtures.ensure(fixtureProtocols,fixtureApps,99777L,"stacker");
@@ -91,7 +109,9 @@ class MonitorWebSocketIntegrationTest {
     void expiredJwtCannotIssueTicketAndForeignOriginCannotConnect() throws Exception {
         String expired = jwtService.generateToken(new JwtUser(1L, "test", "test", "admin", 1L, 1L), -1);
         assertThat(ticketRequest(expired).statusCode()).isEqualTo(401);
-        String valid = jwtService.generateToken(new JwtUser(1L, "test", "test", "admin", 1L, 1L), 10);
+        String legacy = jwtService.generateToken(new JwtUser(1L, "test", "test", "admin", 1L, 1L), 10);
+        assertThat(ticketRequest(legacy).statusCode()).isEqualTo(401);
+        String valid = login();
         String ticket = JSON.readTree(ticketRequest(valid).body()).path("data").path("ticket").asText();
         URI url = URI.create("ws://127.0.0.1:" + port + "/ws/monitor?ticket=" + ticket);
         assertRejected(403, () -> HTTP.newWebSocketBuilder().header("Origin", "https://outside.example")
@@ -101,16 +121,31 @@ class MonitorWebSocketIntegrationTest {
     @Test
     void expiredTicketIsRejectedAndAuthorizedSocketClosesAtJwtExpiry() throws Exception {
         URI base = URI.create("ws://127.0.0.1:" + port + "/ws/monitor?ticket=");
-        String expiredTicket = tickets.issue(System.currentTimeMillis() + 40).ticket();
+        var grant = auth.grant(login()).orElseThrow();
+        String expiredTicket = tickets.issue(new AuthService.SessionGrant(grant.user(), grant.sid(),
+                grant.identityTag(), System.currentTimeMillis() + 40)).ticket();
         Thread.sleep(60);
         assertRejected(403, () -> open(URI.create(base + expiredTicket), new Frames()));
 
-        String shortSessionTicket = tickets.issue(System.currentTimeMillis() + 500).ticket();
+        String shortSessionTicket = tickets.issue(new AuthService.SessionGrant(grant.user(), grant.sid(),
+                grant.identityTag(), System.currentTimeMillis() + 900)).ticket();
         Frames frames = new Frames();
         open(URI.create(base + shortSessionTicket), frames);
-        Thread.sleep(550);
-        pusher.push();
         assertThat(frames.closed.poll(3, TimeUnit.SECONDS)).isEqualTo(1008);
+    }
+
+    @Test
+    void logoutClosesIdleSocketAndRejectsUnconsumedTicket() throws Exception {
+        String access = login();
+        String first = JSON.readTree(ticketRequest(access).body()).path("data").path("ticket").asText();
+        String spare = JSON.readTree(ticketRequest(access).body()).path("data").path("ticket").asText();
+        String base = "ws://127.0.0.1:" + port + "/ws/monitor?ticket=";
+        var frames = new Frames();
+        var connected = open(URI.create(base + first), frames);
+        assertThat(auth.logout(access)).isTrue();
+        assertRejected(403, () -> open(URI.create(base + spare), new Frames()));
+        assertThat(frames.closed.poll(4, TimeUnit.SECONDS)).isEqualTo(1008);
+        assertThat(connected.isInputClosed()).isTrue();
     }
 
     private HttpResponse<String> ticketRequest(String token) throws Exception {

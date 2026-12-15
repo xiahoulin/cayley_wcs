@@ -4,3 +4,11 @@ dist
 coverage
 *.log
 tests
+
+# Keep local settings and key material outside the image build.
+**/.env
+**/.env.*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx

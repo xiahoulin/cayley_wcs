@@ -5,6 +5,7 @@ import {
   monitorWsTicket, type ConnectionSnapshot, type SlotUsage, type Alarm,
 } from '../api/wcs'
 import {post} from '../api/client'
+import { monitorConnector } from '../api/monitorSocket'
 import {terminal,type Run} from '../program/model'
 import { auth } from '../store/auth'
 import { dashboardDevices, saveDashboardSelection, type DashboardDevice } from '../api/dashboard'
@@ -20,6 +21,7 @@ const devices = ref<DashboardDevice[]>([]), deviceError = ref(''), devicesFetche
 const editing = ref<DashboardDevice>(), selectedFields = ref<string[]>([]), saving = ref(false), editError = ref('')
 let devicesPending = false, devicesVersion = 0
 const wsConnected = ref(false)
+const openMonitor = monitorConnector(import.meta.env.VITE_BASE_API, import.meta.env.VITE_WCS_MONITOR_PATH)
 let timer: number | undefined
 let reconnectTimer: number | undefined
 let ws: WebSocket | undefined
@@ -178,7 +180,7 @@ function scheduleReconnect() {
 }
 
 async function connectWs() {
-  if (stopped || connecting || ws?.readyState === WebSocket.OPEN
+  if (!openMonitor || stopped || connecting || ws?.readyState === WebSocket.OPEN
     || ws?.readyState === WebSocket.CONNECTING || !auth.token) return
   connecting = true
   const session = ++epoch
@@ -186,10 +188,9 @@ async function connectWs() {
   wsOpenedAt = 0
   wsConnected.value = false
   try {
-    const ticket = await request(monitorWsTicket)
-    if (stopped || session !== epoch) return
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-    const socket = new WebSocket(`${proto}://${location.host}/ws/monitor?ticket=${encodeURIComponent(ticket.ticket)}`)
+    const socket = await openMonitor(() => request(monitorWsTicket), () => !stopped && session === epoch)
+    if (!socket) return
+    if (stopped || session !== epoch) { socket.close(); return }
     ws = socket
     let lastSeq = -1
     socket.onopen = () => {
@@ -246,7 +247,7 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <div class="dashboard-live"><span :class="['live-dot',wsConnected?'online':'']"></span><span>{{wsConnected?'实时数据已连接':'状态轮询中'}}</span><span class="spacer"/><span>连接槽 {{slots.used}} / {{slots.max}}</span></div>
+    <div class="dashboard-live"><span :class="['live-dot',wsConnected?'online':'']"></span><span>{{wsConnected?'实时数据已连接':'状态轮询中'}}</span><span v-if="!openMonitor" class="tag err">监控连接配置无效</span><span class="spacer"/><span>连接槽 {{slots.used}} / {{slots.max}}</span></div>
     <div class="cards">
       <div class="panel stat"><div class="stat-label">设备应用<DesignIcon name="dashboard/imgFrame14" /></div><div class="n">{{devices.length||conns.length}}</div></div>
       <div class="panel stat"><div class="stat-label">通信正常<DesignIcon name="dashboard/imgFrame15" /></div><div class="n" style="color:var(--ok)">{{normalCommunicationCount}}</div></div>

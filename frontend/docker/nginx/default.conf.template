@@ -1,3 +1,8 @@
+# Log normalized paths only. OIDC codes, WS tickets, credentials and referrers must stay out of access logs.
+log_format wcs_access escape=json
+    '{"time":"$time_iso8601","remote":"$remote_addr","method":"$request_method",'
+    '"path":"$uri","status":$status,"bytes":$body_bytes_sent,"seconds":$request_time}';
+
 upstream wcs_backend {
     zone wcs_backend 64k;
     resolver 127.0.0.11 valid=10s ipv6=off;
@@ -7,9 +12,15 @@ upstream wcs_backend {
 server {
     listen ${CAYLEYWCS_NGINX_PORT};
     server_name _;
+    access_log /var/log/nginx/access.log wcs_access;
     root /usr/share/nginx/html;
     index index.html;
     client_max_body_size 4m;
+
+    # SSO approvals and the signed IdP callback must stay off the public browser proxy.
+    location ~ ^/api/(?:wcs/)?auth/sso/(?:members|bind|disable|backchannel-logout)(?:/|$) {
+        return 404;
+    }
 
     # 后端 REST：/api/* 去掉前缀转发到后端根路径
     location /api/ {

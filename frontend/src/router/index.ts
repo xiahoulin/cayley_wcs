@@ -1,3 +1,4 @@
+import { callbackPending } from '../sso-callback.ts'
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { auth } from '../store/auth'
 
@@ -31,7 +32,7 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
-  if (to.path !== '/login' && !auth.isAuthed) {
+  if (to.path !== '/login' && (callbackPending() || !auth.isAuthed)) {
     return '/login'
   }
   return true

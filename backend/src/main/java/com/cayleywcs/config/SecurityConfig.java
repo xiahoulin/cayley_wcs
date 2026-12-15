@@ -3,6 +3,10 @@ package com.cayleywcs.config;
 import com.cayleywcs.openapi.ApplicationTokenFilter;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import com.cayleywcs.auth.JwtAuthenticationFilter;
+import com.cayleywcs.auth.JwksController;
+import com.cayleywcs.auth.SsoController;
+import com.cayleywcs.auth.BrowserAuthController;
+import org.springframework.http.HttpMethod;
 import java.util.Arrays;
 import java.util.List;
 import org.springframework.context.annotation.Bean;
@@ -36,6 +40,7 @@ public class SecurityConfig {
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .httpBasic(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
+                .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, authEx) -> {
                     // 未认证/令牌过期返回标准 401（带 ApiResponse JSON），而非默认 403
@@ -46,6 +51,9 @@ public class SecurityConfig {
                             "{\"isSuccess\":false,\"code\":401,\"errorMessage\":\"未认证或令牌已过期\",\"data\":null}");
                 }))
                 .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers(JwksController::isEndpoint, SsoController::publicEndpoint).permitAll()
+                        .requestMatchers(HttpMethod.POST, BrowserAuthController.LOGIN, BrowserAuthController.REFRESH,
+                                BrowserAuthController.LOGOUT).permitAll()
                         .requestMatchers(
                                 "/health",
                                 "/error",
@@ -83,7 +91,11 @@ public class SecurityConfig {
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
-        return source;
+        // V2 accepts only same-origin requests validated by BrowserSessions. Never grant cross-origin
+        // browser access to the cookie routes using the broader legacy CORS configuration.
+        return request -> BrowserAuthController.endpoint(request.getRequestURI())
+                || request.getRequestURI().startsWith("/auth/sso/")
+                ? null : source.getCorsConfiguration(request);
     }
 
     static List<String> parseAllowedOriginPatterns(String value) {

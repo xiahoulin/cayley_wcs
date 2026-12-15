@@ -2,17 +2,14 @@ package com.cayleywcs.telemetry.stream;
 
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -20,17 +17,15 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
- * 传感器轮次广播：每轮采集完成后把一个全量快照放进每个订阅者的有界队列，由单线程排空。
+ * 传感器轮次广播：每轮采集完成后把一个全量快照放进每个订阅者的有界队列，每个订阅串行复核并发送。
  * 不阻塞采集线程；队列满时丢最旧帧（监测数据下一轮覆盖，不补发）。
  */
 @Component
 public class SensorStreamBroadcaster {
-    private static final Logger log = LoggerFactory.getLogger(SensorStreamBroadcaster.class);
-
+    private static final long LEASE_NANOS = TimeUnit.MILLISECONDS.toNanos(2500);
     private final int queueSize;
     private final long heartbeatMs;
-    private final Map<Long, Subscriber> subscribers = new ConcurrentHashMap<>();
-    private final AtomicLong sequence = new AtomicLong();
+    private final Set<Subscriber> subscribers = ConcurrentHashMap.newKeySet();
 
     public SensorStreamBroadcaster(@Value("${cayleywcs.telemetry.stream.queue:8}") int queueSize,
                                    @Value("${cayleywcs.telemetry.stream.heartbeat-ms:15000}") long heartbeatMs) {
@@ -42,26 +37,32 @@ public class SensorStreamBroadcaster {
         final Set<Long> gateways;
         final SseEmitter emitter;
         final ArrayBlockingQueue<Map<String,Object>> frames;
+        final long expiresAt;
+        final Runnable authorize;
+        final AtomicBoolean busy = new AtomicBoolean();
+        volatile long lastCheck = System.nanoTime();
         volatile long lastWrite = System.currentTimeMillis();
-        volatile boolean closed;
 
-        Subscriber(Set<Long> gateways, SseEmitter emitter, int queueSize) {
-            this.gateways = gateways;
+        Subscriber(Set<Long> gateways, SseEmitter emitter, int queueSize, long expiresAt, Runnable authorize) {
+            this.gateways = Set.copyOf(gateways);
             this.emitter = emitter;
             this.frames = new ArrayBlockingQueue<>(queueSize);
+            this.expiresAt = expiresAt;
+            this.authorize = authorize;
+        }
+
+        boolean expired() {
+            return System.currentTimeMillis() >= expiresAt || System.nanoTime() - lastCheck >= LEASE_NANOS;
         }
     }
 
-    public SseEmitter subscribe(Set<Long> gatewayIds) {
-        SseEmitter emitter = new SseEmitter(0L);
-        Subscriber subscriber = new Subscriber(Set.copyOf(gatewayIds), emitter, queueSize);
-        long id = sequence.incrementAndGet();
-        subscribers.put(id, subscriber);
-        Runnable remove = () -> subscribers.remove(id);
+    public void subscribe(SseEmitter emitter, Set<Long> gatewayIds, long expiresAt, Runnable authorize) {
+        Subscriber subscriber = new Subscriber(gatewayIds, emitter, queueSize, expiresAt, authorize);
+        Runnable remove = () -> subscribers.remove(subscriber);
         emitter.onCompletion(remove);
         emitter.onTimeout(remove);
         emitter.onError(error -> remove.run());
-        return emitter;
+        subscribers.add(subscriber);
     }
 
     public int subscribers() { return subscribers.size(); }
@@ -71,8 +72,8 @@ public class SensorStreamBroadcaster {
         if (subscribers.isEmpty()) return;
         Map<String,Object> frame = frame(gatewayId, view);
         if (frame == null) return;
-        for (Subscriber subscriber : subscribers.values()) {
-            if (subscriber.closed || !subscriber.gateways.contains(gatewayId)) continue;
+        for (Subscriber subscriber : subscribers) {
+            if (!subscriber.gateways.contains(gatewayId)) continue;
             if (!subscriber.frames.offer(frame)) {
                 subscriber.frames.poll();
                 subscriber.frames.offer(frame);
@@ -83,33 +84,68 @@ public class SensorStreamBroadcaster {
     @Scheduled(fixedDelayString = "${cayleywcs.telemetry.stream.drain-ms:100}")
     public void flush() {
         long now = System.currentTimeMillis();
-        for (Subscriber subscriber : subscribers.values()) {
-            if (subscriber.closed) continue;
-            try {
-                Map<String,Object> frame;
-                while ((frame = subscriber.frames.poll()) != null) {
-                    subscriber.emitter.send(SseEmitter.event().name("cycle").data(frame, MediaType.APPLICATION_JSON));
-                    subscriber.lastWrite = System.currentTimeMillis();
-                }
-                if (now - subscriber.lastWrite >= heartbeatMs) {
-                    subscriber.emitter.send(SseEmitter.event().comment("heartbeat"));
-                    subscriber.lastWrite = now;
-                }
-            } catch (IOException | IllegalStateException ex) {
-                subscriber.closed = true;
-                try { subscriber.emitter.complete(); } catch (RuntimeException ignored) { }
-                log.debug("sensor stream subscriber closed: {}", ex.getMessage());
+        for (Subscriber subscriber : subscribers) {
+            if (!subscriber.frames.isEmpty() || now - subscriber.lastWrite >= heartbeatMs) {
+                dispatch(subscriber);
             }
+        }
+    }
+
+    /** The deadline clock keeps running even while a reader waits on the database or a slow client. */
+    @Scheduled(fixedRate = 500, scheduler = "monitorAuthScheduler")
+    public void enforceAuthorization() {
+        subscribers.forEach(this::dispatch);
+    }
+
+    private void dispatch(Subscriber sub) {
+        if (sub.expired()) {
+            disconnect(sub);
+        } else if (sub.busy.compareAndSet(false, true)) {
+            Thread.startVirtualThread(() -> {
+                try {
+                    do {
+                        // Only a check started after dequeue can authorize this frame.
+                        Map<String,Object> frame = sub.frames.poll();
+                        long started = System.nanoTime();
+                        sub.authorize.run();
+                        // A slow result must not renew an expired lease or release queued data after removal.
+                        if (sub.expired() || !subscribers.contains(sub)) {
+                            disconnect(sub);
+                            return;
+                        }
+                        sub.lastCheck = started;
+                        if (frame != null) {
+                            sub.emitter.send(SseEmitter.event().name("cycle").data(frame, MediaType.APPLICATION_JSON));
+                        } else if (System.currentTimeMillis() - sub.lastWrite >= heartbeatMs) {
+                            sub.emitter.send(SseEmitter.event().comment("heartbeat"));
+                        } else {
+                            return;
+                        }
+                        sub.lastWrite = System.currentTimeMillis();
+                    } while (!sub.frames.isEmpty() && subscribers.contains(sub));
+                } catch (IOException disconnected) {
+                    // The servlet container completes a failed write. Do not flush a broken socket twice.
+                    subscribers.remove(sub);
+                } catch (RuntimeException failure) {
+                    disconnect(sub);
+                } finally {
+                    sub.busy.set(false);
+                }
+            });
+        }
+    }
+
+    private void disconnect(Subscriber sub) {
+        if (subscribers.remove(sub)) {
+            Thread.startVirtualThread(() -> {
+                try { sub.emitter.complete(); } catch (RuntimeException ignored) { }
+            });
         }
     }
 
     @PreDestroy
     public void close() {
-        subscribers.values().forEach(subscriber -> {
-            subscriber.closed = true;
-            try { subscriber.emitter.complete(); } catch (RuntimeException ignored) { }
-        });
-        subscribers.clear();
+        subscribers.forEach(this::disconnect);
     }
 
     private Map<String,Object> frame(long gatewayId, Map<String,Object> view) {

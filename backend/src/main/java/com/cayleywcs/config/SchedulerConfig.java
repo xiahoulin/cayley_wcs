@@ -23,6 +23,11 @@ public class SchedulerConfig {
         return scheduler("wcs-monitor-", 1);
     }
 
+    @Bean(name = "monitorAuthScheduler")
+    ThreadPoolTaskScheduler monitorAuthScheduler() {
+        return scheduler("wcs-monitor-auth-", 1);
+    }
+
     private static ThreadPoolTaskScheduler scheduler(String prefix, int size) {
         ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(size);

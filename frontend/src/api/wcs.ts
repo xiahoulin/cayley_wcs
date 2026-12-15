@@ -1,4 +1,5 @@
 import { post, type PageData } from './client'
+import type { UserActivity } from '../utils/userActivity'
 
 // ===== 类型 =====
 export interface Protocol {
@@ -198,9 +199,7 @@ export interface Alarm {
 }
 
 // ===== 认证 =====
-export function login(userName: string, password: string) {
-  return post<{ access_token: string; user_name: string }>('/login', { user_name: userName, password })
-}
+export { signIn as login, loginOptions, startSso, completeSso } from './client'
 
 // ===== 字典 =====
 export const dictItems = (typeCode: string) => post<DictItem[]>('/dict/item/list-by-type', { typeCode })
@@ -245,16 +244,16 @@ export const connectionWrite = (appId: number, payload: Record<string, unknown>)
 
 // ===== 上下位绑定授权 =====
 export const bindingAll = () => post<AppBinding[]>('/binding/all')
-export const bindingCreate = (b: AppBinding) => post<AppBinding>('/binding/create', b)
-export const bindingUpdate = (b: AppBinding) => post<AppBinding>('/binding/update', b)
+export const bindingCreate = (b: AppBinding, activity?: UserActivity) => post<AppBinding>('/binding/create', b, undefined, activity)
+export const bindingUpdate = (b: AppBinding, activity?: UserActivity) => post<AppBinding>('/binding/update', b, undefined, activity)
 export const bindingDelete = (id: number) => post<boolean>('/binding/delete', { id })
 export const bindingCheck = (upstream_app_id: number, downstream_app_id: number) =>
   post<BindingMatch>('/binding/check', { upstream_app_id, downstream_app_id })
 // 按应用授权：查/设 某上位侧应用可指挥的下位侧应用集合
 export const bindingGranted = (upstreamAppId: number) =>
   post<number[]>('/binding/granted', { upstreamAppId })
-export const bindingGrant = (upstreamAppId: number, downstreamAppIds: number[], scope = 'dispatch') =>
-  post<number[]>('/binding/grant', { upstreamAppId, downstreamAppIds, scope })
+export const bindingGrant = (upstreamAppId: number, downstreamAppIds: number[], scope = 'dispatch', activity?: UserActivity) =>
+  post<number[]>('/binding/grant', { upstreamAppId, downstreamAppIds, scope }, undefined, activity)
 
 // ===== 报警 =====
 export const alarmActive = (signal?: AbortSignal) => post<Alarm[]>('/alarm/active', {}, signal)

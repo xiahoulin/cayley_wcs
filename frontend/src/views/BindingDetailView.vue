@@ -2,6 +2,7 @@
 import TableFooter from '../components/TableFooter.vue'
 import {usePagination} from '../utils/pagination'
 import { confirmAction } from '../utils/confirm'
+import { captureUserActivity } from '../utils/userActivity'
 import { computed, onMounted, ref, watch } from 'vue'
 import BindingMatchDetails from '../components/BindingMatchDetails.vue'
 import {
@@ -79,10 +80,11 @@ async function save() {
   }
   try {
     saving.value = true
+    const activity = captureUserActivity()
     await checkMatch()
     if (!match.value?.compatible) { error.value = '请先修正请求与响应点位差异'; return }
-    if (editing.value.id) await bindingUpdate(editing.value)
-    else await bindingCreate(editing.value)
+    if (editing.value.id) await bindingUpdate(editing.value, activity)
+    else await bindingCreate(editing.value, activity)
     editing.value = null
     await load()
   } catch (e: any) {

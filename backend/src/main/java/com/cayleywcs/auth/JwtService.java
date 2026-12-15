@@ -1,7 +1,10 @@
 package com.cayleywcs.auth;
 
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -16,7 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 轻量 HS256 JWT，移植自 CayleyWMS（保持 Bearer 令牌契约一致）。
+ * WCS 管理员令牌。签名切换不改变 Redis 会话标识或账号版本摘要。
  */
 @Service
 public class JwtService {
@@ -24,28 +27,73 @@ public class JwtService {
     private static final Base64.Decoder BASE64_URL_DECODER = Base64.getUrlDecoder();
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
+    private final BusinessJwtKeys keys;
     private final byte[] secret;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final boolean legacyKeyAllowed;
+    @Value("${cayleywcs.auth.legacy-access-until:0}")
+    private long legacyAccessUntil;
+    private final ObjectMapper objectMapper = new ObjectMapper()
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
 
-    public JwtService(@Value("${cayleywcs.auth.jwt-secret}") String secret) {
+    public JwtService(String secret) {
+        this(secret, BusinessJwtKeys.legacy("wcs"));
+    }
+
+    @Autowired
+    public JwtService(@Value("${cayleywcs.auth.jwt-secret}") String secret, BusinessJwtKeys keys) {
+        this.keys = keys;
         this.secret = secret.getBytes(StandardCharsets.UTF_8);
+        this.legacyKeyAllowed = validIdentitySecret(secret);
+        if (keys.available() && !legacyKeyAllowed) {
+            throw new IllegalStateException("A dedicated WCS identity secret is required for RSA migration");
+        }
     }
 
-    public String generateToken(LoginUserRow user, int expireMinutes) {
-        return generateToken(new JwtUser(
-                user.getUserId(),
-                user.getUserNum(),
-                user.getUserName(),
-                user.getUserRole(),
-                user.getTenantId(),
-                user.getUserroleId()
-        ), expireMinutes);
+    static boolean validIdentitySecret(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length >= 32 && !value.contains("change-me") && !value.isBlank();
     }
 
+    /** Legacy token fixture for compatibility tests. Production issuance requires a session. */
+    @Deprecated
     public String generateToken(JwtUser user, int expireMinutes) {
+        if (keys.signsRsa() || !legacyKeyAllowed || legacyAccessUntil <= Instant.now().getEpochSecond()) {
+            throw new IllegalStateException("Legacy WCS JWT issuance disabled");
+        }
+        return buildToken(user, expireMinutes, null);
+    }
+
+    String issue(JwtUser user, int expireMinutes, String sid) {
+        if (!isClassic(sid)) throw new IllegalArgumentException("Invalid sid");
+        return buildToken(user, expireMinutes, sid);
+    }
+
+    static boolean isClassic(String sid) {
+        return sid != null && sid.matches("[A-Za-z0-9_-]{64}");
+    }
+
+    String issueBrowser(JwtUser user, String sid) {
+        if (!BrowserSessions.isBrowser(sid)) throw new IllegalArgumentException("Invalid browser sid");
+        return buildToken(user, 15, sid);
+    }
+
+    String identityTag(LoginUserRow row) {
+        return identityTag(row, 0);
+    }
+
+    // The session and its WS grants already carry this HMAC. Bind the local policy
+    // generation without changing any wire format or the epoch-zero/SSO digest.
+    String identityTag(LoginUserRow row, long localEpoch) {
+        if (localEpoch < 0) throw new IllegalArgumentException("Invalid local login epoch");
+        String domain = localEpoch == 0 ? "wcs-auth-v2:" : "wcs-auth-v2:local:" + localEpoch + ":";
+        return BASE64_URL_ENCODER.encodeToString(hmac(domain + row.getUserRevision()
+                + ":" + row.getRoleRevision() + ":" + row.getAuthString()));
+    }
+
+    private String buildToken(JwtUser user, int expireMinutes, String sid) {
         long now = Instant.now().getEpochSecond();
         Map<String, Object> claims = new LinkedHashMap<>();
-        claims.put("sub", user.userId());
+        if (sid != null) claims.put("sid", sid);
         claims.put("user_num", user.userNum());
         claims.put("user_name", user.userName());
         claims.put("user_role", user.userRole());
@@ -53,6 +101,17 @@ public class JwtService {
         claims.put("userrole_id", user.userroleId());
         claims.put("iat", now);
         claims.put("exp", now + expireMinutes * 60L);
+        if (keys.signsRsa()) {
+            claims.put("user_id", user.userId());
+            return keys.sign(claims);
+        }
+        claims.put("sub", user.userId());
+        if (sid != null) {
+            claims.put("iss", "cayley-wcs");
+            claims.put("aud", "wcs-admin");
+            claims.put("token_use", "access");
+            claims.put("jti", java.util.UUID.randomUUID().toString());
+        }
         return sign(claims);
     }
 
@@ -69,38 +128,56 @@ public class JwtService {
     /** WS 短期握手票据需沿用原 JWT 到期时刻，不能让长连接越过授权有效期。 */
     public Optional<TokenSession> parseSession(String token) {
         try {
-            String[] parts = token.split("\\.");
-            if (parts.length != 3) {
+            if (token == null || token.length() > 8192) return Optional.empty();
+            long now = Instant.now().getEpochSecond();
+            // Select one verifier. An invalid RSA signature must never reach the legacy verifier.
+            boolean hs = keys.isHs(token);
+            Map<String, Object> claims = hs ? verifyHs(token, now) : keys.verify(token, now, false);
+            if (claims == null) return Optional.empty();
+
+            long issued = positive(claims.get("iat"));
+            long exp = positive(claims.get("exp"));
+            if (issued > now || exp <= now) return Optional.empty();
+            String sid = (String) claims.get("sid");
+            if (sid == null) {
+                if (!hs || !legacyKeyAllowed || legacyAccessUntil <= now || claims.containsKey("sid")
+                        || claims.containsKey("iss") || claims.containsKey("aud")
+                        || claims.containsKey("token_use") || claims.containsKey("jti")) return Optional.empty();
+                exp = Math.min(exp, legacyAccessUntil);
+            } else if (!(isClassic(sid) || BrowserSessions.isBrowser(sid)) || !"cayley-wcs".equals(claims.get("iss"))
+                    || !"wcs-admin".equals(claims.get("aud")) || !"access".equals(claims.get("token_use"))
+                    || !(claims.get("jti") instanceof String jti) || jti.isBlank()
+                    || BrowserSessions.isBrowser(sid) && exp - issued != 900L) {
                 return Optional.empty();
             }
-            String signingInput = parts[0] + "." + parts[1];
-            String expectedSignature = BASE64_URL_ENCODER.encodeToString(hmac(signingInput));
-            if (!constantTimeEquals(expectedSignature, parts[2])) {
-                return Optional.empty();
-            }
-            Map<String, Object> claims = objectMapper.readValue(
-                    BASE64_URL_DECODER.decode(parts[1]),
-                    new TypeReference<>() {
-                    });
-            Number exp = (Number) claims.get("exp");
-            if (exp == null || exp.longValue() < Instant.now().getEpochSecond()) {
-                return Optional.empty();
-            }
-            JwtUser user = new JwtUser(
-                    asLong(claims.get("sub")),
-                    (String) claims.get("user_num"),
-                    (String) claims.get("user_name"),
-                    (String) claims.get("user_role"),
-                    asLong(claims.get("tenant_id")),
-                    asLong(claims.get("userrole_id"))
-            );
-            return Optional.of(new TokenSession(user, exp.longValue() * 1000L));
+            if (!(claims.get("user_num") instanceof String number)
+                    || !(claims.get("user_name") instanceof String name)
+                    || !(claims.get("user_role") instanceof String role)) return Optional.empty();
+            JwtUser user = new JwtUser(positive(claims.get(hs ? "sub" : "user_id")), number, name, role,
+                    positive(claims.get("tenant_id")), positive(claims.get("userrole_id")));
+            // Delegated monitor grants must expire before HS verification is disabled.
+            long effectiveExpiry = hs ? keys.hsExpiry(exp) : exp;
+            return Optional.of(new TokenSession(user, Math.multiplyExact(effectiveExpiry, 1000L), sid, !hs));
         } catch (Exception ex) {
             return Optional.empty();
         }
     }
 
-    public record TokenSession(JwtUser user, long expiresAtMillis) {
+    private Map<String, Object> verifyHs(String token, long now) throws Exception {
+        if (!keys.acceptsHs(now)) return null;
+        String[] parts = token.split("\\.", -1);
+        String expected = BASE64_URL_ENCODER.encodeToString(hmac(parts[0] + "." + parts[1]));
+        if (!constantTimeEquals(expected, parts[2])) return null;
+        Map<String, Object> header = objectMapper.readValue(BASE64_URL_DECODER.decode(parts[0]), new TypeReference<>() {});
+        if (!"JWT".equals(header.get("typ"))) return null;
+        Map<String, Object> claims = objectMapper.readValue(BASE64_URL_DECODER.decode(parts[1]), new TypeReference<>() {});
+        return claims.containsKey("user_id") ? null : claims;
+    }
+
+    public record TokenSession(JwtUser user, long expiresAtMillis, String sid, boolean rsaSigned) { }
+
+    boolean acceptsDelegation(boolean rsaSigned) {
+        return rsaSigned ? keys.available() : keys.acceptsHs(Instant.now().getEpochSecond());
     }
 
     private String sign(Map<String, Object> claims) {
@@ -138,7 +215,10 @@ public class JwtService {
         return result == 0;
     }
 
-    private static Long asLong(Object value) {
-        return value instanceof Number number ? number.longValue() : Long.valueOf(String.valueOf(value));
+    private static long positive(Object value) {
+        if (!(value instanceof Integer || value instanceof Long) || ((Number) value).longValue() <= 0) {
+            throw new IllegalArgumentException("Invalid WCS numeric claim");
+        }
+        return ((Number) value).longValue();
     }
 }

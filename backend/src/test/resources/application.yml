@@ -27,6 +27,8 @@ cayleywcs:
     storage-tick-ms: 3600000
   auth:
     jwt-secret: test-cayleywcs-secret-with-enough-length
+    # Standalone signed fixtures in existing integration tests have no Redis session.
+    legacy-access-until: 4102444800
     access-token-minutes: 120
     refresh-token-minutes: 1440
   task:

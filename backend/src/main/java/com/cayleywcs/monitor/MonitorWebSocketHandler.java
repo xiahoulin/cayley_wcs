@@ -1,29 +1,55 @@
 package com.cayleywcs.monitor;
 
-import java.io.IOException;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.cayleywcs.auth.AuthService;
+import com.cayleywcs.auth.AuthService.SessionGrant;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
-/** 实时监控 WebSocket：维护订阅会话，向所有客户端广播设备状态/报警快照。 */
+import java.io.IOException;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
+
+/** Monitor authorization runs independently of frame production, including on idle connections. */
 @Component
 public class MonitorWebSocketHandler extends TextWebSocketHandler {
-    private static final Logger log = LoggerFactory.getLogger(MonitorWebSocketHandler.class);
-    private final Set<WebSocketSession> sessions = ConcurrentHashMap.newKeySet();
+    private static final long LEASE_NANOS = TimeUnit.MILLISECONDS.toNanos(2500);
+    private final ConcurrentHashMap<WebSocketSession, Subscription> sessions = new ConcurrentHashMap<>();
+    private final AuthService auth;
+
+    private static final class Subscription {
+        final SessionGrant grant;
+        final AtomicBoolean checking = new AtomicBoolean();
+        volatile long checkedAt = System.nanoTime();
+
+        Subscription(SessionGrant grant) {
+            this.grant = grant;
+        }
+
+        boolean expired() {
+            return grant.expiresAtMillis() <= System.currentTimeMillis()
+                    || System.nanoTime() - checkedAt >= LEASE_NANOS;
+        }
+    }
+
+    public MonitorWebSocketHandler(AuthService auth) {
+        this.auth = auth;
+    }
 
     @Override
-    public void afterConnectionEstablished(WebSocketSession session) throws Exception {
-        if (expired(session)) {
+    public void afterConnectionEstablished(WebSocketSession session) throws IOException {
+        Object attr = session.getAttributes().get(MonitorWsHandshakeInterceptor.GRANT);
+        if (!(attr instanceof SessionGrant grant) || grant.expiresAtMillis() <= System.currentTimeMillis()) {
             session.close(CloseStatus.POLICY_VIOLATION);
             return;
         }
-        sessions.add(session);
+        sessions.put(session, new Subscription(grant));
     }
 
     @Override
@@ -31,39 +57,66 @@ public class MonitorWebSocketHandler extends TextWebSocketHandler {
         sessions.remove(session);
     }
 
-    public void broadcast(String json) {
-        TextMessage message = new TextMessage(json);
-        for (WebSocketSession session : sessions) {
+    /** Never perform blocking database, Redis or socket I/O on the deadline scheduler. */
+    @Scheduled(fixedRate = 500, scheduler = "monitorAuthScheduler")
+    public void enforceAuthorization() {
+        sessions.forEach((session, sub) -> {
             if (!session.isOpen()) {
-                sessions.remove(session);
-                continue;
+                sessions.remove(session, sub);
+            } else if (sub.expired()) {
+                disconnect(session, sub);
+            } else if (sub.checking.compareAndSet(false, true)) {
+                Thread.startVirtualThread(() -> {
+                    long started = System.nanoTime();
+                    try {
+                        // A slow read cannot renew an expired lease or extend it by its own latency.
+                        if (!auth.accepts(sub.grant) || sub.expired()) disconnect(session, sub);
+                        else sub.checkedAt = started;
+                    } catch (RuntimeException ex) {
+                        disconnect(session, sub);
+                    } finally {
+                        sub.checking.set(false);
+                    }
+                });
             }
-            if (expired(session)) {
-                sessions.remove(session);
+        });
+    }
+
+    private void disconnect(WebSocketSession session, Subscription sub) {
+        if (sessions.remove(session, sub)) {
+            Thread.startVirtualThread(() -> {
                 try {
                     session.close(CloseStatus.POLICY_VIOLATION);
-                } catch (IOException ex) {
-                    log.debug("ws expiry close failed: {}", ex.getMessage());
+                } catch (IOException | RuntimeException ignored) {
+                    // Already removed from all broadcasts. Transport exceptions may contain the ticket URL.
                 }
-                continue;
-            }
-            try {
-                synchronized (session) {
-                    session.sendMessage(message);
-                }
-            } catch (IOException ex) {
-                log.debug("ws send failed: {}", ex.getMessage());
-                sessions.remove(session);
-            }
+            });
         }
+    }
+
+    Set<Long> tenants() {
+        return sessions.values().stream().map(s -> s.grant.user().tenantId()).collect(Collectors.toSet());
+    }
+
+    void broadcast(long tenant, String json) {
+        TextMessage message = new TextMessage(json);
+        sessions.forEach((session, sub) -> {
+            if (sub.grant.user().tenantId() != tenant) return;
+            try {
+                if (sub.expired() || !auth.accepts(sub.grant)) {
+                    disconnect(session, sub);
+                    return;
+                }
+                synchronized (session) {
+                    if (sessions.get(session) == sub && !sub.expired() && session.isOpen()) session.sendMessage(message);
+                }
+            } catch (RuntimeException | IOException ex) {
+                disconnect(session, sub);
+            }
+        });
     }
 
     public int sessionCount() {
         return sessions.size();
-    }
-
-    private static boolean expired(WebSocketSession session) {
-        Object until = session.getAttributes().get(MonitorWsHandshakeInterceptor.AUTHORIZED_UNTIL);
-        return !(until instanceof Long time) || time <= System.currentTimeMillis();
     }
 }

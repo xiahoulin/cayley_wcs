@@ -57,6 +57,23 @@ services:
       CAYLEYWCS_REDIS_PORT: 6379
       CAYLEYWCS_BACKEND_PORT: ${CAYLEYWCS_BACKEND_INTERNAL_PORT:-20021}
       CAYLEYWCS_JWT_SECRET: ${CAYLEYWCS_JWT_SECRET:-local-cayleywcs-development-secret-change-me}
+      CAYLEYWCS_JWT_MODE: "${CAYLEYWCS_JWT_MODE-HS256}"
+      CAYLEYWCS_JWT_KEY_DIR: "${CAYLEYWCS_JWT_KEY_DIR:+/run/cayleywcs-jwt}"
+      CAYLEYWCS_JWT_KID: "${CAYLEYWCS_JWT_KID:-}"
+      CAYLEYWCS_JWT_HS_ACCEPT_UNTIL: "${CAYLEYWCS_JWT_HS_ACCEPT_UNTIL:-0}"
+      CAYLEYWCS_AUTH_LEGACY_ACCESS_UNTIL: "${CAYLEYWCS_AUTH_LEGACY_ACCESS_UNTIL:-0}"
+      # Preserve absent vs empty values. The backend owns the v1 defaults.
+      AUTH_MODE:
+      AUTH_POLICY_VERSION:
+      AUTH_REAUTH_VERSION: "${AUTH_REAUTH_VERSION-0}"
+      KEYCLOAK_ISSUER_URI: "${KEYCLOAK_ISSUER_URI:-}"
+      KEYCLOAK_CLIENT_ID: "${KEYCLOAK_CLIENT_ID:-}"
+      KEYCLOAK_REDIRECT_URI: "${KEYCLOAK_REDIRECT_URI:-}"
+      KEYCLOAK_TENANT_ID: "${KEYCLOAK_TENANT_ID-1}"
+      # Preserve old explicit overrides for startup conflict checking. No implicit false.
+      CAYLEYWCS_KEYCLOAK_ENABLED:
+      CAYLEYWCS_KEYCLOAK_ISSUER_URI:
+      CAYLEYWCS_BROWSER_ORIGIN: "${CAYLEYWCS_BROWSER_ORIGIN:-}"
       CAYLEYWCS_ALLOWED_ORIGIN_PATTERNS: ${CAYLEYWCS_ALLOWED_ORIGIN_PATTERNS:-http://127.0.0.1:*,http://localhost:*}
       # 容器内 profile：默认含 simulator，使内置 Milo OPC UA 仿真器随后端启动（与后端同进程，经 127.0.0.1:4840 自连）。
       # 生产对接真实 PLC 时置空：CAYLEYWCS_BACKEND_PROFILES=""
@@ -65,6 +82,13 @@ services:
       - "${CAYLEYWCS_BACKEND_PORT:-20021}:${CAYLEYWCS_BACKEND_INTERNAL_PORT:-20021}"
     volumes:
       - cayleywcs-program-data:/root/wcsdata/agv-script
+      # With no key directory configured the backend receives an empty path and loads no PEMs.
+      - type: bind
+        source: "${CAYLEYWCS_JWT_KEY_DIR:-./deploy/jwt-disabled}"
+        target: /run/cayleywcs-jwt
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       postgres:
         condition: service_healthy
@@ -87,6 +111,10 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_BROWSER_SESSION_V2: "${VITE_BROWSER_SESSION_V2:-false}"
+        VITE_BASE_API: "${VITE_BASE_API:-/api}"
+        VITE_WCS_MONITOR_PATH: "${VITE_WCS_MONITOR_PATH:-/ws/monitor}"
     container_name: cayleywcs-frontend
     restart: unless-stopped
     environment:

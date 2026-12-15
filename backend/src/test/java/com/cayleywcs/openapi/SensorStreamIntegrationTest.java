@@ -3,6 +3,7 @@ package com.cayleywcs.openapi;
 import static org.assertj.core.api.Assertions.assertThat;
 import com.cayleywcs.application.ApplicationService;
 import com.cayleywcs.application.entity.ApplicationEntity;
+import com.cayleywcs.common.support.CryptoSupport;
 import com.cayleywcs.telemetry.stream.SensorStreamBroadcaster;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,6 +70,82 @@ class SensorStreamIntegrationTest {
         jdbc.update("delete from wcs_sensor_gateway where id=?", gatewayId);
         jdbc.update("delete from wcs_application where id in (?,?)", sharedApp, agvApp);
         reader.shutdownNow();
+    }
+
+    @Test
+    void idleStreamExpiresAtTheOriginalDeadlineEvenWithAnotherValidToken() throws Exception {
+        var app = wms();
+        String first = token(app);
+        String second = token(app);
+        // Shorten just this fixture before the handshake. Never alter the row on the open stream.
+        long end = Instant.now().getEpochSecond() + 3;
+        assertThat(jdbc.update("update wcs_open_token set expires_at=? where token_hash=?",
+                end, CryptoSupport.sha256Hex(first))).isOne();
+        try (var in = ready(app, first)) {
+            expectClosed(in);
+            assertThat(System.currentTimeMillis()).isBetween(end * 1000, end * 1000 + 3000);
+        }
+        try (var other = ready(app, second)) {
+            broadcaster.publish(gatewayId, cycle());
+            assertThat(next(other)).contains("cycle");
+        }
+    }
+
+    @Test
+    void deletingOneTokenOnlyClosesItsOwnIdleSubscription() throws Exception {
+        var app = wms();
+        String first = token(app);
+        try (var in = ready(app, first); var other = ready(app, token(app))) {
+            assertThat(jdbc.update("delete from wcs_open_token where token_hash=?", CryptoSupport.sha256Hex(first))).isOne();
+            expectClosed(in);
+            broadcaster.publish(gatewayId, cycle());
+            assertThat(next(other)).contains("cycle");
+        }
+    }
+
+    @Test
+    void disabledApplicationAndRotatedCredentialsCloseWithoutPublishing() throws Exception {
+        var app = wms();
+        for (String change : List.of("enabled=false", "app_key='stream-rotated-key'", "app_secret='stream-rotated-secret'")) {
+            try (var in = ready(app, token(app))) {
+                jdbc.update("update wcs_application set " + change + " where id=?", app.getId());
+                expectClosed(in);
+            } finally {
+                jdbc.update("update wcs_application set enabled=true,app_key=?,app_secret=? where id=?",
+                        app.getApp_key(), app.getApp_secret(), app.getId());
+            }
+        }
+    }
+
+    @Test
+    void lostReadPermissionClosesBeforeAnotherCycleCanLeave() throws Exception {
+        var app = wms();
+        String binding = "update wcs_app_binding set enabled=? where upstream_app_id=? and downstream_app_id=? and tenant_id=1";
+        try (var in = ready(app, token(app))) {
+            assertThat(jdbc.update(binding, false, app.getId(), sharedApp)).isOne();
+            broadcaster.publish(gatewayId, cycle());
+            expectClosed(in);
+        } finally {
+            jdbc.update(binding, true, app.getId(), sharedApp);
+        }
+    }
+
+    private BufferedReader ready(ApplicationEntity app, String token) throws Exception {
+        var in = open(app, token);
+        assertThat(next(in)).contains("ready");
+        String data = next(in);
+        assertThat(JSON.readTree(data.substring(5)).path("gateways").findValuesAsText("gatewayId"))
+                .contains(Long.toString(gatewayId));
+        assertThat(next(in)).isEmpty();
+        return in;
+    }
+
+    private String next(BufferedReader in) throws Exception {
+        return reader.submit(() -> in.readLine()).get(6, TimeUnit.SECONDS);
+    }
+
+    private void expectClosed(BufferedReader in) throws Exception {
+        assertThat(next(in)).as("closed without sending cycle, heartbeat or credentials").isNull();
     }
 
     @Test
@@ -136,6 +214,7 @@ class SensorStreamIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         HttpResponse<java.io.InputStream> response = HTTP.send(request, HttpResponse.BodyHandlers.ofInputStream());
         assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.headers().firstValue("X-Accel-Buffering")).contains("no");
         return new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8));
     }
 

@@ -6,6 +6,7 @@ import {confirmAction} from '../utils/confirm'
 import {useRoute} from 'vue-router'
 import {taskEditorKey} from '../program/taskEditor'
 import {post} from '../api/client'
+import {captureUserActivity} from '../utils/userActivity'
 import {parsePointObject} from '../utils/pointJson'
 import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type CallingApplication,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
 import {stationInput,stationInputText} from '../program/stationInput'
@@ -156,10 +157,11 @@ async function save(){
     if(selectedInTree.value)applyDraft(true);validateRepeats(program.value.definition.nodes)
     busy.value=true
     const writable = directoryWritable.value ? localDirectory.value : null
+    const activity = captureUserActivity()
     localDirectory.value = writable ?? await selectLocalDirectory(pickLocalDirectory)
     directoryWritable.value = true
     const selectedId=selected.value.id
-    program.value=await post<Program>('/program/save',{...program.value,storage:'local'});runtimeSaved=true
+    program.value=await post<Program>('/program/save',{...program.value,storage:'local'},undefined,activity);runtimeSaved=true
     // The response replaces the tree even when a later local file write fails.
     select(rows.value.find(r=>r.node.id===selectedId)?.node||root.value)
     localStorage.setItem('wcs.program.selected',program.value.id)
@@ -271,9 +273,10 @@ async function showSource(){try{if(dirty.value||!program.value.id)throw new Erro
 async function exportProject(){try{const data=await post<{name:string;content:string}>('/program/export',{programId:program.value.id});const bytes=Uint8Array.from(atob(data.content),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));const a=document.createElement('a');a.href=url;a.download=data.name;a.click();URL.revokeObjectURL(url)}catch(e){fail(e)}}
 async function importProject(event:Event){const input=event.target as HTMLInputElement,files=[...(input.files||[])];if(!files.length)return
   try{error.value='';if(dirty.value&&!await confirmAction('放弃当前未保存修改并导入工程？'))return;busy.value=true;let body:Record<string,unknown>={directory:program.value.directory||''}
+    const activity=captureUserActivity()
     if(files.length===1&&files[0]!.name.toLowerCase().endsWith('.zip')){body.archive=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]||'');reader.onerror=reject;reader.readAsDataURL(files[0]!)})}
     else body.files=await Promise.all(files.map(async f=>({path:f.webkitRelativePath||f.name,content:await f.text()})))
-    const imported=await post<Program>('/program/import',body);dirty.value=false;await load();await choose(imported.id);notice.value={text:'工程导入完成，步骤已显示在左侧程序树',tone:'notice'};importDialog.value=false
+    const imported=await post<Program>('/program/import',body,undefined,activity);dirty.value=false;await load();await choose(imported.id);notice.value={text:'工程导入完成，步骤已显示在左侧程序树',tone:'notice'};importDialog.value=false
   }catch(e){fail(e)}finally{busy.value=false;input.value=''}
 }
 const projectDialog=ref(false),importDialog=ref(false),mappingDialog=ref(false)

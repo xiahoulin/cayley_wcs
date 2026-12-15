@@ -54,11 +54,43 @@ public class ApplicationTokenService {
     }
 
     public ApplicationEntity validate(String appId, String appKey, String token) {
+        TokenRow row = activeToken(tokenDigest(token));
+        return validateOwner(appId, applications.getByAppKey(appKey), row);
+    }
+
+    // Capability bound to one token row, not to a web user or to any subsequent token.
+    // It contains no app key, app secret, bearer or other exchangeable credential.
+    record StreamGrant(String tokenHash, String keyHash, TokenRow original) {
+        Long appId() { return original.appId(); }
+        Long tenantId() { return original.tenantId(); }
+        long expiresAtMillis() { return Math.multiplyExact(original.expiresAt(), 1000L); }
+        @Override public String toString() { return "StreamGrant[redacted]"; }
+    }
+
+    StreamGrant streamGrant(String appId, String appKey, String token) {
+        String digest = tokenDigest(token);
+        TokenRow row = activeToken(digest);
+        ApplicationEntity app = validateOwner(appId, applications.getByAppKey(appKey), row);
+        return new StreamGrant(digest, hash(app.getApp_key()), row);
+    }
+
+    void requireActive(StreamGrant grant) {
+        TokenRow row = activeToken(grant.tokenHash());
+        if (!row.equals(grant.original())) throw new WcsException(ErrorCode.OPEN_TOKEN_REVOKED);
+        ApplicationEntity app = validateOwner(String.valueOf(grant.appId()), applications.getById(grant.appId()), row);
+        if (!equal(hash(app.getApp_key()), grant.keyHash())) throw new WcsException(ErrorCode.OPEN_TOKEN_REVOKED);
+    }
+
+    private static String tokenDigest(String token) {
         if (token == null || token.isBlank()) {
             throw new WcsException(ErrorCode.OPEN_TOKEN_MISSING, "access_token 必传");
         }
+        return hash(token);
+    }
+
+    private TokenRow activeToken(String digest) {
         List<TokenRow> rows = jdbc.query("select app_id,tenant_id,credential_hash,expires_at from wcs_open_token where token_hash=?",
-                (rs, n) -> new TokenRow(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4)), hash(token));
+                (rs, n) -> new TokenRow(rs.getLong(1), rs.getLong(2), rs.getString(3), rs.getLong(4)), digest);
         if (rows.isEmpty()) {
             throw new WcsException(ErrorCode.OPEN_TOKEN_INVALID, "access_token 无效");
         }
@@ -66,7 +98,10 @@ public class ApplicationTokenService {
         if (row.expiresAt() <= Instant.now().getEpochSecond()) {
             throw new WcsException(ErrorCode.OPEN_TOKEN_EXPIRED, "access_token 已过期");
         }
-        ApplicationEntity app = applications.getByAppKey(appKey);
+        return row;
+    }
+
+    private static ApplicationEntity validateOwner(String appId, ApplicationEntity app, TokenRow row) {
         if (app == null || !String.valueOf(row.appId()).equals(appId) || !app.getId().equals(row.appId())) {
             throw new WcsException(ErrorCode.OPEN_TOKEN_MISMATCH, "令牌与应用不匹配");
         }

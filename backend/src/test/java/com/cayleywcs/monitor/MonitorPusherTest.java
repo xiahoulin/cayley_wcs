@@ -7,6 +7,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.cayleywcs.alarm.AlarmService;
+import com.cayleywcs.auth.AuthService;
+import com.cayleywcs.application.entity.ApplicationEntity;
+import com.cayleywcs.application.mapper.ApplicationMapper;
+import com.cayleywcs.connection.ConnectionManager;
+import com.cayleywcs.connection.ConnectionSnapshot;
+import org.springframework.context.annotation.Import;
 import com.cayleywcs.alarm.entity.AlarmEntity;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,13 +27,18 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
-@SpringBootTest
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:monitor_push;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH",
+        "cayleywcs.monitor.push-interval-ms=3600000"
+})
 @ActiveProfiles("test-flyway")
+@Import(MonitorSecurityFixture.class)
 class MonitorPusherTest {
     @Autowired private com.cayleywcs.protocol.ProtocolService fixtureProtocols;
     @Autowired private com.cayleywcs.application.mapper.ApplicationMapper fixtureApps;
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    @Autowired private AuthService auth;
     @Autowired private MonitorPusher pusher;
     @Autowired private MonitorWebSocketHandler handler;
     @Autowired private AlarmService alarms;
@@ -37,8 +48,9 @@ class MonitorPusherTest {
         List<String> frames = new CopyOnWriteArrayList<>();
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.isOpen()).thenReturn(true);
-        when(session.getAttributes()).thenReturn(Map.of(MonitorWsHandshakeInterceptor.AUTHORIZED_UNTIL,
-                System.currentTimeMillis() + 60_000));
+        var login = auth.login(MonitorSecurityFixture.LOGIN).orElseThrow();
+        when(session.getAttributes()).thenReturn(Map.of(MonitorWsHandshakeInterceptor.GRANT,
+                auth.grant(login.accessToken()).orElseThrow()));
         doAnswer(invocation -> {
             frames.add(((TextMessage) invocation.getArgument(0)).getPayload());
             return null;
@@ -67,6 +79,49 @@ class MonitorPusherTest {
         } finally {
             handler.afterConnectionClosed(session, CloseStatus.NORMAL);
         }
+    }
+
+    @Test
+    void mixedTenantFrameOnlyContainsTheAuthorizedConnectionsAndAlarms() throws Exception {
+        var manager = mock(ConnectionManager.class);
+        var alarms = mock(AlarmService.class);
+        var applications = mock(ApplicationMapper.class);
+        var own = new ApplicationEntity();
+        own.setId(31L);
+        own.setTenant_id(1L);
+        var other = new ApplicationEntity();
+        other.setId(42L);
+        other.setTenant_id(2L);
+        when(applications.selectList(any())).thenReturn(List.of(own, other));
+        when(manager.snapshots()).thenReturn(List.of(
+                new ConnectionSnapshot(31L, "A", "own", "lift", "sim", "RUNNING", 0, 0, Map.of()),
+                new ConnectionSnapshot(42L, "B", "other", "lift", "sim", "RUNNING", 0, 0, Map.of())));
+        when(manager.slotUsage()).thenReturn(new ConnectionManager.SlotUsage(8, 2));
+        AlarmEntity one = new AlarmEntity();
+        one.setId(311L);
+        one.setTenant_id(1L);
+        AlarmEntity two = new AlarmEntity();
+        two.setId(422L);
+        two.setTenant_id(2L);
+        when(alarms.listActive(null)).thenReturn(List.of(one, two));
+        var local = new MonitorWebSocketHandler(auth);
+        var session = mock(WebSocketSession.class);
+        var grant = auth.grant(auth.login(MonitorSecurityFixture.LOGIN).orElseThrow().accessToken()).orElseThrow();
+        when(session.isOpen()).thenReturn(true);
+        when(session.getAttributes()).thenReturn(Map.of(MonitorWsHandshakeInterceptor.GRANT, grant));
+        List<String> frames = new CopyOnWriteArrayList<>();
+        doAnswer(invocation -> {
+            frames.add(((TextMessage) invocation.getArgument(0)).getPayload());
+            return null;
+        }).when(session).sendMessage(any(TextMessage.class));
+        local.afterConnectionEstablished(session);
+        new MonitorPusher(manager, alarms, local, new tools.jackson.databind.ObjectMapper(), applications).push();
+        JsonNode frame = latest(frames);
+        assertThat(frame.path("connections").size()).isEqualTo(1);
+        assertThat(frame.at("/connections/0/appId").asLong()).isEqualTo(31L);
+        assertThat(frame.at("/slots/used").asInt()).isEqualTo(1);
+        assertThat(frame.path("alarms").size()).isEqualTo(1);
+        assertThat(frame.at("/alarms/0/id").asLong()).isEqualTo(311L);
     }
 
     private static JsonNode latest(List<String> frames) throws Exception {

@@ -27,6 +27,9 @@ public final class FirstInstallMain {
                 DatabaseV1.requireCurrentLineage(db, false);
             }
             flyway(database, installer, password).migrate();
+            try (var db = connect(database, installer, password)) {
+                DatabaseV1.requireLoginSchema(db);
+            }
             return;
         }
         if (args.length != 5) throw new IllegalArgumentException("Expected database, installer role, runtime role, administrator login and installation UUID");

@@ -21,6 +21,8 @@ spring:
     redis:
       host: ${CAYLEYWCS_REDIS_HOST:localhost}
       port: ${CAYLEYWCS_REDIS_PORT:6379}
+      timeout: ${CAYLEYWCS_REDIS_COMMAND_TIMEOUT_MS:2000}ms
+      connect-timeout: ${CAYLEYWCS_REDIS_CONNECT_TIMEOUT_MS:1000}ms
   flyway:
     enabled: true
     ignore-migration-patterns: []
@@ -41,6 +43,11 @@ mybatis-plus:
 cayleywcs:
   auth:
     jwt-secret: ${CAYLEYWCS_JWT_SECRET:local-cayleywcs-development-secret-change-me}
+    jwt-mode: ${CAYLEYWCS_JWT_MODE:HS256}
+    jwt-key-dir: ${CAYLEYWCS_JWT_KEY_DIR:}
+    jwt-kid: ${CAYLEYWCS_JWT_KID:}
+    jwt-hs-accept-until: ${CAYLEYWCS_JWT_HS_ACCEPT_UNTIL:0}
+    legacy-access-until: ${CAYLEYWCS_AUTH_LEGACY_ACCESS_UNTIL:0}
     access-token-minutes: ${CAYLEYWCS_ACCESS_TOKEN_MINUTES:120}
     refresh-token-minutes: ${CAYLEYWCS_REFRESH_TOKEN_MINUTES:1440}
   security:
@@ -73,6 +80,7 @@ cayleywcs:
     max-steps: ${CAYLEYWCS_PROGRAM_MAX_STEPS:100000}
   monitor:
     push-interval-ms: ${CAYLEYWCS_MONITOR_PUSH_INTERVAL_MS:1000}
+    ticket-ttl-ms: ${CAYLEYWCS_MONITOR_TICKET_TTL_MS:30000}
   webhook:
     # Webhook 外发（M13）：扫描/投递间隔、批量、退避、超时、SSRF host allowlist（逗号分隔，空=不限）
     scan-interval-ms: ${CAYLEYWCS_WEBHOOK_SCAN_INTERVAL_MS:3000}

@@ -8,6 +8,17 @@ public class LoginUserRow {
     private Long userroleId;
     private Long tenantId;
     private String authString;
+    private String userRevision;
+    private String roleRevision;
+
+    public String getUserRevision() { return userRevision; }
+    public void setUserRevision(String revision) { userRevision = revision; }
+    public String getRoleRevision() { return roleRevision; }
+    public void setRoleRevision(String revision) { roleRevision = revision; }
+
+    JwtUser identity() {
+        return new JwtUser(userId, userNum, userName, userRole, tenantId, userroleId);
+    }
 
     public Long getUserId() {
         return userId;
