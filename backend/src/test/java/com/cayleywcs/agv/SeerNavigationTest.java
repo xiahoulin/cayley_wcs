@@ -12,14 +12,20 @@ import org.springframework.mock.env.MockEnvironment;
 import static org.assertj.core.api.Assertions.*;
 
 class SeerNavigationTest {
-    @ParameterizedTest @CsvSource({"ok,accepted,true","reject,rejected,false","generic,rejected,false","missing,unknown,false","string,unknown,false","sequence,unknown,false","timeout,unknown,false"})
+    @ParameterizedTest @CsvSource({"ok,accepted,true","reject,rejected,false","generic,rejected,false","missing,accepted,true","missing-error,unknown,false","string,unknown,false","sequence,unknown,false","timeout,unknown,false"})
     void realTcpResponseIsStrictAndNeverRetried(String mode,String status,boolean success) {
         try(var sim=new SeerNavigationSimulator()) {
             sim.mode=mode;
-            var result=SeerNavigationSession.send(new DeviceEndpoints.Endpoint("127.0.0.1",sim.navigation.getLocalPort(),250,false),"中文站点");
+            var result=SeerNavigationSession.send(new DeviceEndpoints.Endpoint("127.0.0.1",sim.navigation.getLocalPort(),250,false),"中文站点","LM2",com.cayleywcs.adapter.ExecutionStop.Write::send);
             assertThat(result.sent()).isEqualTo(success);assertThat(result.status()).isEqualTo(status);
-            assertThat(sim.commands).containsExactly(Map.of("id","中文站点"));
+            assertThat(sim.commands).containsExactly(Map.of("id","中文站点","source_id","LM2"));
         }
+    }
+    @Test void startingStationComesFromFreshLocationOnly() {
+        assertThat(SeerNavigationSession.sourceId("LM2")).isEqualTo("LM2");
+        assertThat(SeerNavigationSession.sourceId("")).isEqualTo("SELF_POSITION");
+        for(Object bad:Arrays.asList(null," "," LM1",1,"SELF_POSITION"))
+            assertThatThrownBy(()->SeerNavigationSession.sourceId(bad)).isInstanceOf(RuntimeException.class);
     }
     @Test void newContractPreservesStatusAndOldContractStillPublishes() {
         ProtocolServiceImpl.validatePublication("tcp",SeerPointCatalog.points(1L));

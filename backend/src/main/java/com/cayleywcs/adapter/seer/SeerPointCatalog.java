@@ -31,7 +31,7 @@ public final class SeerPointCatalog {
         f(1004,"loc_method","定位方式代码","INT32",""),f(1004,"loc_state","定位状态代码","INT32",""),
         f(1004,"loc_notify","定位提示信息","STRING",""),f(1004,"in_forbidden_area","是否位于禁行区域","BOOL",""),
         f(1004,"similarity","定位匹配相似度","FLOAT64",""),f(1004,"update_reason","定位更新原因代码","INT32",""),
-        f(1004,"correction_errs","定位修正反馈","STRING",""),f(1004,"reliabilities","定位可靠性信息","STRING",""),
+        f(1004,"correction_errs","定位修正反馈","ARRAY<JSON>",""),f(1004,"reliabilities","定位可靠性信息","ARRAY<JSON>",""),
         f(1005,"vx","车体 X 方向速度","FLOAT64","m/s"),f(1005,"vy","车体 Y 方向速度","FLOAT64","m/s"),
         f(1005,"w","车体角速度","FLOAT64","rad/s"),f(1005,"is_stop","是否处于停止状态","BOOL",""),
         f(1005,"detect_skid","打滑检测标志","BOOL",""),f(1005,"steer","舵轮转向角","FLOAT64",""),
@@ -43,8 +43,8 @@ public final class SeerPointCatalog {
         f(1020,"task_status","导航任务状态","INT32",""),f(1020,"task_type","导航任务类型","INT32",""),
         f(1020,"running_status","导航运行状态代码","INT32",""),f(1020,"target_id","目标站点编号","STRING",""),
         f(1020,"target_label","目标站点名称","STRING",""),f(1020,"target_point","目标位置与朝向","ARRAY<FLOAT64>",""),
-        f(1020,"target_dist","距目标的剩余距离","FLOAT64",""),f(1020,"finished_path","已通过站点","ARRAY<STRING>",""),
-        f(1020,"unfinished_path","待通过站点","ARRAY<STRING>",""),f(1020,"containers","载具信息","STRING",""),
+        f(1020,"target_dist","距目标的剩余距离","FLOAT64","m"),f(1020,"finished_path","已通过站点","ARRAY<STRING>",""),
+        f(1020,"unfinished_path","待通过站点","ARRAY<STRING>",""),f(1020,"containers","载具信息","ARRAY<OBJECT>",""),
         f(1020,"move_status_info","运动状态说明","STRING",""));
     private static Field f(int api,String key,String label,String type,String unit) { return new Field(api,key,label,type,unit); }
     public static Field field(String name) { return FIELDS.stream().filter(f->f.name().equals(name)).findFirst().orElse(null); }

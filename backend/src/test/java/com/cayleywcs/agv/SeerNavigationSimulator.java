@@ -11,6 +11,7 @@ import java.util.concurrent.*;
 /** Loopback-only two-port SRC fixture. Records real 3051 bytes and never connects to field equipment. */
 final class SeerNavigationSimulator implements AutoCloseable {
     final ServerSocket state, navigation;
+    final List<String> expectedSources=new CopyOnWriteArrayList<>();
     final List<Map<String,Object>> commands=new CopyOnWriteArrayList<>();
     final List<Integer> controlApis=new CopyOnWriteArrayList<>();
     final List<Integer> cancellations=new CopyOnWriteArrayList<>();
@@ -74,6 +75,7 @@ final class SeerNavigationSimulator implements AutoCloseable {
                         reply=cancelError==0?Map.of():Map.of("ret_code",cancelError,"err_msg","拒绝取消导航");
                     } else {
                     if(api!=3051)return;
+                    expectedSources.add(currentStation.isEmpty()?"SELF_POSITION":currentStation);
                     commands.add(json.readValue(body,Map.class));
                     if(responseMode.equals("missing-station")) {
                         targetStation=String.valueOf(commands.getLast().get("id"));moving=false;taskStatus=5;
@@ -91,6 +93,7 @@ final class SeerNavigationSimulator implements AutoCloseable {
                     reply=switch(responseMode) {
                         case "reject","generic" -> Map.of("ret_code",60002,"err_msg","站点不存在");
                         case "missing" -> Map.of("err_msg","");
+                        case "missing-error" -> Map.of("err_msg","refused");
                         case "string" -> Map.of("ret_code","0");
                         default -> Map.of("ret_code",0);
                     };
@@ -104,7 +107,7 @@ final class SeerNavigationSimulator implements AutoCloseable {
                         case 1006 -> reportsObstacle?Map.of("ret_code",0,"blocked",blocked,"block_reason",blocked?1:0):Map.of("ret_code",0);
                         case 1012 -> Map.of("ret_code",0,"emergency",emergency,"driver_emc",false,"soft_emc",false,"electric",false);
                         case 1020 -> Map.of("ret_code",queryError,"err_msg",queryError==0?"":"query rejected","task_status",taskStatus==null?(moving?2:4):taskStatus,"task_type",3,"target_id",targetStation);
-                        case 1027 -> Map.of("ret_code",0,"jack_enable",true,"jack_speed",0,"jack_height",0,"jack_error_code",0,"jack_emc",false);
+                        case 1027 -> Map.of("ret_code",0,"jack_state",mode.equals("failed-lift")?255:3,"jack_enable",true,"jack_speed",0,"jack_height",0,"jack_error_code",0,"jack_emc",false);
                         case 1050 -> Map.of("ret_code",0,"fatals",List.of(),"errors",errorDetails!=null?List.of(errorDetails):errorCode==0?List.of():List.of(Map.of(String.valueOf(errorCode),1497698402)),"warnings",blocked?List.of(Map.of("54231",1497698402,"code",54231,"desc","robot is blocked","times",1)):List.of());
                         default -> throw new IOException("unexpected state API");
                     };

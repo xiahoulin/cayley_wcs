@@ -82,7 +82,7 @@ public final class SeerQuerySession implements AutoCloseable {
             JsonNode body = JSON.readTree(reader.read((int) length));
             if (body == null || !body.isObject()) throw new IOException("SEER response must be a JSON object");
             JsonNode ret = body.get("ret_code");
-            if (ret == null ? !allowMissingRetCode : !ret.isIntegralNumber() || !ret.canConvertToInt())
+            if (ret == null ? !allowMissingRetCode || body.has("err_msg") && (!body.get("err_msg").isTextual() || !body.get("err_msg").asText().isBlank()) : !ret.isIntegralNumber() || !ret.canConvertToInt())
                 throw new IOException("SEER ret_code missing or unsuccessful");
             if(ret==null || ret.intValue()==0) {
             for (String field : api == 1004 ? new String[]{"x","y","angle"} : api == 1005 ? new String[]{"vx","vy","w"} : api==1020?new String[]{"task_status"}:new String[0]) {

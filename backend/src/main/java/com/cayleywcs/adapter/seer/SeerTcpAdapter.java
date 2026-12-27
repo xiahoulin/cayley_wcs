@@ -87,13 +87,16 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
         return legacy!=null?legacy:field.api();
     }
     private Object value(ProtocolPointEntity point,Map<String,Object> packet) throws Exception {
-        if(Long.valueOf(4).equals(point.getTemplate_version()) && Set.of("ret_code","err_msg").contains(point.getField_name()))
-            return ((Map<?,?>)packet.get("payload")).get(point.getField_name());
+        if(Long.valueOf(4).equals(point.getTemplate_version()) && Set.of("ret_code","err_msg").contains(point.getField_name())) {
+            var payload=(Map<?,?>)packet.get("payload");
+            if ("ret_code".equals(point.getField_name()) && !payload.containsKey("ret_code")) return 0;
+            return payload.get(point.getField_name());
+        }
         var field=SeerPointCatalog.field(point.getField_name());
         if(field==null)return json.writeValueAsString(packet);
         Object raw=((Map<?,?>)packet.get("payload")).get(field.key());
         if(raw==null)return null;
-        if(field.type().equals("STRING") && !(raw instanceof String)) raw=json.writeValueAsString(raw);
+        if("STRING".equals(point.getLogical_type()) && !(raw instanceof String)) raw=json.writeValueAsString(raw);
         // Optional firmware fields can be absent or have an unsupported shape; never fabricate a value.
         try { return com.cayleywcs.protocol.contract.PointContractValidator.value(protocolType(),point,raw,4225); }
         catch(com.cayleywcs.common.exception.WcsException ex) { return null; }
@@ -101,7 +104,7 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
     @Override public void write(ProtocolPointEntity point, Object value) {
         throw new ProtocolException(4223, "仙工状态点位只读；导航须通过导航至站点专用操作下发");
     }
-    public void assertNavigationIdle() {
+    public String assertNavigationIdle() {
         try {
             requireConnected();
             var location=(Map<?,?>)session.query(1004).get("payload");
@@ -116,6 +119,7 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
                     || Math.abs(((Number)speed.get("vy")).doubleValue())>0.001
                     || Math.abs(((Number)speed.get("w")).doubleValue())>0.001)
                 throw new com.cayleywcs.common.exception.WcsException(409,"车辆正在执行任务或尚未停稳，禁止覆盖导航");
+            return SeerNavigationSession.sourceId(location.get("current_station"));
         } catch(java.io.IOException ex) { doDisconnect();throw failure("导航前状态确认",ex); }
     }
     @Override public ExecutionIdleFeedback executionIdle() {
@@ -184,6 +188,7 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
         } catch(java.io.IOException ex){throw failure("导航前障碍与急停状态采样",ex);}
     }
     private static boolean mechanismIdle(Map<?,?> jack) {
+        if(jack.get("jack_state") instanceof Number state && state.doubleValue()==255)return false;
         if(Boolean.FALSE.equals(jack.get("jack_enable")))return true;
         return jack.get("jack_speed") instanceof Number speed && Double.isFinite(speed.doubleValue()) && Math.abs(speed.doubleValue())<=0.0001
                 && jack.get("jack_error_code") instanceof Number code && code.doubleValue()==0 && Boolean.FALSE.equals(jack.get("jack_emc"));
@@ -212,12 +217,9 @@ public final class SeerTcpAdapter extends AbstractProtocolAdapter {
             return FaultFeedback.unknown("1050");
         }
     }
-    public SeerNavigationSession.Result navigate(String station) {
-        return navigate(station,ExecutionStop.Write::send);
-    }
-    public SeerNavigationSession.Result navigate(String station,ExecutionStop.Dispatch dispatch) {
+    public SeerNavigationSession.Result navigate(String station,String source,ExecutionStop.Dispatch dispatch) {
         requireConnected();
-        var result=SeerNavigationSession.send(SeerConnectionSettings.endpoint(context.application(),endpoints,true,context.timeoutMs()),station,dispatch);
+        var result=SeerNavigationSession.send(SeerConnectionSettings.endpoint(context.application(),endpoints,true,context.timeoutMs()),station,source,dispatch);
         navigationSent=result.status().equals("unknown")?null:result.sent();
         return result;
     }

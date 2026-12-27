@@ -39,6 +39,11 @@ class RobotManagerContractIntegrationTest {
         var before=apps.listAll().stream().filter(a->"seer_agv".equals(a.getAdapter_type())).map(a->List.of(a.getId(),a.getProtocol_id())).toList();
         var a=apps.getById(register().getId());assertThat(a.getConfiguration_state()).isEqualTo("active");assertThat(a.getConfiguration_epoch()).isPositive();
         assertThat(RmProtocolCatalog.operation(contracts.resolve(a).points())).isEqualTo("collect");
+        var types=new HashMap<String,String>();
+        contracts.resolve(a).points().forEach(point->types.put(point.getField_name(),point.getLogical_type()));
+        assertThat(types).containsEntry("jack_jack_mode","BOOL").containsEntry("nav_containers","ARRAY<OBJECT>")
+                .containsEntry("loc_reliabilities","ARRAY<JSON>").containsEntry("loc_correction_errs","ARRAY<JSON>");
+        assertThat(jdbc.queryForObject("select count(*) from wcs_fault_code where app_id=?",Integer.class,a.getId())).isEqualTo(302);
         var catalog=executor.catalog(1).stream().filter(row->Objects.equals(row.get("app_id"),a.getId())).toList();
         assertThat(catalog).hasSize(3);assertThat(catalog).allSatisfy(row->assertThat(row.get("available")).as("%s",row.get("reason")).isEqualTo(true));
         assertThat(apps.listAll().stream().filter(x->"seer_agv".equals(x.getAdapter_type())).map(x->List.of(x.getId(),x.getProtocol_id())).toList()).isEqualTo(before);
@@ -56,8 +61,11 @@ class RobotManagerContractIntegrationTest {
         var adapter=new RobotManagerAdapter();assertThat(adapter.collectionCapability(new AdapterContext(a,lift,snap.points())).supported()).isFalse();
     }
     String run(){String program=UUID.randomUUID().toString(),run=UUID.randomUUID().toString();jdbc.update("insert into wcs_program(id,tenant_id,name,definition,updated_at) values(?,1,'RM lease test','{\"nodes\":[]}',0)",program);jdbc.update("insert into wcs_program_run(id,tenant_id,program_id,request_id,state,snapshot,started_at) values(?,1,?,?,'running','{}',0)",run,program,UUID.randomUUID().toString());return run;}
-    @Test void finishedRmCallerIsRetiredButActiveCallerCannotBeStolen(){
+    @Test void interruptedRmCallerRequiresReconciliationAndActiveCallerCannotBeStolen(){
         var app=register();String old=run(),next=run(),third=run();assertThat(leases.acquire(app.getId(),old,"old")).isTrue();leases.uncertain(app.getId(),old);jdbc.update("update wcs_program_run set state='interrupted',finished_at=1 where id=?",old);
+        assertThatThrownBy(()->leases.acquire(app.getId(),next,"next")).isInstanceOf(ProgramProtocolExecutor.Failure.class);
+        assertThat(jdbc.queryForObject("select run_id from wcs_program_app_lease where app_id=?",String.class,app.getId())).isEqualTo(old);
+        leases.release(app.getId(),old);
         assertThat(leases.acquire(app.getId(),next,"next")).isTrue();assertThat(jdbc.queryForObject("select run_id from wcs_program_app_lease where app_id=?",String.class,app.getId())).isEqualTo(next);
         leases.uncertain(app.getId(),next);assertThatThrownBy(()->leases.acquire(app.getId(),third,"third")).isInstanceOf(ProgramProtocolExecutor.Failure.class);assertThat(jdbc.queryForObject("select run_id from wcs_program_app_lease where app_id=?",String.class,app.getId())).isEqualTo(next);
     }

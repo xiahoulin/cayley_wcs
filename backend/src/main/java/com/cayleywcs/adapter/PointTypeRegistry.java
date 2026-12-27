@@ -29,6 +29,8 @@ public final class PointTypeRegistry {
         String type = nativeType.trim().toUpperCase(Locale.ROOT);
         Matcher array = ARRAY.matcher(type);
         if (array.matches()) { dimensions(array.group(1)); return "ARRAY<" + canonical(protocol, array.group(2)) + ">"; }
+        // Optional firmware extensions define an array but do not specify an element schema.
+        if ("ARRAY<JSON>".equals(type) && Set.of("tcp","http","sim","loopback").contains(protocol)) return type;
         Matcher generic = GENERIC_ARRAY.matcher(type);
         if (generic.matches()) return "ARRAY<" + canonical(protocol, generic.group(1)) + ">";
         if (type.endsWith("[]")) return "ARRAY<" + canonical(protocol, type.substring(0, type.length() - 2)) + ">";
@@ -64,6 +66,7 @@ public final class PointTypeRegistry {
         String logical = canonical(protocol, nativeType);
         if (logical.startsWith("ARRAY<")) {
             List<Object> values = sequence(value);
+            if ("ARRAY<JSON>".equals(logical)) return jsonValue(values,0,new int[]{0});
             Matcher declared = ARRAY.matcher(nativeType.trim());
             int[] dims = declared.matches() ? dimensions(declared.group(1)) : new int[0];
             String childType = declared.matches() ? declared.group(2) : logical.substring(6, logical.length() - 1);

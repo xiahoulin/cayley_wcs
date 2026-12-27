@@ -123,7 +123,7 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
             var reconciliation=reconcileHistory(app,request.requestId());
             configuration.assertDispatchAllowed(app);
             var navigationResult=connections.withSeerNavigation(app.getId(),adapter->{
-                adapter.assertNavigationIdle();
+                var source=adapter.assertNavigationIdle();
                 if (stop!=null) {
                     stop.checkpoint();
                     var target=new ExecutionStop.Request("navigate",request.requestId());
@@ -140,7 +140,7 @@ public class AgvNavigationServiceImpl implements AgvNavigationService {
                             "导航已登记，发送结果待确认",System.currentTimeMillis(),String.valueOf(users.currentUser().userId()),app.getTenant_id());
                     return null;
                 });
-                var result=stop==null?adapter.navigate(request.stationName()):adapter.navigate(request.stationName(),stop::dispatch);
+                var result=adapter.navigate(request.stationName(),source,stop==null?ExecutionStop.Write::send:stop::dispatch);
                 jdbc.update("update wcs_agv_navigation_command set status=?,sent=?,ret_code=?,message=?,received_at=?,response_payload=? where app_id=? and request_id=? and status='sending'",
                         result.status(),result.sent(),result.retCode(),result.message(),result.receivedAt(),com.cayleywcs.program.ProgramJson.encode(result.response()),app.getId(),request.requestId());
                 return view(Objects.requireNonNull(find(app.getId(),request.requestId())));

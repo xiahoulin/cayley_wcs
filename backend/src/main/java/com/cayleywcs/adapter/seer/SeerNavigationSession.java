@@ -22,13 +22,16 @@ public final class SeerNavigationSession {
             throw new WcsException(4223,"站点名称须为当前地图中的站点 ID，长度为 1–128 个字符，不能包含首尾空格或控制字符");
         return station;
     }
-    public static Result send(DeviceEndpoints.Endpoint endpoint,String station) {
-        return send(endpoint,station,ExecutionStop.Write::send);
+    public static String sourceId(Object currentStation) {
+        if (!(currentStation instanceof String source) || source.equals("SELF_POSITION"))
+            throw new WcsException(409,"1004 当前站点缺失或无效，未发送导航");
+        return source.isEmpty()?"SELF_POSITION":station(source);
     }
-    public static Result send(DeviceEndpoints.Endpoint endpoint,String station,ExecutionStop.Dispatch dispatch) {
+    public static Result send(DeviceEndpoints.Endpoint endpoint,String station,String source,ExecutionStop.Dispatch dispatch) {
+        station(source);
         station(station);
         try {
-            return exchange(endpoint,3051,JSON.writeValueAsBytes(Map.of("id",station)),dispatch);
+            return exchange(endpoint,3051,JSON.writeValueAsBytes(Map.of("id",station,"source_id",source)),dispatch);
         } catch(IOException ex) {
             throw new IllegalStateException("导航报文编码失败",ex);
         }
@@ -66,7 +69,7 @@ public final class SeerNavigationSession {
                         throw new IOException("navigation response API/length mismatch");
                     var body=length==0?JSON.createObjectNode():JSON.readTree(reader.read((int)length));
                     var code=body==null?null:body.get("ret_code");
-                    if(body==null || !body.isObject() || (code==null ? !control || api==60000
+                    if(body==null || !body.isObject() || (code==null ? api==60000 || !body.path("err_msg").asText("").isBlank()
                             : !code.isIntegralNumber() || !code.canConvertToInt() || api==60000 && code.intValue()==0))
                         throw new IOException("navigation ret_code missing/invalid");
                     int retCode=code==null?0:code.intValue();

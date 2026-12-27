@@ -23,6 +23,16 @@ WCS 位于 WMS 等上位系统与现场设备之间。上位系统提交任务�
 | 连接监控、告警与统计 | 监控设备连接，维护设备故障码，统计任务完成情况、设备利用率和报警分布。 |
 | 对外调用与运行追踪 | 受理上位任务与查询，交付结果通知，关联任务事件、通信日志和告警记录。 |
 
+## 仙工 AGV 内置协议
+
+首装空库在创建应用后生成协议和 302 条故障码。仙工直连生成 [5 个协议](backend/src/main/java/com/cayleywcs/adapter/seer/SeerFunctionCatalog.java) 共 56 个点位，其中 3051 的起点由驱动填写。经 RM 接入生成[导航、顶升和采集](backend/src/main/java/com/cayleywcs/adapter/rm/RmProtocolCatalog.java)共 68 个点位，导航起点由 RM 填写。升级时 [V5 迁移](backend/src/main/resources/db/migration/V5__seer_builtin_api.sql) 保留原有协议、点位编号和已有同码配置。
+
+[仙工 3051 固定路径导航](https://seer-group.feishu.cn/wiki/Q26SwaNoGisuLWk2vCxcPfVWn2e#doxcnGnYSF7IXA9RQnycqbpdUVh)只用于单车，禁止用作多车调度。业务方提供目标站点。驱动从下发前 1004 的 `current_station` 生成 `source_id`，明确返回空字符串时使用 `SELF_POSITION`。起点缺失或格式无效时阻止下发。功能号和序号匹配的正常 JSON 回执允许省略 `ret_code`，有错误信息的缺码回执仍按异常处理。动作受理后继续等待状态反馈，通信异常不自动重发。
+
+1020 的 `containers` 是对象数组。[1027](https://seer-group.feishu.cn/wiki/YlE8wUuCbilX7RkVitkcHV3Xn93) 的 `jack_mode` 是布尔值，`jack_state=255` 表示执行失败。高度单位为米，速度单位为毫米每秒。1004 的 `correction_errs` 和 `reliabilities` 是现场固件扩展，依据历史反馈保留数组，不预设元素类型。
+
+故障字典包含手册的 299 条记录和 [1050 驱离与复位](https://seer-group.feishu.cn/wiki/WrZFwfzDKinuVFkKrsxcbBVhnSg#doxcnS5MKmA0dPLGoi8hJ8g4ndh) 的 3 条补充记录。52235 为错误，54233、54234 为警告。设备报警与接口返回码分开处理。
+
 ## RM 平台空授权握手验证
 
 - [RobotManagerReadOnlyProbe](backend/src/test/java/com/cayleywcs/adapter/RobotManagerReadOnlyProbe.java) 是独立测试入口 `com.cayleywcs.adapter.RobotManagerReadOnlyProbe`，仅在本机一次性 Docker 验证项目中使用。运行方先核对本地 Docker 上下文、容器归属、内部网络和空机器人库。只为当次 RM 新建无设备授权的临时应用。探针不启动 Spring，不写 WCS 配置，不注册或调用设备动作，不打入生产 JAR。

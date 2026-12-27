@@ -47,9 +47,10 @@ public final class ReadOnlyProtocolSimulator implements AutoCloseable {
                     if(bytes.get(0)!=0x5a || bytes.get(1)!=1 || length!=0)throw new IOException("unexpected SEER query");
                     seerApis.add(api);
                     String response=switch(api){
-                        case 1004 -> "{\"ret_code\":0,\"x\":1.25,\"y\":2.5,\"angle\":0.1,\"current_station\":\"测试站\"}";
+                        case 1004 -> "{\"ret_code\":0,\"x\":1.25,\"y\":2.5,\"angle\":0.1,\"current_station\":\"测试站\",\"correction_errs\":[0.25],\"reliabilities\":[{\"score\":0.8}]}";
                         case 1005 -> "{\"ret_code\":0,\"vx\":0.2,\"vy\":0,\"w\":0}";
-                        case 1020 -> "{\"ret_code\":0,\"task_status\":2,\"target_id\":\"AP0\"}";
+                        case 1020 -> "{\"ret_code\":0,\"task_status\":2,\"target_id\":\"AP0\",\"containers\":[{\"id\":\"C1\"}]}";
+                        case 1050 -> "{\"ret_code\":0,\"fatals\":[],\"errors\":[],\"warnings\":[]}";
                         default -> throw new IOException("unexpected motion API "+api);
                     };
                     byte[] body=response.getBytes(StandardCharsets.UTF_8);

@@ -35,7 +35,7 @@ public final class SeerConnectionSettings {
         return new DeviceEndpoints.Endpoint(ip!=null?ip:legacy.host(),
                 navigation?number(params,"navigationPort",19206,1,65535):number(params,"statusPort",legacy==null?19204:legacy.port(),1,65535),
                 com.cayleywcs.adapter.ProtocolTimeout.current(ms),
-                !navigation && legacy!=null && legacy.allowMissingRetCode());
+                !navigation && (legacy==null || legacy.allowMissingRetCode()));
     }
     private static int number(Map<String,Object> params,String key,int fallback,int min,int max) {
         if(!params.containsKey(key)) return fallback;

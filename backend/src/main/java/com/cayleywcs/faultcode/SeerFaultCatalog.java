@@ -17,12 +17,12 @@ public final class SeerFaultCatalog {
             for(String line;(line=reader.readLine())!=null;) {
                 if(line.isBlank() || line.startsWith("#"))continue;
                 String[] cells=line.split("\\|",-1);
-                if(cells.length!=6)throw new IllegalStateException("仙工故障码资料格式无效");
+                if(cells.length!=6 && (cells.length!=7 || cells[6].isBlank()))throw new IllegalStateException("仙工故障码资料格式无效");
                 long code=Long.parseLong(cells[0]);
                 if(!seen.add(code))throw new IllegalStateException("仙工故障码资料重复: "+code);
                 String message=cells[3]+(cells[5].isBlank()?"":"（手册维护标记："+cells[5]+"）");
                 count+=jdbc.update("insert into wcs_fault_code(app_id,code,level,name,message,suggestion,source_ref,creator,tenant_id) select ?,?,?,?,?,?,?,?,? where not exists(select 1 from wcs_fault_code where app_id=? and code=?)",
-                        appId,code,cells[1],cells[2],message,cells[4],SOURCE,"seer-manual-20261115",tenant,appId,code);
+                        appId,code,cells[1],cells[2],message,cells[4],cells.length==7?cells[6]:SOURCE,cells.length==7?"seer-api-1050":"seer-manual-20261115",tenant,appId,code);
             }
         }catch(IOException ex) { throw new IllegalStateException("仙工故障码资料不可读",ex); }
         return count;

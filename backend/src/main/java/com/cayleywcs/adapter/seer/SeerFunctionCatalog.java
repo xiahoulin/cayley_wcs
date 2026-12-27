@@ -22,6 +22,10 @@ public final class SeerFunctionCatalog {
             var input=field(protocol,"nav_station","目标站点","STRING","3051:/id",false);
             input.setDirection("request");input.setOperation("dispatch");
             input.setConstraints(Map.of("encoding","UTF-8","min_length",1,"max_length",128));result.add(input);
+            var source=field(protocol,"source_id","起始站点（自动定位）","STRING","3051:/source_id",false);
+            source.setDirection("request");source.setPoint_scope("internal");source.setOperation("driver");
+            source.setDescription("从下发前 1004 当前站点生成，非站点位置使用 SELF_POSITION");
+            source.setConstraints(input.getConstraints());result.add(source);
         } else if(api==1050) {
             var raw=field(protocol,"seer_faults","实时故障反馈","STRING","1050",false);
             raw.setPoint_scope("internal");raw.setOperation("driver");raw.setDescription("1050原生故障报文；故障名称与处理方法由应用故障码维护提供");result.add(raw);
