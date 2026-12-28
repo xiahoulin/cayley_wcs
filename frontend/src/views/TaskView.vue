@@ -181,12 +181,7 @@ async function save(){
       localSaved=true
       notice.value={text:`工程已保存到本机：${path}（program.js、steps.xml）${reminder}`,tone:reminder?'warning':'notice'}
     }else{
-      try{
-        await downloadProject(program.value.id)
-        notice.value={text:'工程已保存到 WCS，已发起 ZIP 下载。可通过“导出”重新下载。',tone:'notice'}
-      }catch(e){
-        error.value='工程已保存到 WCS，ZIP 下载失败。请点击“导出”重试。'+(e instanceof Error?e.message:String(e))
-      }
+      notice.value={text:'工程已保存到 WCS。',tone:'notice'}
     }
     dirty.value=false
     await load();select(rows.value.find(r=>r.node.id===selectedId)?.node||makeNode(nodeType.value))
@@ -379,7 +374,7 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
     <DesignIcon name="task/imgFrame14" />
     <select class="program-picker" aria-label="打开程序" :value="program.id" :disabled="busy||inFlight" @change="choose(($event.target as HTMLSelectElement).value)"><option value="">选择程序 / 新工程</option><option v-for="p in programs" :key="p.id" :value="p.id">{{p.name}}</option></select>
     <button :disabled="busy||inFlight" @click="newProject">新建</button><button :disabled="busy||inFlight" @click="importDialog=true">导入</button>
-    <button class="accent" :disabled="busy||inFlight||directoryLoading" @click="save">{{canPickDirectory?'保存':'保存并下载 ZIP'}}{{dirty?' *':''}}</button>
+    <button class="accent" :disabled="busy||inFlight||directoryLoading" @click="save">保存{{dirty?' *':''}}</button>
     <span class="spacer"/><button class="project-title" :disabled="inFlight" aria-label="工程设置" @click="projectDialog=true">{{program.name}}</button>
     <button v-if="canPickDirectory" :disabled="busy||inFlight||directoryLoading" aria-label="选择保存目录" :title="localPath" @click="browse()">保存目录</button><button :disabled="busy||dirty||!program.id" @click="showSource">JS 脚本</button><button :disabled="busy||dirty||!program.id" @click="exportProject">导出</button>
     <input ref="fileInput" class="hidden" type="file" multiple accept=".zip,.js,.xml" @change="importProject"><input ref="folderInput" class="hidden" type="file" webkitdirectory @change="importProject">
@@ -457,7 +452,7 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
       <label class="field">本机保存目录<button aria-label="选择本机保存目录" :disabled="inFlight||busy||directoryLoading" @click="browse()">{{localPath}} ▾</button></label>
       <p class="form-help">选择本机文件夹，保存时在其中按程序名创建工程文件夹，写入 program.js 和 steps.xml。</p>
     </template>
-    <p v-else class="form-help">当前浏览器无法直接写入文件夹。保存时会更新 WCS 中的工程，并下载包含 program.js 和 steps.xml 的 ZIP 文件。</p>
+    <p v-else class="form-help">工程保存在 WCS 中。如需下载 program.js 和 steps.xml，请在保存后点击「导出」。</p>
     <div class="toolbar footer"><span class="spacer"/><button @click="projectDialog=false">完成</button></div></section></div>
   <div v-if="importDialog" class="modal-mask" @click.self="!busy&&(importDialog=false)"><section v-modal class="panel modal" role="dialog" aria-label="导入程序"><h3>导入程序</h3><p class="form-help">选择包含 program.js 和 steps.xml 的工程 ZIP、文件对或文件夹，导入后在程序树中继续编辑。</p><div class="import-options"><button :disabled="busy" @click="fileInput?.click()">选择 ZIP / JS 与 XML 文件</button><button :disabled="busy" @click="folderInput?.click()">选择工程文件夹</button></div><p v-if="error" role="alert" class="tag err">{{error}}</p><div class="toolbar footer"><span class="spacer"/><button :disabled="busy" @click="importDialog=false">取消</button></div></section></div>
   <div v-if="mappingDialog" class="modal-mask" @click.self="mappingDialog=false"><section v-modal class="panel modal mapping-dialog" role="dialog" aria-label="超时设置与返回值映射"><h3>超时设置与返回值映射</h3><fieldset :disabled="inFlight||busy" class="fields" @input="selectedInTree&&(dirty=true)"><label>协议超时<select aria-label="协议超时来源" :value="selected.timeoutMs == null ? 'inherit' : 'custom'" @change="setTimeoutSource(($event.target as HTMLSelectElement).value)"><option value="inherit">继承执行协议</option><option value="custom">本步骤单独设置</option></select></label>
