@@ -151,6 +151,18 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
     public CompletableFuture<Map<String,Object>> observeOriginal(String action,Map<String,Object> inputs,String requestId,long remainingMs,ExecutionStop.Scope stop) {
         return follow(action,inputs,requestId,remainingMs,stop,false);
     }
+    private static boolean navigationComplete(Object target,Map<String,Object> operation,Map<String,Object> result,boolean previouslySent){
+        if(!(target instanceof String station)||station.isBlank()||!station.equals(result.get("target_id"))
+                ||!Boolean.TRUE.equals(result.get("arrived")))return false;
+        // Ordinary completed navigation, including older RM versions, needs no same-station marker.
+        boolean unsent=Boolean.FALSE.equals(operation.get("sent"));
+        boolean alreadyThere=Boolean.TRUE.equals(result.get("already_at_target"));
+        if(!unsent&&!alreadyThere)return true;
+        Object status=result.get("task_status");
+        return unsent&&alreadyThere&&!previouslySent&&station.equals(result.get("current_station"))
+                &&Boolean.TRUE.equals(result.get("is_stop"))&&(Integer.valueOf(0).equals(status)||Integer.valueOf(4).equals(status))
+                &&Integer.valueOf(0).equals(result.getOrDefault("ret_code",0))&&Objects.toString(result.get("err_msg"),"").isBlank();
+    }
     private CompletableFuture<Map<String,Object>> follow(String action,Map<String,Object> inputs,String requestId,long timeoutMs,ExecutionStop.Scope stop,boolean mayPrepare) {
         var future=new CompletableFuture<Map<String,Object>>();
         if(!recoveryV2)return CompletableFuture.failedFuture(new RmFailure("RM_CONTRACT_UNSUPPORTED","rm","RM 未协商恢复合同 2；已禁止写入"));
@@ -158,7 +170,7 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
         Route pinned=route();if(mayPrepare)stop.onStop(()->stopExecution(new ExecutionStop.Request(action,requestId),pinned,timeoutMs));
         Thread.ofVirtual().name("rm-action-"+requestId).start(()->{
             long budget=TimeUnit.MILLISECONDS.toNanos(timeoutMs),end=mayPrepare?Long.MAX_VALUE:System.nanoTime()+budget;
-            boolean prepared=!mayPrepare,permitAttempted=false;String authorized=null,waitingReason=null;
+            boolean prepared=!mayPrepare,permitAttempted=false,previouslySent=false;String authorized=null,waitingReason=null;
             var ref=new LinkedHashMap<String,Object>();ref.put("operation",action);ref.put("action_request_id",requestId);
             try{
                 while(true){
@@ -184,10 +196,13 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                             result.put("reason",waitingReason);
                         }
                         observations.put(requestId,Map.copyOf(result));
+                        previouslySent|=Boolean.TRUE.equals(result.get("sent"));
                         switch(phase){
                             case "SUCCEEDED" -> {
                                 var res=map(result.get("result"));
-                                if(action.equals("navigate")&&(!Boolean.TRUE.equals(res.get("arrived"))||!Objects.equals(res.get("target_id"),inputs.get("station")))||action.equals("lift")&&!Boolean.TRUE.equals(res.get("reached")))throw new RmFailure("RM_INVALID_RESULT","rm","缺少原动作完成证据");
+                                if(action.equals("navigate")&&!navigationComplete(inputs.get("station"),result,res,previouslySent)
+                                        ||action.equals("lift")&&!Boolean.TRUE.equals(res.get("reached")))
+                                    throw new RmFailure("RM_INVALID_RESULT","rm","缺少原动作完成证据");
                                 future.complete(RmProtocolCatalog.actionResponse(action,res));return;
                             }
                             case "FAILED","UNCERTAIN","CANCELLED","STOPPING_FATAL" -> {

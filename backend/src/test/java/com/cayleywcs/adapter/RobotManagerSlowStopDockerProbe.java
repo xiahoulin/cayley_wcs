@@ -1,7 +1,9 @@
 package com.cayleywcs.adapter;
 
 import com.cayleywcs.adapter.rm.RobotManagerAdapter;
+import com.cayleywcs.adapter.rm.RmProtocolCatalog;
 import com.cayleywcs.application.entity.ApplicationEntity;
+import com.cayleywcs.protocol.contract.PointContractValidator;
 import com.cayleywcs.protocol.entity.ProtocolEntity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
@@ -32,15 +34,36 @@ public final class RobotManagerSlowStopDockerProbe {
                 throw new AssertionError(r);
         }
     }
+    private record Navigation(Map<String,Object> result,Boolean sent,boolean afterWait,boolean valid){}
+    private static Navigation sameStation(String key,Object value,boolean valid){
+        var result=new LinkedHashMap<String,Object>(Map.of("arrived",true,"target_id","LM7","current_station","LM7",
+                "is_stop",true,"task_status",4,"already_at_target",true));
+        result.put(key,value);
+        return new Navigation(result,false,false,valid);
+    }
     public static void main(String[] args)throws Exception{
         InetAddress loopback=InetAddress.getByName("127.0.0.1");
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var finished=new CountDownLatch(1);
         var stops=new AtomicInteger();var prepares=new AtomicInteger();var permits=new AtomicInteger();
         var polls=new AtomicInteger();var failedPolls=new AtomicInteger();
-        var navigationResults=Map.of(
-                "confirmed",Map.of("arrived",true,"target_id","LM7","current_station","LM7","is_stop",true,"task_status",4),
-                "wrong-target",Map.of("arrived",true,"target_id","AP2","current_station","AP2","is_stop",true,"task_status",4),
-                "accepted-only",Map.of("ret_code",0,"accepted",true,"target_id","LM7"));
+        var confirmed=Map.<String,Object>of("arrived",true,"target_id","LM7","current_station","LM7","is_stop",true,"task_status",4);
+        var same=sameStation("task_status",4,true);
+        var navigationResults=Map.ofEntries(
+                Map.entry("confirmed",new Navigation(confirmed,null,true,true)),
+                Map.entry("sent",new Navigation(confirmed,true,true,true)),
+                Map.entry("wrong-target",new Navigation(Map.of("arrived",true,"target_id","AP2","current_station","AP2","is_stop",true,"task_status",4),true,true,false)),
+                Map.entry("accepted-only",new Navigation(Map.of("ret_code",0,"accepted",true,"target_id","LM7"),true,true,false)),
+                Map.entry("already-arrived",same),
+                Map.entry("already-idle",sameStation("task_status",0,true)),
+                Map.entry("wrong-destination",sameStation("target_id","AP2",false)),
+                Map.entry("wrong-location",sameStation("current_station","AP2",false)),
+                Map.entry("moving",sameStation("is_stop",false,false)),
+                Map.entry("active",sameStation("task_status",2,false)),
+                Map.entry("not-arrived",sameStation("arrived",false,false)),
+                Map.entry("device-error",sameStation("ret_code",1,false)),
+                Map.entry("missing-marker",new Navigation(confirmed,false,false,false)),
+                Map.entry("conflicting-marker",new Navigation(same.result(),true,false,false)),
+                Map.entry("previously-sent",new Navigation(same.result(),false,true,false)));
         var authorized=ConcurrentHashMap.<String>newKeySet();
         var releaseResult=ConcurrentHashMap.<String>newKeySet();
         var http=HttpServer.create(new InetSocketAddress(loopback,0),0);
@@ -74,14 +97,17 @@ public final class RobotManagerSlowStopDockerProbe {
                                 case "prepare_action","operation_status" -> {
                                     if(a.equals("prepare_action"))prepares.incrementAndGet();
                                     String id=String.valueOf(ref.get("action_request_id"));
-                                    if(navigationResults.containsKey(id)){
+                                    Navigation scenario=navigationResults.get(id);
+                                    if(scenario!=null){
                                         if(a.equals("prepare_action"))yield Map.of("action_request_id",id,"robot_id",1,"operation","navigate",
                                                 "phase","WAITING_AUTHORIZATION","permit","permit-"+id);
                                         if(!authorized.contains(id))throw new AssertionError("missing authorization for "+id);
-                                        if(!releaseResult.contains(id))yield Map.of("action_request_id",id,"robot_id",1,"operation","navigate",
+                                        if(scenario.afterWait()&&!releaseResult.contains(id))yield Map.of("action_request_id",id,"robot_id",1,"operation","navigate",
                                                 "phase","WAITING_RECOVERY","reason","RM_NAV_PREVIOUS_ARRIVAL","remaining_ms",2000,"sent",true);
-                                        yield Map.of("action_request_id",id,"robot_id",1,"operation","navigate",
-                                                "phase","SUCCEEDED","result",navigationResults.get(id));
+                                        var response=new LinkedHashMap<String,Object>(Map.of("action_request_id",id,"robot_id",1,"operation","navigate",
+                                                "phase","SUCCEEDED","result",scenario.result()));
+                                        if(scenario.sent()!=null)response.put("sent",scenario.sent());
+                                        yield response;
                                     }
                                     if("failed".equals(ref.get("action_request_id"))){
                                         boolean failed=failedPolls.incrementAndGet()>1;
@@ -134,26 +160,33 @@ public final class RobotManagerSlowStopDockerProbe {
                 if(prepares.get()!=1||permits.get()!=0||stops.get()!=1)throw new AssertionError("read-only reconciliation produced a write");
                 System.out.println("PASS read-only reconciliation timeout issues zero prepare, permit or stop");
                 for(String id:navigationResults.keySet()){
+                    Navigation scenario=navigationResults.get(id);
                     int beforePrepare=prepares.get(),beforePermit=permits.get();
                     var navigation=adapter.execute("navigate",Map.of("station","LM7"),id,2500);
-                    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
-                    while(!navigation.isDone()&&System.nanoTime()<until
-                            &&!"WAITING_RECOVERY".equals(adapter.recoveryStatus(id).get("phase")))Thread.sleep(10);
-                    if(navigation.isDone()||!"RM_NAV_PREVIOUS_ARRIVAL".equals(adapter.recoveryStatus(id).get("reason")))
-                        throw new AssertionError("missing previous-arrival wait for "+id);
-                    releaseResult.add(id);
+                    if(scenario.afterWait()){
+                        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                        while(!navigation.isDone()&&System.nanoTime()<until
+                                &&!"WAITING_RECOVERY".equals(adapter.recoveryStatus(id).get("phase")))Thread.sleep(10);
+                        if(navigation.isDone()||!"RM_NAV_PREVIOUS_ARRIVAL".equals(adapter.recoveryStatus(id).get("reason")))
+                            throw new AssertionError("missing previous-arrival wait for "+id);
+                        releaseResult.add(id);
+                    }
                     try{
-                        var result=navigation.get(3,TimeUnit.SECONDS);
-                        if(!"confirmed".equals(id)||!Boolean.TRUE.equals(result.get("arrived"))||!"LM7".equals(result.get("target_id")))
+                        var result=PointContractValidator.payload("tcp","agv",RmProtocolCatalog.points(null,"navigate"),
+                                navigation.get(3,TimeUnit.SECONDS),"response");
+                        if(!scenario.valid()||!Boolean.TRUE.equals(result.get("arrived"))||!"LM7".equals(result.get("target_id"))
+                                ||!"LM7".equals(result.get("current_station"))||!Boolean.TRUE.equals(result.get("is_stop"))
+                                ||!Objects.equals(scenario.result().get("task_status"),result.get("task_status")))
                             throw new AssertionError("unconfirmed navigation succeeded: "+id);
                     }catch(ExecutionException e){
-                        if("confirmed".equals(id)||!(e.getCause() instanceof RobotManagerAdapter.RmFailure r)||!"RM_INVALID_RESULT".equals(r.code))
-                            throw new AssertionError(e);
+                        if(scenario.valid()||!(e.getCause() instanceof RobotManagerAdapter.RmFailure r)||!"RM_INVALID_RESULT".equals(r.code))
+                            throw new AssertionError(id,e);
                     }
                     if(prepares.get()!=beforePrepare+1||permits.get()!=beforePermit+1||stops.get()!=1)
                         throw new AssertionError("unexpected prepare, authorization or stop count for "+id);
                 }
                 System.out.println("PASS WCS resumes only on confirmed arrival at the requested target, one prepare and one authorization per operation");
+                System.out.println("PASS WCS accepts unsent, stationary same-target completion for idle and arrived states under the existing response contract");
             }finally{release.countDown();adapter.disconnect();}
         }finally{release.countDown();http.stop(0);}
     }
