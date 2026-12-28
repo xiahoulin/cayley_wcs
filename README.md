@@ -27,6 +27,15 @@ WCS 位于 WMS 等上位系统与现场设备之间。上位系统提交任务�
 
 点击「保存」更新 WCS 中的工程，不会自动下载 ZIP。需要工程压缩包时，点击右侧「导出」下载包含 `program.js` 和 `steps.xml` 的 ZIP 文件。在支持目录选择的 HTTPS 或 localhost 页面，保存时还会将这两个文件写入所选本机目录，取消目录选择会中止保存。
 
+### 将任务提供给外部应用
+
+1. 管理员在「应用管理」新建或启用调用方，方向选「上位（对接应用）」。调用应用列表仅包含本租户有效且启用的上位应用。下位设备不会出现在这里。
+2. 在「任务编排」选中 TASK 根节点，将「调用方式」设为「外部访问」，选择「调用应用」。如刚新增应用，可点击「刷新应用」。选择「WCS 内部」时，「协议所属应用」只决定可选协议。
+3. 填写对外任务编码，例如 `MOVE_01`。编码在该调用应用内唯一，支持 1～64 位英文字母、数字、下划线和连字符。选择同一应用的任务协议。没有合适的协议时，从「维护任务参数点位」进入「新建任务协议」，保存后返回选择。
+4. 添加至少一个执行步骤，保存工程，再到「任务发布」找到任务并点击「发布」。上位应用通过 `POST /system/token` 获取应用令牌后，可通过 `POST /open/program-task/list` 和 `POST /open/program-task/contract` 查看已发布任务和参数。只有需要实际启动任务时才调用 `POST /open/program-task/invoke`。
+
+保存仅更新工程草稿。已发布版本在下架或发布新版本前仍可调用。要停止受理新的外部调用，请到「任务发布」下架原版本。导入工程后需重新选择调用应用。
+
 ## 仙工 AGV 内置协议
 
 首装空库在创建应用后生成协议和 302 条故障码。仙工直连生成 [5 个协议](backend/src/main/java/com/cayleywcs/adapter/seer/SeerFunctionCatalog.java) 共 56 个点位，其中 3051 的起点由驱动填写。经 RM 接入生成[导航、顶升和采集](backend/src/main/java/com/cayleywcs/adapter/rm/RmProtocolCatalog.java)共 68 个点位，导航起点由 RM 填写。升级时 [V5 迁移](backend/src/main/resources/db/migration/V5__seer_builtin_api.sql) 保留原有协议、点位编号和已有同码配置。

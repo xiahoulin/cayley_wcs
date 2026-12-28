@@ -4,12 +4,34 @@ import { useRoute } from 'vue-router'
 import { post } from '../api/client'
 import type { CallingApplication, ProgramNode, TaskContract, TaskContractField } from './model'
 
-const props=defineProps<{node:ProgramNode;applications:CallingApplication[];programId:string}>()
+const props=defineProps<{node:ProgramNode;programId:string}>()
+const external=defineModel<boolean>('external',{required:true})
 const emit=defineEmits<{changed:[]}>()
 const route=useRoute()
+const applications=ref<CallingApplication[]>([])
+const loadingApps=ref(false)
+const appsError=ref('')
+const refreshApps=ref(0)
 const contracts=ref<TaskContract[]>([])
 const error=ref('')
-const owner=computed(()=>props.node.ownerAppId||props.node.protocolAppId)
+const owner=computed(()=>external.value?props.node.ownerAppId:props.node.protocolAppId)
+const unavailable=computed(()=>owner.value&&!applications.value.some(app=>app.id===owner.value))
+watch([()=>route.path,refreshApps],async ([path],_old,onCleanup)=>{
+  if(path!=='/task')return
+  let current=true
+  onCleanup(()=>current=false)
+  loadingApps.value=true
+  appsError.value=''
+  try{
+    const result=await post<CallingApplication[]>('/program/task/applications')
+    if(current)applications.value=result
+  }catch(e){
+    if(current){
+      applications.value=[]
+      appsError.value=e instanceof Error?e.message:String(e)
+    }
+  }finally{if(current)loadingApps.value=false}
+},{immediate:true})
 type DeviceChoice={protocolId:number;label:string}
 const deviceChoices=ref<DeviceChoice[]>([])
 const deviceChoicesError=ref('')
@@ -62,18 +84,20 @@ function resetPoints(){
   props.node.inputMappings={}
   props.node.outputMappings={}
 }
-function setCaller(event:Event){
-  props.node.ownerAppId=Number((event.target as HTMLSelectElement).value)||undefined
-  if(props.node.ownerAppId&&props.node.ownerAppId!==props.node.protocolAppId){
-    props.node.protocolAppId=props.node.ownerAppId
-    props.node.protocolMode=undefined
-    props.node.protocolCode=undefined
-    props.node.protocolId=undefined
-    resetPoints()
+function setMode(event:Event){
+  const nextExternal=(event.target as HTMLSelectElement).value==='external'
+  if(!nextExternal){
+    props.node.protocolAppId??=props.node.ownerAppId
+    props.node.ownerAppId=undefined
   }
+  external.value=nextExternal
 }
-function setProtocolOwner(event:Event){
-  props.node.protocolAppId=Number((event.target as HTMLSelectElement).value)||undefined
+function setApplication(event:Event){
+  const id=Number((event.target as HTMLSelectElement).value)||undefined
+  const previous=props.node.protocolAppId??props.node.ownerAppId
+  if(external.value)props.node.ownerAppId=id
+  props.node.protocolAppId=id
+  if(previous===id)return
   props.node.protocolMode=undefined
   props.node.protocolCode=undefined
   props.node.protocolId=undefined
@@ -104,18 +128,30 @@ function mapValue(point:TaskContractField){
 
 <template>
   <label>任务名称<input v-model.trim="node.taskName" maxlength="160" placeholder="沿用工程名称"></label>
-  <label>谁可以调用
-    <select :value="node.ownerAppId||''" @change="setCaller">
-      <option value="">留空 · WCS 内部</option>
+  <label>调用方式
+    <select aria-label="调用方式" :value="external?'external':'internal'" @change="setMode">
+      <option value="internal">WCS 内部</option>
+      <option value="external">外部访问</option>
+    </select>
+  </label>
+  <label>{{external?'调用应用':'协议所属应用'}}
+    <select :aria-label="external?'调用应用':'协议所属应用'" :value="owner||''"
+      :disabled="loadingApps||(!applications.length&&(external||!owner))" @change="setApplication">
+      <option value="" :disabled="external">{{loadingApps?'正在加载…':external?'请选择上位应用':'可选，按需使用任务协议'}}</option>
+      <option v-if="unavailable" :value="owner" disabled>{{loadingApps||appsError?'当前应用':'原应用不可用'}} · #{{owner}}</option>
       <option v-for="app in applications" :key="app.id" :value="app.id">{{app.app_name}} · {{app.app_code}}</option>
     </select>
   </label>
-  <label v-if="!node.ownerAppId">协议所属应用
-    <select :value="node.protocolAppId||''" @change="setProtocolOwner">
-      <option value="">请选择应用</option>
-      <option v-for="app in applications" :key="app.id" :value="app.id">{{app.app_name}}</option>
-    </select>
-  </label>
+  <div v-if="!loadingApps&&(external||appsError||unavailable)" class="app-help">
+    <span v-if="appsError" role="alert" class="error">上位应用加载失败，{{appsError}}</span>
+    <span v-else-if="!applications.length" role="status">暂无可用的上位应用。请到<RouterLink to="/application">应用管理</RouterLink>新建或启用「上位（对接应用）」。</span>
+    <span v-else-if="unavailable" role="alert" class="error">原应用不可用，请重新选择或在<RouterLink to="/application">应用管理</RouterLink>中检查启用状态。</span>
+    <span v-else>只有选定的上位应用可以调用发布后的任务。</span>
+    <button type="button" @click="refreshApps++">刷新应用</button>
+  </div>
+  <p v-if="!external&&programId&&node.taskCode" class="muted">如需停止已发布版本的外部调用，请在「任务发布」中下架。</p>
+  <template v-if="!external||owner">
+  <label v-if="external">对外任务编码<input v-model.trim="node.taskCode" maxlength="64" autocomplete="off" placeholder="例如 MOVE_01"></label>
   <label>任务协议
     <select aria-label="任务协议" :disabled="!owner" :value="protocolValue"
       @change="setProtocol(($event.target as HTMLSelectElement).value)">
@@ -127,7 +163,7 @@ function mapValue(point:TaskContractField){
   </label>
   <RouterLink v-if="owner&&node.protocolMode==='stacker'" :to="{path:'/protocol',query:{appId:owner,taskParameters:'0',programId}}">查看所属应用协议</RouterLink>
   <RouterLink v-else-if="owner" :to="{path:'/protocol',query:{appId:owner,taskParameters:'1',programId}}">维护任务参数点位</RouterLink>
-  <label v-if="node.ownerAppId">对外任务编码<input v-model.trim="node.taskCode" maxlength="64" autocomplete="off"></label>
+  <p v-if="external" class="muted">填写编码、选择协议并添加至少一个步骤，保存后到「任务发布」发布。</p>
   <div v-if="node.protocolMode==='stacker'" role="group" aria-label="支持的堆垛机作业">
     <label v-for="(name,index) in ['入库','出库','移库']" :key="name">
       <input type="checkbox" :value="index+1" :checked="(node.supportedTaskTypes||[1,2,3]).includes(index+1)" @change="node.supportedTaskTypes=($event.target as HTMLInputElement).checked?[...(node.supportedTaskTypes||[1,2,3]),index+1]:(node.supportedTaskTypes||[1,2,3]).filter(type=>type!==index+1)">{{name}}
@@ -144,4 +180,11 @@ function mapValue(point:TaskContractField){
       </tr>
     </tbody>
   </table>
+  </template>
 </template>
+
+<style scoped>
+.app-help{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.app-help span{flex:1}
+.app-help button{flex:none;font-size:12px;padding:4px 8px}
+</style>

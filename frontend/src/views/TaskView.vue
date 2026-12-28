@@ -9,16 +9,22 @@ import {post} from '../api/client'
 import {captureUserActivity} from '../utils/userActivity'
 import {parsePointObject} from '../utils/pointJson'
 import {uuidV4} from '../utils/uuid.ts'
-import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type CallingApplication,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
+import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
 import {stationInput,stationInputText} from '../program/stationInput'
 import {liftHeightInput,liftHeightInputText,liftHeightMaxMm,liftHeightProtocolMax} from '../program/liftHeightInput'
 import {rememberedDirectory,rememberDirectory,pickLocalDirectory,supportsLocalDirectory,directoryAllowsWrite,waitForDirectoryAccess,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
 const route=useRoute()
-const programs=ref<Program[]>([]),catalog=ref<Catalog[]>([]),callingApps=ref<CallingApplication[]>([])
+const programs=ref<Program[]>([]),catalog=ref<Catalog[]>([])
 const fresh=():Program=>({id:'',name:'新程序',directory:'',definition:{nodes:[{...makeNode('TASK'),label:'任务'}]}})
 const program=ref<Program>(fresh()),selected=ref<ProgramNode>(makeNode('PROTOCOL')),run=ref<Run>(),error=ref(''),dirty=ref(false),working=ref(false),lockedProgram=ref('')
 const busy=computed({get:()=>working.value||!!lockedProgram.value&&lockedProgram.value===program.value.id,set:value=>{working.value=value}})
 const root=computed(()=>program.value.definition.nodes[0])
+// Keep the pending choice across node changes. Only ownerAppId is persisted.
+const externalAccess=ref(false)
+watch(root,node=>{externalAccess.value=!!node?.ownerAppId},{immediate:true})
+const missingCaller=computed(()=>externalAccess.value&&!root.value.ownerAppId)
+const showCallerError=ref(false)
+watch(missingCaller,missing=>{if(!missing)showCallerError.value=false})
 selected.value=root.value
 const notice=ref<{text:string;tone:'notice'|'error'|'warning'|'info'}>()
 const canPickDirectory=supportsLocalDirectory()
@@ -141,9 +147,8 @@ function outputTarget(field:string,completion=false):string{try{return String(ob
 function changeOperation(){if(!selected.value)return;selected.value.inputs={};selected.value.outputs={};selected.value.completionOutputs={};fields.value=Object.fromEntries(inputFields.value.map(f=>[f.field_name,f.default_value==null?'':fieldText(f.field_name,f.default_value)]));outputText.value='{}';completionText.value='{}';dirty.value=true}
 
 async function load(){
-  const [saved,protocols,apps]=await Promise.all([post<Program[]>('/program/list'),post<Catalog[]>('/program/protocols'),
-    post<CallingApplication[]>('/program/task/applications').catch(()=>[] as CallingApplication[])])
-  programs.value=saved;catalog.value=protocols;callingApps.value=apps
+  const [saved,protocols]=await Promise.all([post<Program[]>('/program/list'),post<Catalog[]>('/program/protocols')])
+  programs.value=saved;catalog.value=protocols
 }
 async function selectLocalDirectory(operation: () => Promise<LocalDirectory>) {
   const controller = new AbortController()
@@ -157,7 +162,9 @@ async function save(){
   if(busy.value||inFlight.value||directoryLoading.value)return
   let runtimeSaved=false,localSaved=false
   try{
-    error.value='';notice.value=undefined;program.value.name=localProjectName(program.value.name)
+    error.value='';notice.value=undefined
+    if(missingCaller.value){showCallerError.value=true;return}
+    program.value.name=localProjectName(program.value.name)
     if(selectedInTree.value)applyDraft(true);validateRepeats(program.value.definition.nodes)
     busy.value=true
     const writable = directoryWritable.value ? localDirectory.value : null
@@ -365,6 +372,7 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
 <template>
 <div class="page">
   <p v-if="error" role="alert" class="error message">{{error}} <button @click="error=''">关闭</button></p>
+  <p v-if="showCallerError" role="alert" class="error message">请在 TASK 根节点选择调用应用，或将调用方式改为「WCS 内部」。<button @click="showCallerError=false">关闭</button></p>
   <p v-if="directoryAccess" role="status" class="info message">
     请在浏览器的文件夹选择窗口中确认本机保存目录。
     <button type="button" @click="cancelDirectoryAccess">取消等待</button>
@@ -379,7 +387,6 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
     <button v-if="canPickDirectory" :disabled="busy||inFlight||directoryLoading" aria-label="选择保存目录" :title="localPath" @click="browse()">保存目录</button><button :disabled="busy||dirty||!program.id" @click="showSource">JS 脚本</button><button :disabled="busy||dirty||!program.id" @click="exportProject">导出</button>
     <input ref="fileInput" class="hidden" type="file" multiple accept=".zip,.js,.xml" @change="importProject"><input ref="folderInput" class="hidden" type="file" webkitdirectory @change="importProject">
   </section>
-  <p v-if="root.ownerAppId && !root.taskCode?.trim()" role="status" class="info message">请在 TASK 根节点填写对外任务编码，保存后可在「任务发布」中发布，供 WMS 调用。</p>
   <div class="workspace">
     <section class="panel tree-panel" aria-label="程序树区域">
       <div class="tree-heading"><DesignIcon name="task/imgFrame1" /><strong>程序步骤</strong><span class="spacer"/><button aria-label="展开全部" @click="collapsed=new Set()">展开全部</button><button aria-label="折叠全部" @click="collapsed=new Set(treeRows.filter(r=>r.hasChildren).map(r=>r.key))">折叠全部</button></div>
@@ -403,7 +410,7 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
         <div class="editor-pair">
         <label>节点类型<select aria-label="节点类型" v-model="nodeType" @change="beginDraft"><option v-if="selected.type==='TASK'" value="TASK" disabled>TASK · 任务</option><option v-for="t in types" :key="t" :value="t">{{t}} · {{typeNames[t]}}</option></select></label>
         <label v-if="selected.type!=='TASK'">节点名称（程序树显示）<input aria-label="节点名称" v-model="selected.label"></label></div>
-<TaskRootSettings v-if="selected.type==='TASK'" :node="selected" :applications="callingApps" :program-id="program.id" @changed="dirty=true"/>
+<TaskRootSettings v-if="selected.type==='TASK'" v-model:external="externalAccess" :node="selected" :program-id="program.id" @changed="dirty=true"/>
 <template v-if="selected.type==='PROTOCOL'">
 <div class="editor-pair"><label>应用<select aria-label="应用" :value="selected.appId||''" @change="pickApp"><option value="">请选择应用</option><option v-for="a in appChoices" :key="a.id" :value="a.id">{{a.name}} · AppID {{a.id}}</option></select></label>
 <label>独立协议<select aria-label="独立协议" :disabled="!selected.appId" :value="`${selected.appId}:${chosen?.protocol_id??selected.protocolId}`" @change="pick"><option :value="`${selected.appId}:undefined`">请选择该应用下的协议</option><option v-for="p in appProtocols" :key="p.protocol_id" :value="`${p.app_id}:${p.protocol_id}`" :disabled="!p.available">{{p.protocol_name}} {{p.reason}}</option></select></label></div>

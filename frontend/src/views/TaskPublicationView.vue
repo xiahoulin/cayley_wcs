@@ -51,7 +51,7 @@ watch(()=>route.path==='/task-publication',active=>{
 },{immediate:true})
 function message(e:unknown){return e instanceof Error?e.message:String(e)}
 function publishReason(r:TaskRow) {
-  if(!r.ownerAppId)return '请在 TASK 根节点选择调用应用。'
+  if(!r.ownerAppId)return '请在 TASK 根节点将调用方式改为「外部访问」，并选择调用应用。'
   if(!r.taskCode)return '请在 TASK 根节点填写对外任务编码。'
   if(!r.protocolLabel)return '请在 TASK 根节点选择任务协议。'
   if(!r.protocolName)return '所选协议不可用，请返回任务编排重新选择。'
