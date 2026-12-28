@@ -5,6 +5,7 @@ import com.cayleywcs.application.security.AppKeyAuthFilter;
 import com.cayleywcs.application.security.CachedBodyHttpServletRequest;
 import com.cayleywcs.auth.JwtUser;
 import com.cayleywcs.common.exception.WcsException;
+import com.cayleywcs.common.diagnostic.Diagnostics;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -89,7 +90,8 @@ public class ApplicationTokenFilter extends OncePerRequestFilter {
             int code = result != null && result.path("isSuccess").asBoolean(false) ? 0 : (result == null ? 500 : result.path("code").asInt(500));
             JsonNode data = result == null ? null : result.get("data");
             stripPrivateFields(data);
-            write(response, code, code == 0 ? "成功" : result == null ? "服务器内部错误" : result.path("errorMessage").asText("请求失败"), requestId, data);
+            write(response, code, code == 0 ? "成功" : result == null ? "服务器内部错误" : result.path("errorMessage").asText("请求失败"),
+                    requestId, data, result == null ? null : result.get("diagnostic"));
         } catch (WcsException ex) {
             write(response, ex.getCode(), ex.getMessage(), requestId, null);
         } finally {
@@ -117,8 +119,16 @@ public class ApplicationTokenFilter extends OncePerRequestFilter {
     }
 
     private void write(HttpServletResponse response, int code, String message, String requestId, JsonNode data) throws IOException {
+        write(response, code, message, requestId, data, null);
+    }
+
+    private void write(HttpServletResponse response, int code, String message, String requestId, JsonNode data, JsonNode diagnostic) throws IOException {
         ObjectNode result = json.createObjectNode();
-        result.put("errcode", code); result.put("errmsg", message); result.put("request_id", requestId);
+        result.put("errcode", code); result.put("errmsg", Diagnostics.publicMessage(message)); result.put("request_id", requestId);
+        if (code != 0) {
+            if (diagnostic == null || !diagnostic.isObject()) diagnostic = json.valueToTree(Diagnostics.http(code, message));
+            result.set("diagnostic", diagnostic);
+        }
         result.put("timestamp", Instant.now().toString()); result.set("data", data == null ? json.nullNode() : data);
         response.setStatus(200); response.setContentType("application/json;charset=UTF-8");
         byte[] bytes = json.writeValueAsBytes(result);

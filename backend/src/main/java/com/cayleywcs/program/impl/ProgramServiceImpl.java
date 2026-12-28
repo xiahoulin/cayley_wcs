@@ -513,7 +513,7 @@ public class ProgramServiceImpl implements ProgramService {
             step=Map.of("nodeId",id,"label",node.getOrDefault("label",node.getOrDefault("name",id)),
                     "path",event.getOrDefault("stack",List.of()));
         }
-        for(String key:List.of("rawCode","severity","operationId","stopConfirmed"))if(evidence.get(key)!=null)fault.put(key,evidence.get(key));
+        for(String key:List.of("rawCode","severity","operationId","stopConfirmed","rmError"))if(evidence.get(key)!=null)fault.put(key,evidence.get(key));
         fault.put("step",step==null?Map.of("nodeId","TASK","label","TASK"):step);
         repository.finish(s.id,"failed",code,source,message,null,effect(s),fault,result(s,Map.of()));
     }

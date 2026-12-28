@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import { confirmAction } from '../utils/confirm'
 import { onMounted, ref } from 'vue'
 import {
@@ -32,7 +33,7 @@ function editType(t: DictType) { error.value = ''; editingType.value = { ...t } 
 async function saveType() {
   if (!editingType.value) return
   error.value = ''
-  if (!editingType.value.type_code?.trim() || !editingType.value.type_name?.trim()) { error.value = '类型编码和类型名称必填'; return }
+  if (!editingType.value.type_code?.trim() || !editingType.value.type_name?.trim()) { error.value = localIssue('DICT_TYPE_REQUIRED', '类型编码和类型名称必填'); return }
   try {
     if (editingType.value.id) await dictTypeUpdate(editingType.value)
     else await dictTypeCreate(editingType.value)
@@ -58,7 +59,7 @@ function editItem(i: DictItem) { error.value = ''; editingItem.value = { ...i } 
 async function saveItem() {
   if (!editingItem.value) return
   error.value = ''
-  if (!editingItem.value.item_code?.trim() || !editingItem.value.item_name?.trim()) { error.value = '字典项编码和字典项名称必填'; return }
+  if (!editingItem.value.item_code?.trim() || !editingItem.value.item_name?.trim()) { error.value = localIssue('DICT_ITEM_REQUIRED', '字典项编码和字典项名称必填'); return }
   try {
     if (editingItem.value.id) await dictItemUpdate(editingItem.value)
     else await dictItemCreate(editingItem.value)

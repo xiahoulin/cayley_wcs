@@ -65,12 +65,23 @@ class RobotManagerPlatformConnectionTest {
     }
     @Test void offlineActionReturnsDeviceErrorAndLeavesPlatformUsable()throws Exception{
         connect();assertThatThrownBy(()->adapter.execute("navigate",Map.of("station","AP0"),"offline-action",1000).get(3,TimeUnit.SECONDS))
-            .hasCauseInstanceOf(RobotManagerAdapter.RmFailure.class).satisfies(e->assertThat(((RobotManagerAdapter.RmFailure)e.getCause()).code).isEqualTo("RM_DEVICE_OFFLINE"));
+            .hasCauseInstanceOf(RobotManagerAdapter.RmFailure.class).satisfies(e->{
+                var failure=(RobotManagerAdapter.RmFailure)e.getCause();
+                assertThat(failure.code).isEqualTo("RM_DEVICE_OFFLINE");
+                assertThat(failure.rmError).containsEntry("code","RM_DEVICE_OFFLINE").containsEntry("source","rm")
+                        .containsEntry("message","机器人未连接").containsEntry("suggestion","检查 RM 的设备连接。");
+            });
+        assertThat(platform.actions).containsOnlyOnce("prepare_action").doesNotContain("navigate","authorize_send");
+        assertThat(platform.issued).isEmpty();
         assertThat(adapter.heartbeat()).isTrue();assertThat(adapter.isConnected()).isTrue();
     }
     @Test void explicitTaskReadReportsOfflineWithoutInvalidatingPlatform()throws Exception{
         connect();assertThatThrownBy(()->adapter.readDevice(points)).isInstanceOf(RobotManagerAdapter.RmFailure.class)
-            .satisfies(e->assertThat(((RobotManagerAdapter.RmFailure)e).code).isEqualTo("RM_DEVICE_OFFLINE"));
+            .satisfies(e->{
+                var failure=(RobotManagerAdapter.RmFailure)e;
+                assertThat(failure.code).isEqualTo("RM_DEVICE_OFFLINE");
+                assertThat(failure.rmError).containsEntry("message","机器人未连接").containsEntry("code","RM_DEVICE_OFFLINE");
+            });
         assertThat(adapter.heartbeat()).isTrue();assertThat(adapter.isConnected()).isTrue();
     }
     @Test void navigationWithLegacyVendorMetadataPassesTheStrictNodeContract()throws Exception{
@@ -78,13 +89,16 @@ class RobotManagerPlatformConnectionTest {
         var result=adapter.execute("navigate",Map.of("station","AP0"),"metadata-nav",1000).get(3,TimeUnit.SECONDS);
         assertThat(result).doesNotContainKeys("create_on","vendor_metadata").containsEntry("arrived",true).containsEntry("current_station","AP0");
         assertThat(com.cayleywcs.protocol.contract.PointContractValidator.payload("tcp","agv",RmProtocolCatalog.points(null,"navigate"),result,"response")).containsEntry("ret_code",0);
-        assertThat(platform.actions.stream().filter("navigate"::equals).count()).isEqualTo(1);
+        assertThat(platform.actions).containsOnlyOnce("prepare_action","authorize_send").contains("operation_status").doesNotContain("navigate");
+        assertThat(platform.issued).containsExactly("navigate");
     }
     @Test void liftWithVendorMetadataMapsActualHeightAndPassesTheStrictNodeContract()throws Exception{
         connect();platform.actionsSucceed=true;
         var result=adapter.execute("lift",Map.of("height",.06),"metadata-lift",1000).get(3,TimeUnit.SECONDS);
         assertThat(result).doesNotContainKeys("create_on","vendor_metadata","height").containsEntry("actual_height",.06).containsEntry("reached",true);
         assertThat(com.cayleywcs.protocol.contract.PointContractValidator.payload("tcp","agv",RmProtocolCatalog.points(null,"lift"),result,"response")).containsEntry("jack_error_code",0);
+        assertThat(platform.actions).containsOnlyOnce("prepare_action","authorize_send").contains("operation_status").doesNotContain("lift");
+        assertThat(platform.issued).containsExactly("lift");
     }
     @Test void extraMetadataDoesNotDisableRequiredFieldOrTypeValidation(){
         var points=RmProtocolCatalog.points(null,"navigate");
@@ -108,6 +122,9 @@ class RobotManagerPlatformConnectionTest {
         static final ObjectMapper JSON=new ObjectMapper();
         final HttpServer http;final ServerSocket tcp;final Set<Socket> clients=ConcurrentHashMap.newKeySet();
         final Queue<String> actions=new ConcurrentLinkedQueue<>();final AtomicInteger owners=new AtomicInteger();
+        final Queue<String> issued=new ConcurrentLinkedQueue<>();
+        final Map<String,String> prepared=new ConcurrentHashMap<>();
+        final Set<String> authorized=ConcurrentHashMap.newKeySet();
         volatile boolean online,unauthorized,actionsSucceed,physicalIdle;volatile Boolean faultsKnown;volatile String statusCode="0";
         Platform()throws Exception{
             http=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
@@ -118,18 +135,45 @@ class RobotManagerPlatformConnectionTest {
         void serve(Socket s){try(s;var in=new BufferedReader(new InputStreamReader(s.getInputStream(),StandardCharsets.UTF_8))){
             String line;while((line=in.readLine())!=null){var request=JSON.readValue(line,Map.class);String action=Objects.toString(request.get("action"));actions.add(action);
                 if(action.equals("auth")&&Boolean.TRUE.equals(request.get("bind_session")))owners.incrementAndGet();
-                String code=unauthorized?"RM_UNAUTHORIZED":action.equals("status")?statusCode:Set.of("navigate","lift").contains(action)&&!actionsSucceed?"RM_DEVICE_OFFLINE":"0";
+                String code=unauthorized?"RM_UNAUTHORIZED":action.equals("status")?statusCode:action.equals("prepare_action")&&!actionsSucceed?"RM_DEVICE_OFFLINE":"0";
                 Map<String,Object> state=new LinkedHashMap<>();state.put("communication",online?"CONNECTED":"DISCONNECTED");state.put("operation",online?"IDLE":"UNKNOWN");state.put("observed_at",System.currentTimeMillis());state.put("error",online?"":"机器人未连接");state.put("faults",List.of());if(faultsKnown!=null)state.put("faults_known",faultsKnown);
                 // Keep an old value in offline state to prove the adapter cannot present it as current.
                 state.put("points",Map.of("1",Map.of("field","loc_x","value",1.25,"quality","GOOD")));
                 if(physicalIdle){var physical=new LinkedHashMap<String,Object>();int point=1;for(var field:Map.<String,Object>of("loc_current_station","AP0","speed_is_stop",true,"speed_vx",0,"speed_vy",0,"speed_w",0,"jack_jack_speed",0,"jack_jack_error_code",0,"jack_jack_emc",false).entrySet())physical.put(Integer.toString(point++),Map.of("field",field.getKey(),"value",field.getValue(),"quality","GOOD"));state.put("points",physical);}
-                var result=new LinkedHashMap<String,Object>();result.put("ret_code",0);result.put("create_on","2026-11-17T18:00:45");result.put("vendor_metadata",Map.of("version",1));
-                if(action.equals("navigate"))result.putAll(Map.of("arrived",true,"task_status",4,"target_id","AP0","current_station","AP0","is_stop",true));
-                if(action.equals("lift"))result.putAll(Map.of("reached",true,"height",.06,"jack_state",2,"jack_error_code",0));
-                var reply=Map.of("request_id",unauthorized?"":request.get("request_id"),"code",code,"source","rm","message",code.equals("0")?"正常":"设备或认证不可用","data",action.equals("status")?state:Map.of("status","SUCCEEDED","result",result));
+                Object data=!code.equals("0")?Map.of():switch(action){
+                    case "auth" -> Map.of();
+                    case "ping" -> Map.of("recovery_contract",2,"min_timeout_ms",500,"max_timeout_ms",3600000);
+                    case "status" -> state;
+                    case "prepare_action","authorize_send","operation_status" -> operation(action,(Map<?,?>)request.get("data"));
+                    default -> throw new IOException("Unexpected action "+action);
+                };
+                String message=code.equals("0")?"正常":code.equals("RM_DEVICE_OFFLINE")?"机器人未连接":"设备或认证不可用";
+                var reply=new LinkedHashMap<String,Object>(Map.of("request_id",unauthorized?"":request.get("request_id"),"code",code,"source","rm","message",message,"data",data));
+                if(code.equals("RM_DEVICE_OFFLINE"))reply.put("diagnostic",Map.of("code",code,"reason",message,"suggestion","检查 RM 的设备连接。"));
                 s.getOutputStream().write((JSON.writeValueAsString(reply)+"\n").getBytes(StandardCharsets.UTF_8));
             }
         }catch(Exception ignored){}finally{clients.remove(s);}}
+        Map<String,Object> operation(String action,Map<?,?> data)throws IOException{
+            String id=(String)data.get("action_request_id"),op=(String)data.get("operation");
+            var view=new LinkedHashMap<String,Object>(Map.of("action_request_id",id,"robot_id",1,"operation",op,"sent",false));
+            if(action.equals("prepare_action")){
+                if(prepared.putIfAbsent(id,op)!=null)throw new IOException("Duplicate prepare");
+                view.put("phase","ADMITTED");
+            }else if(!op.equals(prepared.get(id))){
+                throw new IOException("Unknown operation");
+            }else if(action.equals("authorize_send")){
+                if(!("permit-"+id).equals(data.get("permit")))throw new IOException("Wrong permit");
+                issued.add(op);authorized.add(id);view.put("phase","AUTHORIZED");
+            }else if(!authorized.contains(id)){
+                view.put("phase","WAITING_AUTHORIZATION");view.put("permit","permit-"+id);
+            }else{
+                var result=new LinkedHashMap<String,Object>();result.put("ret_code",0);result.put("create_on","2026-11-17T18:00:45");result.put("vendor_metadata",Map.of("version",1));
+                if(op.equals("navigate"))result.putAll(Map.of("arrived",true,"task_status",4,"target_id","AP0","current_station","AP0","is_stop",true));
+                if(op.equals("lift"))result.putAll(Map.of("reached",true,"height",.06,"jack_state",2,"jack_error_code",0));
+                view.put("phase","SUCCEEDED");view.put("sent",true);view.put("result",result);
+            }
+            return view;
+        }
         void dropClients(){clients.forEach(s->{try{s.close();}catch(IOException ignored){}});}
         @Override public void close(){http.stop(0);try{tcp.close();}catch(IOException ignored){}dropClients();}
     }

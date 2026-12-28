@@ -102,7 +102,7 @@ export const auth = reactive({
     if (grant.session_version !== 2 || !browserSid(grant.access_token) || !grant.user_name
         || !Number.isSafeInteger(grant.tenant_id) || !Number.isSafeInteger(grant.user_id)
         || projectScope(grant.access_token) !== `${grant.tenant_id}:${grant.user_id}`) {
-      throw new Error('统一登录返回的账号信息不一致，请重新登录。')
+      throw Object.assign(new Error('统一登录返回的账号信息不一致，请重新登录（WCS_SSO_IDENTITY）'), { code: 'WCS_SSO_IDENTITY' })
     }
     this.setSession(grant.access_token, grant.user_name, true)
   },

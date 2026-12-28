@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import DesignIcon from '../components/DesignIcon.vue'
 import TableFooter from '../components/TableFooter.vue'
 import { confirmAction } from '../utils/confirm'
@@ -67,7 +68,7 @@ async function clear(a: Alarm) {
   try { await alarmClear(a.id); await load() } catch (e: any) { error.value = e?.message || '清除失败' }
 }
 async function resetFault() {
-  if (!resetAppId.value) { error.value = '请选择要复位的设备应用'; return }
+  if (!resetAppId.value) { error.value = localIssue('RESET_DEVICE', '请选择要复位的设备应用'); return }
   if (!await confirmAction(`向应用「${appName(resetAppId.value)}」下发故障复位脉冲？`)) return
   try { await alarmResetFault(resetAppId.value); await load() } catch (e: any) { error.value = e?.message || '复位失败' }
 }

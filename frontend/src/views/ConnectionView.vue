@@ -6,7 +6,8 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref } from 'vue'
 import { connectionStatus, connectionOpen, connectionClose, connectionReconnect, type SlotUsage } from '../api/wcs'
 import { monitoredApplications, applicationState, setApplicationState, type MonitoredApplication, type ApplicationState, type StatePoint } from '../api/deviceState'
 import { connectionStateLabel, robotConnectionLabel } from '../utils/connectionLabels'
-import { linkedDoorPoint, pointQuality, stateSettingPayload } from '../utils/statePoints'
+import { linkedDoorPoint, pointQuality, pointWriteReason, stateSettingPayload } from '../utils/statePoints'
+import { localIssue } from '../utils/diagnostic'
 import AgvCollectionPanel from '../components/AgvCollectionPanel.vue'
 import CollectionConfigPanel from '../components/CollectionConfigPanel.vue'
 import AgvNavigationPanel from '../components/AgvNavigationPanel.vue'
@@ -33,13 +34,13 @@ const stateAppName = computed(() => state.value?.appName || apps.value.find(app 
 const settingsLocked = computed(() => busy.value || !!stateError.value || now.value - fetchedAt.value >= 6000)
 const editingPoint = computed(() => state.value?.points.find(p => p.field === editing.value?.field))
 const editReason = computed(() => {
-  if (!state.value || !editing.value || !editingPoint.value) return '点位已变化，请重新打开设置窗口。'
+  if (!state.value || !editing.value || !editingPoint.value) return localIssue('POINT_CHANGED', '点位已变化，请重新打开设置窗口')
   const previous = editing.value.state, current = state.value, point = editingPoint.value
-  if (previous.appId !== current.appId || previous.protocolId !== current.protocolId || previous.configurationEpoch !== current.configurationEpoch) return '应用点位配置已变化，请重新打开设置窗口。'
-  if (stateError.value || now.value - fetchedAt.value >= 6000) return '状态更新中断，请刷新状态后重试。'
-  if (!point.writable || !point.canSet) return point.reason || '该点位当前不可设置'
+  if (previous.appId !== current.appId || previous.protocolId !== current.protocolId || previous.configurationEpoch !== current.configurationEpoch) return localIssue('POINT_CONFIG_CHANGED', '应用点位配置已变化，请重新打开设置窗口')
+  if (stateError.value || now.value - fetchedAt.value >= 6000) return localIssue('POINT_STALE', '状态更新中断，请刷新并核对最新状态')
+  if (!point.writable || !point.canSet) return pointWriteReason(point)
   const linked = linkedDoorPoint(current, point)
-  if (current.deviceType === 'auto_door' && ['cmd_Open', 'cmd_Close'].includes(point.field) && (!linked?.writable || !linked.canSet)) return '自动门联动点位当前不可设置'
+  if (current.deviceType === 'auto_door' && ['cmd_Open', 'cmd_Close'].includes(point.field) && (!linked?.writable || !linked.canSet)) return localIssue('DOOR_INTERLOCK', '自动门联动点位当前不可设置，请核对联动点位和写入权限')
   return ''
 })
 const collectionApp = ref<MonitoredApplication>()

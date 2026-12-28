@@ -4,9 +4,10 @@ import {
   connectionStatus, alarmActive,
   monitorWsTicket, type ConnectionSnapshot, type SlotUsage, type Alarm,
 } from '../api/wcs'
-import {post} from '../api/client'
+import {ApiError,post} from '../api/client'
 import { monitorConnector } from '../api/monitorSocket'
 import {terminal,type Run} from '../program/model'
+import {runNotice} from '../program/recovery'
 import { auth } from '../store/auth'
 import { dashboardDevices, saveDashboardSelection, type DashboardDevice } from '../api/dashboard'
 import DesignIcon from '../components/DesignIcon.vue'
@@ -21,6 +22,8 @@ const devices = ref<DashboardDevice[]>([]), deviceError = ref(''), devicesFetche
 const editing = ref<DashboardDevice>(), selectedFields = ref<string[]>([]), saving = ref(false), editError = ref('')
 let devicesPending = false, devicesVersion = 0
 const wsConnected = ref(false)
+const monitorError = ref('')
+const disconnected = '实时监控已断开，正在轮询。请核对网络和监控服务（WCS_MONITOR_DISCONNECTED）'
 const openMonitor = monitorConnector(import.meta.env.VITE_BASE_API, import.meta.env.VITE_WCS_MONITOR_PATH)
 let timer: number | undefined
 let reconnectTimer: number | undefined
@@ -45,6 +48,10 @@ const REST_CALIBRATION_MS = 30_000
 const programNames = ref<Record<string,string>>({})
 const normalCommunicationCount = computed(() => conns.value.filter((c) => c.state === 'RUNNING').length)
 const runningPrograms = computed(() => programRuns.value.filter((c) => !terminal(c.state)))
+function programSummary(run: Run) {
+  const {text,codes}=runNotice(run)
+  return (text || '准备中') + (codes ? `（${codes}）` : '')
+}
 
 function levelClass(l: string) {
   return l === 'warn' ? 'warn' : l === 'info' ? 'muted' : 'err'
@@ -203,6 +210,7 @@ async function connectWs() {
       if (ws !== socket || epoch !== session || stopped) return
       ws = undefined
       wsConnected.value = false
+      monitorError.value = disconnected
       scheduleReconnect()
     }
     socket.onerror = () => {
@@ -220,12 +228,18 @@ async function connectWs() {
         frameVersion++
         lastFrameAt = performance.now()
         wsConnected.value = true
+        monitorError.value = ''
         conns.value = msg.connections
         slots.value = msg.slots
         alarms.value = msg.alarms
       } catch { /* ignore */ }
     }
-  } catch { scheduleReconnect() }
+  } catch (error) {
+    if (stopped || session !== epoch) return
+    monitorError.value = error instanceof ApiError || (error instanceof Error && /（WCS_MONITOR_(TICKET|CONNECT)）$/.test(error.message))
+      ? error.message : disconnected
+    scheduleReconnect()
+  }
   finally { connecting = false }
 }
 
@@ -247,7 +261,9 @@ onUnmounted(() => {
 
 <template>
   <div>
-    <div class="dashboard-live"><span :class="['live-dot',wsConnected?'online':'']"></span><span>{{wsConnected?'实时数据已连接':'状态轮询中'}}</span><span v-if="!openMonitor" class="tag err">监控连接配置无效</span><span class="spacer"/><span>连接槽 {{slots.used}} / {{slots.max}}</span></div>
+    <div class="dashboard-live"><span :class="['live-dot',wsConnected?'online':'']"></span><span>{{wsConnected?'实时数据已连接':'状态轮询中'}}</span><span class="spacer"/><span>连接槽 {{slots.used}} / {{slots.max}}</span></div>
+    <p v-if="!openMonitor" class="tag err" role="alert">监控连接配置无效，请核对站点地址和监控路径（WCS_MONITOR_CONFIG）</p>
+    <p v-else-if="monitorError" class="tag err" role="alert">{{monitorError}}</p>
     <div class="cards">
       <div class="panel stat"><div class="stat-label">设备应用<DesignIcon name="dashboard/imgFrame14" /></div><div class="n">{{devices.length||conns.length}}</div></div>
       <div class="panel stat"><div class="stat-label">通信正常<DesignIcon name="dashboard/imgFrame15" /></div><div class="n" style="color:var(--ok)">{{normalCommunicationCount}}</div></div>
@@ -277,10 +293,10 @@ onUnmounted(() => {
         <div class="panel alarms">
           <div class="alarm-head">进行中程序任务</div>
           <div v-for="c in runningPrograms" :key="c.id" class="alarm-row">
-            <span :class="['tag', programStateClass(c.state)]">{{ {running:'运行中',waiting_navigation:'等待导航到站',waiting_application:'等待应用',paused:'已暂停',pausing:'正在暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止'}[c.state]||c.state }}</span>
+            <span :class="['tag', programStateClass(c.state)]">{{ {running:'运行中',waiting_navigation:'等待导航到站',waiting_application:'等待应用',waiting_recovery:'等待异常恢复',paused:'已暂停',pausing:'正在暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止'}[c.state]||c.state }}</span>
             <div class="alarm-msg">
               <div>{{programNames[c.program_id]||c.program_id}}</div>
-              <small class="muted">{{c.message||"准备中"}}</small><RouterLink :to="{path:'/task',query:{programId:c.program_id}}" class="summary-link">定位当前步骤</RouterLink>
+              <small class="muted">{{programSummary(c)}}</small><RouterLink :to="{path:'/task',query:{programId:c.program_id}}" class="summary-link">定位当前步骤</RouterLink>
             </div>
           </div>
           <div v-if="!runningPrograms.length" style="padding:16px;color:var(--muted)">无进行中程序任务</div>

@@ -145,7 +145,7 @@ function mapValue(point:TaskContractField){
   <div v-if="!loadingApps&&(external||appsError||unavailable)" class="app-help">
     <span v-if="appsError" role="alert" class="error">上位应用加载失败，{{appsError}}</span>
     <span v-else-if="!applications.length" role="status">暂无可用的上位应用。请到<RouterLink to="/application">应用管理</RouterLink>新建或启用「上位（对接应用）」。</span>
-    <span v-else-if="unavailable" role="alert" class="error">原应用不可用，请重新选择或在<RouterLink to="/application">应用管理</RouterLink>中检查启用状态。</span>
+    <span v-else-if="unavailable" role="alert" class="error">原应用不可用，请重新选择或在<RouterLink to="/application">应用管理</RouterLink>中检查启用状态（WCS_UI_CALLER_UNAVAILABLE）。</span>
     <span v-else>只有选定的上位应用可以调用发布后的任务。</span>
     <button type="button" @click="refreshApps++">刷新应用</button>
   </div>

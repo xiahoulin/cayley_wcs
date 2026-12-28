@@ -216,6 +216,7 @@ public class OpenProgramService {
                     "step",row.get("last_step")==null?Map.of("nodeId","TASK","label","TASK"):row.get("last_step"),
                     "occurredAt",row.get("finished_at"));
         }
+        if(row.get("diagnostic")!=null)result.put("diagnostic",row.get("diagnostic"));
         result.put("fault",fault);result.put("result",row.get("result"));
         var pending=open.pendingCommands(work.runId());
         boolean pendingPause=pending.stream().anyMatch(p->"pause".equals(p.get("action")));

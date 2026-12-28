@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import TableFooter from '../components/TableFooter.vue'
 import {usePagination,loadPagedRows} from '../utils/pagination'
 import { confirmAction } from '../utils/confirm'
@@ -59,8 +60,8 @@ function toggleEvent(t: string) {
 }
 async function save() {
   if (!editing.value) return
-  if (!editing.value.name || !editing.value.url) { error.value = '名称与 URL 必填'; return }
-  if (!editing.value.event_types.length) { error.value = '至少勾选一个事件类型'; return }
+  if (!editing.value.name || !editing.value.url) { error.value = localIssue('WEBHOOK_ENDPOINT', '名称与 URL 必填'); return }
+  if (!editing.value.event_types.length) { error.value = localIssue('WEBHOOK_EVENTS', '至少勾选一个事件类型'); return }
   try {
     if (editing.value.id) await webhookUpdate(editing.value)
     else await webhookCreate(editing.value)

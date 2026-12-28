@@ -37,7 +37,7 @@ onMounted(() => { void flow.initialize(takeCallback()) })
       <p v-if="state.pending" class="approval" role="status">已提交账号申请。请等待 WCS 管理员授权，获批后重新使用统一登录。</p>
       <p v-if="state.error" class="err-msg" role="alert">{{ state.error }}</p>
       <template v-if="state.optionsFailed">
-        <p class="err-msg" role="alert">暂时无法获取登录方式，请检查网络后重试。</p>
+        <p class="err-msg" role="alert">暂时无法获取登录方式，请检查网络后重试（WCS_LOGIN_OPTIONS）</p>
         <button type="button" class="login-btn" :disabled="loading" @click="flow.loadOptions()">重新获取登录方式</button>
       </template>
       <template v-if="state.options?.local">

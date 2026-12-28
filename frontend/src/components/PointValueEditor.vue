@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { ApplicationState, StatePoint } from '../api/deviceState'
 import { pointTypeDescription } from '../utils/pointTypes'
+import { formError, localIssue } from '../utils/diagnostic'
 import { linkedDoorPoint, parseStatePointInput, pointValueLabel, validateStatePointValue } from '../utils/statePoints'
 
 const props = defineProps<{ state: ApplicationState; point: StatePoint; allowed: boolean; reason: string; busy: boolean; error: string; currentValid: boolean }>()
@@ -32,9 +33,9 @@ function submit() {
   if (!props.allowed || props.busy) return
   localError.value = ''
   try {
-    if (choices.value && (choice.value === '' || !Object.hasOwn(choices.value, choice.value))) throw new Error('请选择设置值')
+    if (choices.value && (choice.value === '' || !Object.hasOwn(choices.value, choice.value))) throw new Error(localIssue('POINT_CHOICE', '请选择设置值'))
     emit('submit', choices.value ? validateStatePointValue(props.point, choices.value[Number(choice.value)]) : parseStatePointInput(props.point, input.value))
-  } catch (e) { localError.value = e instanceof Error ? e.message : String(e) }
+  } catch (e) { localError.value = formError(e, 'POINT_VALUE', '请核对点位类型和允许范围') }
 }
 function close() { if (!props.busy) emit('close') }
 function trapTab(event: KeyboardEvent) {

@@ -85,7 +85,7 @@ export function createMembers(post: Request, allowed: () => boolean) {
       state.rows = rows
     } catch (error) {
       if (!current(run)) return
-      state.error = statusOf(error) === 403 ? '当前账号没有管理此站点的权限。' : '无法获取成员列表，请稍后刷新。'
+      state.error = statusOf(error) === 403 ? '当前账号没有管理此站点的权限，请联系管理员（WCS_MEMBERS_FORBIDDEN）' : '无法获取成员列表，请稍后刷新（WCS_MEMBERS_UNAVAILABLE）'
     } finally {
       if (generation === run) state.busy = false
     }
@@ -128,12 +128,12 @@ export function createMembers(post: Request, allowed: () => boolean) {
       if (code === 401 || code === 403) {
         state.rows = []
         state.ids = {}
-        state.error = '没有操作权限，请核实当前登录和管理员权限。'
+        state.error = '没有操作权限，请核实当前登录和管理员权限（WCS_MEMBER_FORBIDDEN）'
         state.busy = false
         return
       }
-      state.error = code === 409 ? '成员已变更或目标账号不可用，请重新核对后再操作。'
-        : '无法确认操作结果，请核对最新状态，切勿重复提交。'
+      state.error = code === 409 ? '成员已变更或目标账号不可用，请重新核对后再操作（WCS_MEMBER_CONFLICT）'
+        : '无法确认操作结果，请核对最新状态，切勿重复提交（WCS_MEMBER_RESULT_UNKNOWN）'
     }
     // Refresh state after a decision or a lost reply. Never replay a write.
     await load(run)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import { computed, onMounted, ref } from 'vue'
 import { bindingGranted, bindingGrant, bindingCheck, applicationAll, type Application, type BindingMatch } from '../api/wcs'
 import BindingMatchDetails from '../components/BindingMatchDetails.vue'
@@ -78,7 +79,7 @@ async function saveGrant() {
     const checkedMatches = await Promise.all(ids.map(async id => [id, await bindingCheck(selectedUpstream.value!, id)] as const))
     matches.value = { ...matches.value, ...Object.fromEntries(checkedMatches) }
     const invalid = checkedMatches.find(([,m]) => !m.compatible)
-    if (invalid) { detailId.value = invalid[0]; throw new Error('所选应用存在点位或连接能力差异，请先修正后保存') }
+    if (invalid) { detailId.value = invalid[0]; throw new Error(localIssue('BINDING_CAPABILITY', '所选应用存在点位或连接能力差异，请先修正后保存')) }
     await bindingGrant(selectedUpstream.value, ids, 'dispatch', activity)
     ok.value = `已保存：${appLabel(selectedUpstream.value)} 可指挥 ${ids.length} 个下位侧应用`
     await loadGranted()

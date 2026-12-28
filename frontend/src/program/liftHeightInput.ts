@@ -1,3 +1,4 @@
+import { localIssue } from '../utils/diagnostic.ts'
 import {binding, bindingText} from './model'
 
 export const liftHeightMaxMm = 60
@@ -18,7 +19,7 @@ export function liftHeightInput(text: string, previous: unknown): unknown {
   if (text.startsWith('=')) return binding(text)
   const millimeters = Number(text)
   if (!text.trim() || !Number.isFinite(millimeters) || millimeters < 0 || millimeters > liftHeightMaxMm) {
-    throw new Error(`高度(mm)须填写 0～${liftHeightMaxMm} 之间的数字`)
+    throw new Error(localIssue('LIFT_HEIGHT', `高度(mm)须填写 0～${liftHeightMaxMm} 之间的数字`))
   }
   if (typeof previous === 'number' && liftHeightInputText(previous) === text) return previous
   return shiftHeight(millimeters, -3)

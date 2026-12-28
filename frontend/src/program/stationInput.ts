@@ -1,3 +1,4 @@
+import { localIssue } from '../utils/diagnostic.ts'
 import {binding, bindingText} from './model'
 
 /** The navigation adapter serializes the station into its native request. */
@@ -6,7 +7,7 @@ export function stationInput(text:string):unknown {
   // Accept the previous editor's quoted-string form as well as direct station IDs.
   if(text.startsWith('"')) {
     const value=binding(text)
-    if(typeof value!=='string')throw new Error('导航目标必须是站点名称，例如 AP0')
+    if(typeof value!=='string')throw new Error(localIssue('NAV_STATION', '导航目标必须是站点名称，例如 AP0'))
     return value
   }
   return text

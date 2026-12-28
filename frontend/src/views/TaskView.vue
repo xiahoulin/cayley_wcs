@@ -11,7 +11,8 @@ import {parsePointObject} from '../utils/pointJson'
 import {uuidV4} from '../utils/uuid.ts'
 import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
 import {stationInput,stationInputText} from '../program/stationInput'
-import {recoveryNotice} from '../program/recovery'
+import {runNotice} from '../program/recovery'
+import {formError,localIssue} from '../utils/diagnostic'
 import {liftHeightInput,liftHeightInputText,liftHeightMaxMm,liftHeightProtocolMax} from '../program/liftHeightInput'
 import {rememberedDirectory,rememberDirectory,pickLocalDirectory,supportsLocalDirectory,directoryAllowsWrite,waitForDirectoryAccess,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
 const route=useRoute()
@@ -50,11 +51,11 @@ const outputFields=computed(()=>operationSchema.value?.outputs||chosen.value?.ou
 const completionFields=computed(()=>operationSchema.value?.completion_outputs||[])
 const unsupportedOutputs=computed(()=>Object.keys(selected.value?.outputs||{}).filter(key=>!outputFields.value.some(f=>f.field_name===key)))
 const states:Record<string,string>={running:'运行中',waiting_application:'等待应用',waiting_navigation:'等待导航到站',waiting_recovery:'等待异常恢复',pausing:'正在暂停',paused:'已暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止',completed:'已完成',failed:'失败',cancelled:'已停止',interrupted:'服务中断'}
-const recovery=computed(()=>run.value && recoveryNotice(run.value))
-const runMessage=computed(()=>recovery.value?.text ?? run.value?.message)
+const diagnostic=computed(()=>run.value && runNotice(run.value))
+const runMessage=computed(()=>diagnostic.value?.text)
 function showRunNotice(current:Run) {
   const {state}=current
-  const message=recoveryNotice(current)?.text ?? current.message
+  const message=runNotice(current).text
   if(state==='completed') {
     notice.value={text:'程序已完成',tone:'notice'}
   } else if(terminal(state)) {
@@ -67,7 +68,7 @@ function showRunNotice(current:Run) {
   }
 }
 const pausableStates=['paused','pausing','pause_unconfirmed']
-const fail=(e:unknown)=>{error.value=e instanceof Error?e.message:String(e)}
+const fail=(e:unknown)=>{error.value=formError(e,'PROGRAM_INPUT','请核对任务节点和输入参数')}
 function navigationStation(field:string,n=selected.value){return catalog.value.some(p=>p.app_id===n?.appId && matchesProtocol(p,n) && (field==='nav_station' && p.function_api===3051 || field==='station' && p.adapter_type==='robot_manager'))}
 function hasLiftHeight(n:ProgramNode) {
   const protocol=protocolFor(n)
@@ -81,7 +82,7 @@ function fieldText(field:string,value:unknown,n=selected.value){
 }
 function outputPlaceholder(field:string){const names:Record<string,string>={ret_code:'navCode',err_msg:'navMessage',current_station:'currentStation',target_id:'targetStation'};return `例如 task.${names[field]||field}（留空不映射）`}
 function object(text:string){return parsePointObject(text)}
-function outputs(text=outputText.value){const map=object(text);if(Object.values(map).some(v=>typeof v!=='string'))throw new Error('输出映射的值必须是 task.name 或 system.name 字符串');return map as Record<string,string>}
+function outputs(text=outputText.value){const map=object(text);if(Object.values(map).some(v=>typeof v!=='string'))throw new Error(localIssue('OUTPUT_MAPPING', '输出映射的值必须是 task.name 或 system.name 字符串'));return map as Record<string,string>}
 function applyDraft(requireHeight=false){const n=selected.value;if(!n)return
   if(n.type==='SET')n.value=binding(valueText.value)
   if(n.type==='CALL'){n.inputs=object(inputText.value);n.outputs=outputs()}
@@ -104,7 +105,7 @@ function select(n:ProgramNode){try{if(selectedInTree.value)applyDraft();selected
 function beginDraft(){try{applyDraft();select(makeNode(nodeType.value))}catch(e){fail(e)}}
 async function choose(id:string){
   if(dirty.value&&!await confirmAction('放弃当前未保存的修改？'))return false
-  if(id&&!programs.value.some(p=>p.id===id))throw new Error('工程已移除，请刷新任务列表。')
+  if(id&&!programs.value.some(p=>p.id===id))throw new Error(localIssue('PROJECT_REMOVED', '工程已移除，请刷新任务列表。'))
   program.value=id?structuredClone(toRaw(programs.value.find(p=>p.id===id)!)):fresh();run.value=undefined;anchor.value='';collapsed.value=new Set();dirty.value=false;error.value='';notice.value=undefined
   select(root.value);anchor.value=root.value.id
   localStorage.setItem('wcs.program.selected',id)
@@ -118,7 +119,7 @@ async function choose(id:string){
       }).catch(() => { /* The Save button can reopen the directory picker. */ })
     }
   }
-  catch{if(program.value.id===id)notice.value={text:'本机目录记录不可用，请重新选择保存目录。',tone:'warning'}}
+  catch{if(program.value.id===id)notice.value={text:localIssue('DIRECTORY_UNAVAILABLE','本机目录记录不可用，请重新选择保存目录'),tone:'warning'}}
   finally{if(program.value.id===id)directoryLoading.value=false}
   if(id)try{const current=await post<Run|Record<string,never>>('/program/current',{programId:id});if(program.value.id===id&&current.id)run.value=current as Run}catch(e){fail(e)}
   return true
@@ -129,9 +130,9 @@ function add(){try{error.value='';if(selected.value.type==='TASK')return;applyDr
   const n={...base,...structuredClone(toRaw(selected.value)),id:base.id}
   if(base.children)n.children=[];if(base.branches)n.branches=[]
   const s=rows.value.find(r=>r.node.id===anchor.value)?.node
-  if(['ELSEIF','ELSE'].includes(n.type)){if(s?.type!=='IF')throw new Error('请在左侧选择 IF 节点，再添加分支');const branches=s.branches||(s.branches=[]);if(branches.some(b=>b.type==='ELSE'))throw new Error('ELSE 必须是最后一个分支');branches.push(n)}
-  else if(placement.value==='child'){if(!s||!s.children||s.programId)throw new Error('请在左侧选择支持嵌套的父节点');s.children.push(n)}
-  else if(placement.value==='after'){const row=rows.value.find(r=>r.node===s);if(!row||['TASK','ELSEIF','ELSE'].includes(s!.type))throw new Error('请在左侧选择普通节点');row.parent.splice(row.parent.indexOf(s!)+1,0,n)}
+  if(['ELSEIF','ELSE'].includes(n.type)){if(s?.type!=='IF')throw new Error(localIssue('BRANCH_PARENT', '请在左侧选择 IF 节点，再添加分支'));const branches=s.branches||(s.branches=[]);if(branches.some(b=>b.type==='ELSE'))throw new Error(localIssue('BRANCH_ORDER', 'ELSE 必须是最后一个分支', '请调整分支顺序'));branches.push(n)}
+  else if(placement.value==='child'){if(!s||!s.children||s.programId)throw new Error(localIssue('NODE_PARENT', '请在左侧选择支持嵌套的父节点'));s.children.push(n)}
+  else if(placement.value==='after'){const row=rows.value.find(r=>r.node===s);if(!row||['TASK','ELSEIF','ELSE'].includes(s!.type))throw new Error(localIssue('NODE_POSITION', '请在左侧选择普通节点'));row.parent.splice(row.parent.indexOf(s!)+1,0,n)}
   else root.value.children!.push(n)
   collapsed.value=new Set();dirty.value=true;anchor.value=n.id;select(n)
 }catch(e){fail(e)}}
@@ -198,7 +199,7 @@ async function save(){
     await load();select(rows.value.find(r=>r.node.id===selectedId)?.node||makeNode(nodeType.value))
   }catch(e){
     if (e instanceof DOMException && e.name === 'NotAllowedError') directoryWritable.value = false
-    if(canPickDirectory&&runtimeSaved&&!localSaved){dirty.value=true;error.value='后台运行副本已保存，但本机工程保存失败：'+(e instanceof Error?e.message:String(e))+' 请重试保存。'}
+    if(canPickDirectory&&runtimeSaved&&!localSaved){dirty.value=true;error.value='后台运行副本已保存，本机工程保存失败。'+formError(e,'LOCAL_SAVE','请核对目录权限和磁盘空间')}
     else if(!isPickerCancelled(e))fail(e)
   }finally{busy.value=false}
 }
@@ -217,19 +218,19 @@ async function confirmNavigationRestart() {
   if(!confirmation||inFlight.value||busy.value)return
   const device=confirmation.appName||catalog.value.find(p=>p.app_id===confirmation.appId)?.app_name||`设备 ${confirmation.appId}`
   const expired=()=>Date.now()>=confirmation.expiresAt
-  if(expired()){error.value='车辆状态确认已过期，请重新点击「运行程序」获取最新状态。';return}
+  if(expired()){error.value=localIssue('NAV_CONFIRMATION_EXPIRED', '车辆状态确认已过期，请重新点击「运行程序」获取最新状态。');return}
   const agreed=await confirmAction(
     `请确认现场已允许停止「${device}」去往「${confirmation.stationName}」的这次导航。确认后，WCS 将取消该导航，核实车辆停稳，再从头运行「${program.value.name}」。`,
     '取消当前导航并重跑')
   if(!agreed||navigationConfirmation.value?.token!==confirmation.token)return
-  if(expired()){error.value='车辆状态确认已过期，请重新点击「运行程序」获取最新状态。';return}
+  if(expired()){error.value=localIssue('NAV_CONFIRMATION_EXPIRED', '车辆状态确认已过期，请重新点击「运行程序」获取最新状态。');return}
   await start(confirmation.token)
 }
 async function start(navigationRestartConfirmation?:string) {
   if(busy.value||inFlight.value)return
   try {
     error.value=''
-    if(dirty.value||!program.value.id)throw new Error('请先保存工程')
+    if(dirty.value||!program.value.id)throw new Error(localIssue('PROJECT_UNSAVED', '请先保存工程'))
     busy.value=true
     notice.value=undefined
     const r=await post<Run>('/program/start',{programId:program.value.id,requestId:uuidV4(),navigationRestartConfirmation})
@@ -293,7 +294,7 @@ async function browse(){
   }catch(e){if(!isPickerCancelled(e))fail(e)}finally{busy.value=false}
 }
 const fileInput=ref<HTMLInputElement>(),folderInput=ref<HTMLInputElement>(),source=ref(''),sourceOpen=ref(false)
-async function showSource(){try{if(dirty.value||!program.value.id)throw new Error('请先保存工程后查看生成的 JS');const data=await post<{files:Record<string,string>}>('/program/project',{programId:program.value.id});source.value=data.files['program.js']||'';sourceOpen.value=true}catch(e){fail(e)}}
+async function showSource(){try{if(dirty.value||!program.value.id)throw new Error(localIssue('PROJECT_UNSAVED', '请先保存工程后查看生成的 JS'));const data=await post<{files:Record<string,string>}>('/program/project',{programId:program.value.id});source.value=data.files['program.js']||'';sourceOpen.value=true}catch(e){fail(e)}}
 async function downloadProject(programId:string){
   const data=await post<{name:string;content:string}>('/program/export',{programId})
   const bytes=Uint8Array.from(atob(data.content),c=>c.charCodeAt(0))
@@ -340,7 +341,7 @@ const stepNumber=computed(()=>{const row=treeRows.value.find(r=>!r.referenced&&r
 const editor = inject(taskEditorKey)
 async function openForEditing(id:string) {
   if(id===program.value.id&&(dirty.value||inFlight.value||busy.value))return true
-  if(busy.value||inFlight.value)throw new Error('当前工程正在保存或运行，暂时无法切换工程。')
+  if(busy.value||inFlight.value)throw new Error(localIssue('PROJECT_BUSY', '当前工程正在保存或运行，暂时无法切换工程。', '请等待当前操作结束'))
   await load()
   return choose(id)
 }
@@ -367,7 +368,7 @@ onMounted(async()=>{try{
   await load()
   const requested=String(route.query.programId||localStorage.getItem('wcs.program.selected')||'')
   if(requested&&programs.value.some(p=>p.id===requested))await choose(requested)
-  else if(route.query.programId)fail(new Error('该任务已被移除。'))
+  else if(route.query.programId)fail(new Error(localIssue('TASK_REMOVED', '该任务已被移除。', '请刷新任务列表')))
   timer=setInterval(poll,400)
 }catch(e){fail(e)}finally{initialized=true}})
 onUnmounted(()=>{if(editor)editor.value=null})
@@ -376,12 +377,13 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
 <template>
 <div class="page">
   <p v-if="error" role="alert" class="error message">{{error}} <button @click="error=''">关闭</button></p>
-  <p v-if="showCallerError" role="alert" class="error message">请在 TASK 根节点选择调用应用，或将调用方式改为「WCS 内部」。<button @click="showCallerError=false">关闭</button></p>
+  <p v-if="showCallerError" role="alert" class="error message">请在 TASK 根节点选择调用应用，或将调用方式改为「WCS 内部」（WCS_UI_CALLER_REQUIRED）。<button @click="showCallerError=false">关闭</button></p>
   <p v-if="directoryAccess" role="status" class="info message">
     请在浏览器的文件夹选择窗口中确认本机保存目录。
     <button type="button" @click="cancelDirectoryAccess">取消等待</button>
   </p>
-  <p v-if="notice&&!dirty" :role="notice.tone==='error'?'alert':'status'" class="message" :class="notice.tone">{{notice.text}}</p>
+  <p v-if="!dirty&&run?.state==='waiting_recovery'&&runMessage" role="status" class="message warning">{{runMessage}}</p>
+  <p v-else-if="notice&&!dirty" :role="notice.tone==='error'?'alert':'status'" class="message" :class="notice.tone">{{notice.text}}</p>
   <section class="project-bar panel" aria-label="工程文件">
     <DesignIcon name="task/imgFrame14" />
     <select class="program-picker" aria-label="打开程序" :value="program.id" :disabled="busy||inFlight" @change="choose(($event.target as HTMLSelectElement).value)"><option value="">选择程序 / 新工程</option><option v-for="p in programs" :key="p.id" :value="p.id">{{p.name}}</option></select>
@@ -454,7 +456,9 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
         <div class="insert-row"><label>插入位置<select aria-label="插入位置" v-model="placement" :disabled="inFlight"><option value="root">根节点末尾</option><option value="child">选中节点的子节点</option><option value="after">选中节点之后</option></select></label><button class="primary" :disabled="selected.type==='TASK'||inFlight||busy" @click="add">添加节点</button></div>
         <div class="move-row"><span class="muted">{{anchor?'左侧已选中节点':'先在左侧选择要调整的节点'}}</span><button :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="move(-1)"><DesignIcon name="task/imgFrame29" />上移</button><button :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="move(1)"><DesignIcon name="task/imgFrame30" />下移</button><button class="danger" :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="remove">删除</button></div>
         <div class="run-row"><button class="run-button accent" :disabled="busy||inFlight||dirty||!program.id" @click="start()"><DesignIcon name="task/imgFrame31" />运行程序</button><button v-if="navigationConfirmation" class="danger" :disabled="busy||inFlight" @click="confirmNavigationRestart">取消当前导航并重跑</button><template v-if="inFlight"><button :disabled="controlPending||pausableStates.includes(run!.state)||['resuming','stopping'].includes(run!.state)" @click="control('pause')">暂停</button><button :disabled="controlPending||!pausableStates.includes(run!.state)" @click="control('resume')">恢复</button><button class="danger" :disabled="controlPending||run!.state==='stopping'" @click="control('stop')">{{run!.state==='stopping'?'停止中':'停止'}}</button></template><strong v-if="run" :class="{error:run.state==='failed'}">{{states[run.state]||run.state}}</strong><small v-else class="muted">{{dirty?'保存工程后可运行':'运行进度直接显示在左侧程序树'}}</small></div>
-        <p v-if="run" class="run-message" :class="{error:run.state==='failed'}">{{runMessage}}<span v-if="recovery?.code">（{{recovery.code}}）</span><span v-if="run.error_code&&run.error_code!=='0'&&run.state!=='cancelled'">（{{run.error_source}}: {{run.error_code}}）</span></p>
+        <p v-if="run" class="run-message" :class="{error:run.state==='failed'}">{{runMessage}}<span v-if="diagnostic?.codes">（{{diagnostic.codes}}）</span>
+          <span v-if="diagnostic?.original" class="original-feedback">{{diagnostic.original}}</span>
+        </p>
       </div>
     </section>
   </div>
@@ -478,4 +482,6 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
 .page{display:flex;flex-direction:column;gap:14px;min-height:650px;height:calc(100dvh - 196px)}.page h3,.page p{margin:0}.panel{min-width:0}.project-bar{display:flex;align-items:center;gap:10px;padding:12px 16px;min-height:64px;flex-shrink:0}.program-picker{width:200px;min-width:120px;flex:none;height:38px;min-height:38px}.project-title{border:0;background:none;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;max-width:230px;justify-content:flex-end}.workspace{display:grid;grid-template-columns:minmax(300px,1.335fr) minmax(420px,1fr);gap:20px;flex:1;min-height:0}.tree-panel,.editor-panel{display:flex;flex-direction:column;min-height:0;overflow:hidden}.tree-heading{display:flex;align-items:center;gap:12px;padding:16px 16px 8px}.tree-heading strong{font-size:15px;font-weight:500}.tree-heading button{font-size:12px;padding:6px 10px}.tree-program{padding:8px 16px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.tree-program strong{font-size:13px;font-weight:500}.tree-program small{font-size:12px;color:var(--muted);width:100%}.tree-scroll{overflow:auto;flex:1;min-height:0;padding:0 16px 12px}.tree-row{display:flex;align-items:center;gap:8px;min-height:54px;margin:4px 0;border-radius:5px;padding:6px 8px;position:relative}.tree-row.selected{background:var(--selected)}.tree-row.current{background:var(--primary-soft);animation:stepPulse 1.6s ease-in-out infinite}.tree-row.paused{background:#fff4df;box-shadow:inset 3px 0 0 var(--accent);animation:none}.tree-row.failed{background:#fce9ed;box-shadow:inset 3px 0 0 var(--err)}.step-number{font-size:12px;color:#94a3b8;width:18px;flex:none}.tree-guides{display:flex;flex:none;align-self:stretch}.tree-guides i{width:22px;flex:none;border-left:1px solid var(--border)}.fold{border:0;padding:0;min-height:22px;width:12px;background:none;flex:none}.fold:disabled{opacity:.65;cursor:default}.node{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;padding:0;min-height:38px;background:none;text-align:left;justify-content:flex-start;white-space:normal;font-weight:400}.node:disabled{opacity:1;color:inherit;cursor:default}.node-icon{display:flex;align-items:center;justify-content:center;width:32px;height:32px;flex:none;border-radius:4px;background:var(--primary-soft)}.node-icon.repeat,.node-icon.if,.node-icon.elseif,.node-icon.else,.node-icon.while{background:#fff4df}.node-icon.wait{background:#fff5e7}.node-icon.call,.node-icon.script{background:#e9f4f7}.node-copy{display:grid;gap:2px;min-width:0;flex:1}.node-label{font-weight:500;line-height:20px;font-size:13px;overflow-wrap:anywhere}.node-copy small{font-size:12px;line-height:18px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.node-type{font-size:11px}.step-badge{display:flex;align-items:center;gap:4px;font-size:11px;white-space:nowrap;color:var(--primary-text)}.tree-legend{margin:0 16px;padding:12px 0;border-top:1px solid var(--border);display:flex;gap:20px;font-size:12px;color:var(--muted)}.tree-legend>span{display:flex;align-items:center;gap:6px}.empty{padding:60px 24px;text-align:center;color:var(--muted)}.empty p{margin-top:12px}.editor-fields{flex:1;overflow:auto;border:0;margin:0;min-width:0;padding:16px 20px}.fields{display:flex;flex-direction:column;gap:12px}.fields label,.dialog label,.modal label.field{display:grid;gap:6px;font-size:13px;font-weight:500}.fields p,.fields small{font-size:12px;line-height:1.7;font-weight:400}.fields input,.fields select{font-weight:400}.fields textarea{min-height:100px}.fields .code{min-height:240px}.editor-heading{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:0}.editor-heading strong{font-size:15px;font-weight:500}.editor-heading small{color:var(--muted)}.editor-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}.mapping-button{align-self:flex-start;margin-top:2px;font-size:12px}.repeat-options{display:flex;gap:8px}.editor-actions{padding:12px 20px 16px;display:grid;gap:10px;flex:none}.insert-row,.move-row,.run-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.insert-row{border-top:1px solid var(--border);padding-top:12px;align-items:flex-end}.insert-row label{display:grid;gap:6px;flex:1;font-size:13px}.insert-row select{min-width:0}.insert-row button{margin-bottom:2px}.move-row>span{display:none}.run-row{border-top:1px solid var(--border);padding-top:10px}.run-row small,.run-message{font-size:12px;color:var(--muted)}.run-row strong{font-size:12px;color:var(--primary-text)}.run-message{overflow-wrap:anywhere}.message{padding:10px 12px;font-size:13px;border-radius:4px;flex:none}.message.error{background:#fce9ed}.notice{background:#e8f5ef;color:var(--ok)}.error{color:var(--err)}.muted{color:var(--muted)}.hidden{display:none}.file-actions{display:flex;gap:8px}.dialog{display:flex;flex-direction:column;gap:16px}.dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}.source-dialog{width:min(1100px,96vw);height:82dvh}.source-dialog textarea{flex:1;min-height:0;white-space:pre;resize:none;font:12px/1.8 Consolas,monospace;background:#1c2e3c;color:#eef7ff}.import-options{display:grid;gap:12px;margin:20px 0}.mapping-dialog{width:min(820px,96vw)}.mapping-dialog fieldset{border:0;padding:0;margin:0}@media(max-width:1200px){.project-bar{flex-wrap:wrap}.project-title{max-width:180px}.workspace{grid-template-columns:minmax(280px,1.1fr) minmax(380px,1fr)}.tree-heading{gap:8px}.tree-heading button{font-size:11px;padding:6px}.page{min-height:720px}}@media(max-width:950px){.workspace{grid-template-columns:1fr}.page{height:auto}.tree-panel{min-height:360px;max-height:60vh}.editor-fields{max-height:65vh}.editor-actions{position:sticky;bottom:0;background:white}.project-title{display:none}.project-bar>.spacer{display:none}}
 .message.info{background:var(--primary-soft);color:var(--primary-text)}
 .message.warning{background:#fff4df;color:var(--warn)}
+.original-feedback{display:block;white-space:normal;max-height:5em;overflow:auto}
+.tree-program small,.message{overflow-wrap:anywhere}
 </style>

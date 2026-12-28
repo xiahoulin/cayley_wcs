@@ -3,6 +3,7 @@ package com.cayleywcs.config;
 import com.cayleywcs.openapi.ApplicationTokenFilter;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import com.cayleywcs.auth.JwtAuthenticationFilter;
+import com.cayleywcs.auth.AuthErrorResponse;
 import com.cayleywcs.auth.JwksController;
 import com.cayleywcs.auth.SsoController;
 import com.cayleywcs.auth.BrowserAuthController;
@@ -12,7 +13,6 @@ import java.util.List;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -42,14 +42,11 @@ public class SecurityConfig {
                 .formLogin(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .exceptionHandling(ex -> ex.authenticationEntryPoint((request, response, authEx) -> {
-                    // 未认证/令牌过期返回标准 401（带 ApiResponse JSON），而非默认 403
-                    response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED);
-                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                    response.setCharacterEncoding("UTF-8");
-                    response.getWriter().write(
-                            "{\"isSuccess\":false,\"code\":401,\"errorMessage\":\"未认证或令牌已过期\",\"data\":null}");
-                }))
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint((request, response, failure) ->
+                                AuthErrorResponse.write(response, 401, "未认证或令牌已过期"))
+                        .accessDeniedHandler((request, response, failure) ->
+                                AuthErrorResponse.write(response, 403, "当前账号无权访问该接口")))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(JwksController::isEndpoint, SsoController::publicEndpoint).permitAll()
                         .requestMatchers(HttpMethod.POST, BrowserAuthController.LOGIN, BrowserAuthController.REFRESH,

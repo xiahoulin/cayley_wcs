@@ -36,15 +36,30 @@ WCS 位于 WMS 等上位系统与现场设备之间。上位系统提交任务�
 
 保存仅更新工程草稿。已发布版本在下架或发布新版本前仍可调用。要停止受理新的外部调用，请到「任务发布」下架原版本。导入工程后需重新选择调用应用。
 
+### 查看错误和原始反馈
+
+接口失败时可读取 `diagnostic.code`、`diagnostic.reason` 和 `diagnostic.suggestion`。原有业务码与响应字段继续使用。任务编排显示当前步骤的中文原因、处理建议和错误码。设备返回未知码时保留原码，按来源给出核查建议。
+
+RM 的等待和失败信息随 `protocol_operation.rmError` 保存，失败详情见 `fault.rmError`，直接接口异常见 `data.rmError`。可核对 `code`、`source`、`message` 和 RM 明确返回的 `sent`。终态另有原始原因时保留 `original_code`、`original_source` 和 `original_message`。只保存错误相关字段，过滤凭据及内部异常信息。旧记录或无响应时，无法还原设备未提供的内容。
+
 ### 排查 RM 导航等待与超时
 
 「任务编排」显示「等待异常恢复」时，可在当前步骤查看目标站点、最近等待原因和本步骤的连续异常超时设置。超时后保留 `PROTOCOL_EXCEPTION_TIMEOUT` 和最近的等待原因。超时不代表车辆已经停稳，不能据此重发动作。
 
 | 等待原因 | 含义 |
 | --- | --- |
+| `RM_LIFT_NOT_HOME` | 顶升机构未回零，当前 RM 应用授权要求导航前回零。若上一步为顶升，请核对任务顺序和应用授权是否符合现场搬运流程。 |
+| `RM_LIFT_MOVING`、`RM_LIFT_HEIGHT_INVALID`、`RM_LIFT_SPEED_INVALID` | 顶升机构未停稳，或高度、速度反馈无效。核对机构状态和采集结果。 |
+| `RM_CHASSIS_MOVING`、`RM_CHASSIS_FEEDBACK_INVALID` | 底盘未停稳或停稳反馈无效。核对车辆速度和停车反馈。 |
+| `RM_LOCALIZATION_INVALID` | 定位置信度无效。核对车辆的实时定位状态。 |
+| `RM_NAVIGATION_ACTIVE`、`RM_NAVIGATION_FEEDBACK_INVALID`、`RM_NAVIGATION_CHANGING` | 已有导航任务、导航反馈无效或连续两次反馈不一致。核对当前导航任务。 |
+| `RM_ADMISSION_NOT_READY` | RM 仅报告首次下发条件未满足，需核对导航、底盘及顶升状态，不能据此断定顶升未回零。 |
 | `RM_NAV_PREVIOUS_ARRIVAL` | 发令前就显示目标站点已到达。RM 仍在等待能确认本次导航完成的反馈。 |
+| `RM_STATION_TASK_UNCONFIRMED`、`RM_STATION_PATH_PENDING` | 核对 1020 的任务类型、已完成路径终点及剩余路径。顶升后再去同站时，终点应与当前站和请求目标一致。 |
 | `RM_INVALID_FEEDBACK` | 缺少能确认本次动作的有效反馈。旧版 RM 的同站到达也可能显示此码。 |
 | `RM_RESPONSE_UNAVAILABLE` | WCS 未收到有效的 RM 原操作响应。 |
+
+首次下发条件未满足时，页面显示 RM 最近一次检查的结果。若等待超时，需按原操作号核实 RM 的最终发送记录和现场设备状态。延长等待时间不会改变导航授权条件。
 
 经 RM 导航时，若车辆已经停稳在目标站，支持同站确认的 RM 在授权后、下发前用最新安全反馈确认目标已满足，默认不再发送 3051。WCS 核对本次操作、设备和 `SUCCEEDED` 结果。只有 `sent=false`、`already_at_target=true`、`arrived=true`、`is_stop=true`，且当前站和目标站都与请求一致时，才按同站到位继续下一步。导航状态保留真实值 0（空闲）或 4（已到达）。同站标志只用于结果校验，无需修改已有协议点位或任务。
 

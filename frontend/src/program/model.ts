@@ -1,3 +1,4 @@
+import { localIssue, type Diagnostic, type RmDiagnostic } from '../utils/diagnostic.ts'
 import {parsePointJson} from '../utils/pointJson.ts'
 import {uuidV4} from '../utils/uuid.ts'
 export interface ProgramNode {
@@ -35,8 +36,18 @@ export interface ProtocolOperation {
   reason?:string
   timeoutMs?:number
   rmRecovery?:{action?:string;inputs?:{station?:unknown}}
+  rmError?:RmDiagnostic
 }
-export interface Run {id:string;program_id:string;state:string;current_node?:string;protocol_operation?:ProtocolOperation;current_stack?:string[];parameters?:Record<string,unknown>;error_code?:string;error_source?:string;message?:string;started_at:number;finished_at?:number;snapshot?:{nodes:ProgramNode[];programs:Record<string,{nodes:ProgramNode[]}>};events?:{seq:number;node_id:string;event_type:string;detail:unknown}[];leases?:{app_id:number;uncertain:boolean}[]}
+interface TaskFault {
+  code?:string
+  source?:string
+  message?:string
+  step?:{nodeId?:string}
+  rawCode?:string|number
+  diagnostic?:Diagnostic
+  rmError?:RmDiagnostic
+}
+export interface Run {id:string;program_id:string;state:string;current_node?:string;protocol_operation?:ProtocolOperation;fault?:TaskFault;current_stack?:string[];parameters?:Record<string,unknown>;error_code?:string;error_source?:string;message?:string;started_at:number;finished_at?:number;snapshot?:{nodes:ProgramNode[];programs:Record<string,{nodes:ProgramNode[]}>};events?:{seq:number;node_id:string;event_type:string;detail:unknown}[];leases?:{app_id:number;uncertain:boolean}[]}
 export const terminal=(s:string)=>['completed','failed','cancelled','interrupted'].includes(s)
 export const pretty=(v:unknown)=>JSON.stringify(v??null,null,2)
 export const bindingText=(v:unknown)=>v && typeof v==='object' && 'expr' in v?'='+String(v.expr):pretty(v)
@@ -69,6 +80,6 @@ export function setRepeatMode(n:ProgramNode,mode:'forever'|'count'){
 export function setRepeatCount(n:ProgramNode,value:string){n.repeatMode='count';n.repeatCount=value===''?undefined:Number(value);delete n.condition}
 export function validateRepeats(nodes:ProgramNode[]){
   for(const {node:n} of flatten(nodes))if(n.type==='REPEAT'&&n.repeatMode==='count'){
-    if(!Number.isInteger(n.repeatCount)||n.repeatCount!<1||n.repeatCount!>maxRepeatCount)throw new Error('重复次数必须是 1～1000000 的整数')
+    if(!Number.isInteger(n.repeatCount)||n.repeatCount!<1||n.repeatCount!>maxRepeatCount)throw new Error(localIssue('REPEAT_COUNT', '重复次数必须是 1～1000000 的整数'))
   }
 }

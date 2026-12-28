@@ -149,7 +149,7 @@ public class ProgramProtocolExecutor {
         var app=required(number(node.get("appId")), tenant);
         var upstream=required(work.owner(),tenant);
         if (work.tenant()!=tenant || !Boolean.TRUE.equals(upstream.getEnabled()) || !"upstream".equals(upstream.getDirection()))
-            throw new Failure("STEP_ACCESS_REVOKED","engine","任务调用应用不可用");
+            throw new Failure("STEP_CALLER_UNAVAILABLE","engine","任务调用应用不可用");
         boolean read="read".equals(node.get("operation"));
         if (!"PROGRAM".equals(work.mode()) && (read
                 ? !bindings.isGranted(work.owner(),app.getId(),tenant)
@@ -160,9 +160,9 @@ public class ProgramProtocolExecutor {
             throw new Failure("STEP_PROTOCOL_CHANGED","engine","设备当前选用的协议与任务不符");
         if (!read && node.get("bindingFingerprint")!=null
                 && !Objects.equals(node.get("bindingFingerprint"),contracts.requireMatch(upstream,app).fingerprint()))
-            throw new Failure("STEP_PROTOCOL_CHANGED","engine","受理后设备点位已变更");
+            throw new Failure("STEP_BINDING_CHANGED","engine","受理后设备点位已变更");
         if (read && Boolean.TRUE.equals(node.get("includeRaw")))
-            throw new Failure("STEP_ACCESS_REVOKED","engine","应用任务仅能读取业务点位");
+            throw new Failure("STEP_RAW_READ_DENIED","engine","应用任务仅能读取业务点位");
     }
 
     public boolean supportsMidStepControl(long tenant, Map<String,Object> node, String action) {
@@ -262,9 +262,12 @@ public class ProgramProtocolExecutor {
                     stop.checkpoint();
                     control.checkStopping();
                     var remote=adapter.recoveryStatus(operationId);
-                    if(!remote.isEmpty() && (!Objects.equals(lastRemote.get("phase"),remote.get("phase")) || !Objects.equals(lastRemote.get("reason"),remote.get("reason")))){
+                    if(!remote.isEmpty() && (!Objects.equals(lastRemote.get("phase"),remote.get("phase"))
+                            || !Objects.equals(lastRemote.get("reason"),remote.get("reason"))
+                            || !Objects.equals(lastRemote.get("rmError"),remote.get("rmError")))){
                         var view=new LinkedHashMap<String,Object>();view.put("phase",remote.get("phase"));
                         if(remote.get("reason")!=null)view.put("reason",remote.get("reason"));
+                        if(remote.get("rmError") instanceof Map<?,?> error&&!error.isEmpty())view.put("rmError",error);
                         if("WAITING_RECOVERY".equals(remote.get("phase")) && remote.get("remaining_ms") instanceof Number left){
                             long now=System.currentTimeMillis(),end=now+Math.min(timeoutMs,Math.max(0,left.longValue()));
                             if("WAITING_RECOVERY".equals(lastRemote.get("phase")) && lastRemote.get("deadlineAt") instanceof Number previous)end=Math.min(end,previous.longValue());
@@ -279,12 +282,7 @@ public class ProgramProtocolExecutor {
                 try { var response=contracts.validateResponse(selected,result.join());control.completedMovement(response);safe.set(true);return response; }
                 catch(java.util.concurrent.CompletionException ex){
                     if(!(ex.getCause() instanceof com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure failure))throw ex;
-                    if(failure.recovery.isEmpty())throw new Failure(failure.code,failure.source,failure.getMessage());
-                    var reason=failure.recovery.get("reason");
-                    if(!Objects.equals(reason,lastRemote.get("reason")) || !lastRemote.containsKey("deadlineAt"))
-                        record.accept(failure.recovery);
-                    String key="PROTOCOL_EXCEPTION_TIMEOUT".equals(failure.code)?"rawCode":"recoveryReason";
-                    throw new Failure(failure.code,failure.source,failure.getMessage(),Map.of(key,reason,"operationId",operationId));
+                    throw rmFailure(failure,operationId,lastRemote,record);
                 }
             }
             if("read".equals(node.get("operation"))) {
@@ -422,7 +420,7 @@ public class ProgramProtocolExecutor {
         } catch(SeerTcpAdapter.NavigationSafetyFailure ex) {
             throw navigationSafetyFailure(appId,ex);
         } catch(com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure ex) {
-            throw new Failure(ex.code,ex.source,ex.getMessage());
+            throw rmFailure(ex,operationId,Map.of(),record);
         } catch(com.cayleywcs.adapter.ProtocolException ex) {
             throw new Failure(String.valueOf(ex.getCode()),ex.getCause() instanceof SeerQuerySession.RemoteError?"application":"protocol",ex.getMessage(),ex.details());
         } finally {
@@ -450,6 +448,24 @@ public class ProgramProtocolExecutor {
                 leases.leave();
             }
         }
+    }
+    static Failure rmFailure(com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure failure,String operationId,
+            Map<String,Object> previous,java.util.function.Consumer<Map<String,Object>> record) {
+        var view=new LinkedHashMap<>(failure.recovery);
+        view.putIfAbsent("phase","FAILED");
+        // Preserve the first deadline and the final RM response even if both polls reported the same code.
+        if(view.get("deadlineAt") instanceof Number end && previous.get("deadlineAt") instanceof Number first
+                && first.longValue()<end.longValue()){
+            view.put("deadlineAt",first);
+            view.put("startedAt",previous.get("startedAt"));
+        }
+        view.put("rmError",failure.rmError);
+        record.accept(view);
+        var evidence=new LinkedHashMap<String,Object>();
+        evidence.put("operationId",operationId);
+        evidence.put("rmError",failure.rmError);
+        if(view.get("reason")!=null)evidence.put("PROTOCOL_EXCEPTION_TIMEOUT".equals(failure.code)?"rawCode":"recoveryReason",view.get("reason"));
+        return new Failure(failure.code,failure.source,failure.getMessage(),evidence);
     }
     private Failure navigationSafetyFailure(long appId,SeerTcpAdapter.NavigationSafetyFailure failure) {
         String source=failure.nativeCodes.contains(failure.code)?"application":"engine";

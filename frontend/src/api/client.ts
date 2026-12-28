@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { apiFailure, transportFailure, type Diagnostic } from '../utils/diagnostic.ts'
 import { auth, sameSession } from '../store/auth.ts'
 import { captureUserActivity, type UserActivity } from '../utils/userActivity.ts'
 import { BrowserSessionError, browserSession, browserExpiresSoon, isBrowserAccess } from '../browser-session.ts'
@@ -7,6 +8,7 @@ export interface ApiResponse<T> {
   isSuccess: boolean
   code: number
   errorMessage: string
+  diagnostic?: Diagnostic
   data: T
 }
 
@@ -20,7 +22,7 @@ const useBrowserLogin = import.meta.env.VITE_BROWSER_SESSION_V2 === 'true'
 const http = axios.create({ baseURL: base, timeout: 15000 })
 
 function changed(): never {
-  throw new Error('登录会话已变更，请重新操作。')
+  throw new Error('登录会话已变更，请核对当前账号和操作记录（WCS_SESSION_CHANGED）')
 }
 
 function syncCurrent(expected: string) {
@@ -42,7 +44,7 @@ async function renew(access: string) {
     auth.syncStorage()
     if (auth.token === access) {
       if (error instanceof BrowserSessionError && error.status === 401) auth.logout()
-      else auth.notice = error instanceof BrowserSessionError ? error.message : '无法续签登录，请稍后重试。'
+      else auth.notice = error instanceof BrowserSessionError ? error.message : '无法续签登录，请稍后重试（WCS_SESSION_RENEWAL）'
     }
     throw error
   }
@@ -56,7 +58,7 @@ http.interceptors.request.use(async config => {
   if (access && isBrowserAccess(access)) {
     const target = new URL(http.getUri(config), location.href)
     if (location.protocol !== 'https:' || target.origin !== location.origin || target.username || target.password) {
-      auth.notice = 'Web 会话仅支持同源 HTTPS 站点。'
+      auth.notice = 'Web 会话仅支持同源 HTTPS 站点（WCS_SESSION_ORIGIN）'
       throw new Error(auth.notice)
     }
     if (browserExpiresSoon(access)) access = syncCurrent(await renew(access))
@@ -76,10 +78,14 @@ http.interceptors.response.use(
     const status = error?.response?.status
     auth.onAuthFailure(status, header)
     if (auth.token && header === `Bearer ${auth.token}` && isBrowserAccess(auth.token)) {
-      if (status === 403) auth.notice = '当前操作未获授权，登录仍然有效。'
-      if (status === 503 || error?.code === 'ECONNABORTED') auth.notice = '服务暂时不可用，请稍后重试。'
+      if (status === 403) auth.notice = '当前操作未获授权，登录仍然有效，请核对权限（HTTP 403）'
+      if (status === 503) auth.notice = '服务暂时不可用，请核对原操作结果（HTTP 503）'
+      if (error?.code === 'ECONNABORTED') auth.notice = transportFailure(error.code)
     }
-    // Never replay a submitted request, even on 401.
+    // Keep Axios status and cancellation semantics. A failed write must never be replayed.
+    if (axios.isAxiosError(error) && !axios.isCancel(error)) {
+      error.message = status ? apiFailure(error.response?.data, status) : transportFailure(error.code)
+    }
     return Promise.reject(error)
   },
 )
@@ -89,16 +95,15 @@ export class ApiError extends Error {
   constructor(code: number, message: string) { super(message); this.name = 'ApiError'; this.code = code }
 }
 
-/** 统一拆 ApiResponse 信封：失败抛出 errorMessage。 */
 export async function post<T>(url: string, body?: unknown, signal?: AbortSignal, activity?: UserActivity): Promise<T> {
   const headers: Record<string, string> = url === '/login' ? {} : { Authorization: auth.token ? `Bearer ${auth.token}` : '' }
   if (url !== '/login' && url !== '/logout' && url !== '/monitor/ws-ticket' && isBrowserAccess(auth.token)
       && (activity ?? captureUserActivity())?.()) headers['X-Session-Activity'] = 'user'
   const resp = await http.post<ApiResponse<T>>(url, body ?? {}, { signal, headers })
   const payload = resp.data
-  if (!payload.isSuccess) {
-    throw new ApiError(payload.code, payload.errorMessage || `请求失败(${payload.code})`)
-  }
+  if (!payload || typeof payload.isSuccess !== 'boolean')
+    throw new Error('服务响应格式异常，请核对后端版本和原操作结果（WCS_RESPONSE_INVALID）')
+  if (!payload.isSuccess) throw new ApiError(payload.code, apiFailure(payload))
   return payload.data
 }
 
@@ -128,7 +133,8 @@ export async function signIn(userName: string, password: string) {
     ? await browserSession(base).login(userName, password)
     : await post<{ access_token: string; user_name: string }>('/login', { user_name: userName, password })
   if (auth.revision !== revision || auth.storedToken() !== prior) changed()
-  if (isBrowserAccess(result.access_token) !== useBrowserLogin) throw new Error('登录协议不匹配，请联系管理员。')
+  if (!result?.access_token || isBrowserAccess(result.access_token) !== useBrowserLogin)
+    throw Object.assign(new Error('登录协议不匹配，请联系管理员（WCS_LOGIN_PROTOCOL）'), { code: 'WCS_LOGIN_PROTOCOL' })
   auth.setSession(result.access_token, result.user_name)
 }
 
@@ -153,7 +159,7 @@ export async function signOut() {
   const resp = await http.post<ApiResponse<boolean>>('/logout', {}, {
     headers: { Authorization: `Bearer ${token}` },
   })
-  if (!resp.data.isSuccess || !resp.data.data) throw new Error('无法确认服务端退出。')
+  if (!resp.data?.isSuccess || !resp.data.data) throw new Error('无法确认服务端退出，请关闭浏览器并联系管理员（WCS_LOGOUT_UNKNOWN）')
 }
 
 export default http

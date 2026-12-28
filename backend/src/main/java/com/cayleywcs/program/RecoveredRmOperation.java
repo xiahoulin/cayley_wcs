@@ -30,10 +30,16 @@ class RecoveredRmOperation {
                 }
                 connections.withRobotManager(id,a->a.observeOriginal(text(rm,"action"),object(rm.get("inputs")),text(op,"operationId"),remaining,new ExecutionStop.Scope()))
                     .whenComplete((result,error)->{
-                        try{if(error==null && result!=null){
-                            var evidence=new LinkedHashMap<>(op);evidence.put("reconciledResult",result);evidence.put("reconciledAt",System.currentTimeMillis());
+                        try{
+                            var evidence=new LinkedHashMap<>(op);
+                            if(error==null && result!=null){
+                                evidence.put("reconciledResult",result);evidence.put("reconciledAt",System.currentTimeMillis());
+                            }else if((error instanceof CompletionException?error.getCause():error) instanceof com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure failure){
+                                if(evidence.containsKey("rmError")||"RM_RESPONSE_UNAVAILABLE".equals(failure.recovery.get("reason")))return;
+                                evidence.put("rmError",failure.rmError);
+                            }else return;
                             jdbc.update("update wcs_program_run set protocol_operation=?,state_version=state_version+1,updated_at=? where id=? and protocol_operation=?",encode(evidence),System.currentTimeMillis(),run,row.get("protocol_operation"));
-                        }}finally{observing.remove(run);}
+                        }finally{observing.remove(run);}
                     });
             }catch(RuntimeException e){observing.remove(run);}
         }

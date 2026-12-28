@@ -63,6 +63,11 @@ public class OpenApiConfig {
                             ObjectSchema envelope = new ObjectSchema();
                             envelope.addProperty("errcode", new IntegerSchema());
                             envelope.addProperty("errmsg", new StringSchema());
+                            ObjectSchema diagnostic = new ObjectSchema();
+                            diagnostic.addProperty("code", new StringSchema());
+                            diagnostic.addProperty("reason", new StringSchema());
+                            diagnostic.addProperty("suggestion", new StringSchema());
+                            envelope.addProperty("diagnostic", diagnostic);
                             envelope.addProperty("request_id", new StringSchema());
                             envelope.addProperty("timestamp", new StringSchema().format("date-time"));
                             envelope.addProperty("data", data == null ? new ObjectSchema() : data);

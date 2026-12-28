@@ -19,7 +19,7 @@ async function globalSignOut() {
   )) return
   signingOut.value = true
   try { await signOutEverywhere() }
-  catch { window.alert('未能确认退出结果。请检查当前登录状态，并分别确认其他系统是否已退出。') }
+  catch { window.alert('未能确认退出结果。请检查当前登录状态，并分别确认其他系统是否已退出（WCS_SSO_LOGOUT_UNKNOWN）') }
   finally { signingOut.value = false }
 }
 
@@ -27,7 +27,7 @@ async function signOut(){
   if(signingOut.value) return
   signingOut.value=true
   try { await endSession() }
-  catch { window.alert('已在本页退出，但无法确认服务端注销。请关闭浏览器并联系管理员。') }
+  catch { window.alert('已在本页退出，但无法确认服务端注销。请关闭浏览器并联系管理员（WCS_LOGOUT_UNKNOWN）') }
   finally { signingOut.value=false }
 }
 const route=useRoute(),router=useRouter()

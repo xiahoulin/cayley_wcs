@@ -1,3 +1,4 @@
+import { localIssue } from '../utils/diagnostic.ts'
 import { uuidV4 } from '../utils/uuid.ts'
 
 /** Native directory handles stay on this browser; local paths are never sent to the WCS server. */
@@ -46,7 +47,7 @@ export function supportsLocalDirectory() {
 }
 export function pickLocalDirectory(previous?: LocalDirectory | null) {
   const picker = (window as PickerWindow).showDirectoryPicker
-  if (!window.isSecureContext || !picker) throw new Error('本机目录保存需要使用 Chrome 或 Edge，并通过 localhost 或 HTTPS 打开 WCS。也可使用“导出”下载工程。')
+  if (!window.isSecureContext || !picker) throw new Error(localIssue('DIRECTORY_UNSUPPORTED', '本机目录保存需要使用 Chrome 或 Edge，并通过 localhost 或 HTTPS 打开 WCS。也可使用“导出”下载工程。'))
   // Invoke before network/storage awaits so the native picker retains the button's user activation.
   return picker.call(window, { id: 'wcs-program-save', mode: 'readwrite', ...(previous ? { startIn: previous } : {}) })
 }
@@ -63,7 +64,7 @@ export async function waitForDirectoryAccess<T>(
     cancel = () => reject(signal.reason)
     signal.addEventListener('abort', cancel, { once: true })
   })
-  const timer = setTimeout(() => controller.abort(new Error('等待本机保存目录超时。请关闭浏览器的目录或权限提示，再点击「保存目录」重新选择。')), timeoutMs)
+  const timer = setTimeout(() => controller.abort(new Error(localIssue('DIRECTORY_TIMEOUT', '等待本机保存目录超时。请关闭浏览器的目录或权限提示，再点击「保存目录」重新选择。'))), timeoutMs)
   try {
     return await Promise.race([operation(), cancelled])
   } finally {
@@ -76,7 +77,7 @@ export function localProjectName(name: string) {
   const value = name.trim()
   if (!value || value.length > 160 || /[\\/:*?"<>|\x00-\x1f]/.test(value) || /[. ]$/.test(value)
     || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value))
-    throw new Error('程序名不能包含路径符号、系统保留名称或末尾空格/点，且不能超过160个字符。')
+    throw new Error(localIssue('PROJECT_FILENAME', '程序名不能包含路径符号、系统保留名称或末尾空格/点，且不能超过160个字符。'))
   return value
 }
 function mainId(xml: string) {
@@ -97,7 +98,7 @@ function withFileLock<T>(programId:string, work:()=>Promise<T>):Promise<T> {
 async function writeFiles(parent: LocalDirectory, name: string, programId: string, files: Record<string, string>) {
   const folder = localProjectName(name)
   if (!fileNames.every(file => typeof files[file] === 'string' && files[file].length > 0) || mainId(files['steps.xml']!) !== programId)
-    throw new Error('生成的 JS/XML 工程不完整或不匹配，本机文件未更新。')
+    throw new Error(localIssue('PROJECT_FILES_INVALID', '生成的 JS/XML 工程不完整或不匹配，本机文件未更新。', '请核对工程版本并重新导出'))
   const directory = await parent.getDirectoryHandle(folder, { create: true })
   const previous = new Map<string, Uint8Array | null>()
   for (const file of fileNames) {
@@ -106,7 +107,7 @@ async function writeFiles(parent: LocalDirectory, name: string, programId: strin
   }
   const oldXml = previous.get('steps.xml'), oldJs = previous.get('program.js')
   if (oldXml ? mainId(new TextDecoder().decode(oldXml)) !== programId : oldJs !== null)
-    throw new Error('所选目录下已有同名的其他工程或文件，请更换保存目录或程序名。')
+    throw new Error(localIssue('PROJECT_FILE_CONFLICT', '所选目录下已有同名的其他工程或文件，请更换保存目录或程序名。'))
   await recordCopy(programId, parent, folder)
   const streams: FileSystemWritableFileStream[] = [], touched: string[] = []
   try {
@@ -124,7 +125,7 @@ async function writeFiles(parent: LocalDirectory, name: string, programId: strin
       if (old === null) await directory.removeEntry(file)
       else { const stream = await (await directory.getFileHandle(file)).createWritable(); await stream.write(old!); await stream.close() }
     } catch { restored = false }
-    if (!restored) throw new Error('本机文件写入失败，旧文件未能完整恢复，请检查文件夹权限和磁盘空间后重新保存。')
+    if (!restored) throw new Error(localIssue('PROJECT_RESTORE_FAILED', '本机文件写入失败，旧文件未能完整恢复，请检查文件夹权限和磁盘空间后重新保存。'))
     throw error
   }
   return `${parent.name}/${folder}/`
@@ -158,17 +159,17 @@ async function recordCopy(programId: string, parent: LocalDirectory, folder: str
 async function removeCopy({parent, folder}: Copy, programId: string) {
   localProjectName(folder)
   if (!await directoryAllowsWrite(parent) && await parent.requestPermission?.({mode:'readwrite'}) !== 'granted')
-    throw new Error(`请允许浏览器访问「${parent.name}」后重试。`)
+    throw new Error(localIssue('DIRECTORY_ACCESS', `请允许浏览器访问「${parent.name}」后重试。`))
   let dir: FileSystemDirectoryHandle
   try { dir = await parent.getDirectoryHandle(folder) }
   catch (e) { if (e instanceof DOMException && e.name === 'NotFoundError') return; throw e }
   const xml = await existingFile(dir, 'steps.xml')
   if (!xml) {
-    if (await existingFile(dir, 'program.js')) throw new Error(`「${parent.name}/${folder}」缺少 steps.xml，无法核实 program.js 归属。请核对本机文件。`)
+    if (await existingFile(dir, 'program.js')) throw new Error(localIssue('PROJECT_XML_MISSING', `「${parent.name}/${folder}」缺少 steps.xml，无法核实 program.js 归属。请核对本机文件。`))
     return
   }
   const owner = mainId(await xml.text())
-  if (!owner) throw new Error(`「${parent.name}/${folder}/steps.xml」无法识别，请核对本机文件。`)
+  if (!owner) throw new Error(localIssue('PROJECT_XML_INVALID', `「${parent.name}/${folder}/steps.xml」无法识别，请核对本机文件。`))
   if (owner !== programId) return  // A different project now owns the directory.
   // Keep the ownership marker until the JS is removed so a failed operation is retryable.
   if (await existingFile(dir, 'program.js')) await dir.removeEntry('program.js')
@@ -179,7 +180,7 @@ async function removeCopy({parent, folder}: Copy, programId: string) {
 type PendingCleanup = { programId: string; projectName: string }
 const pendingPrefix = (scope: string) => 'wcs.project-cleanup.' + encodeURIComponent(scope) + '/'
 export function rememberDeleteRequest(programId: string, projectName: string, scope: string) {
-  if (!programId || !scope) throw new Error('无法确认任务或当前登录账号，本机文件未清理。')
+  if (!programId || !scope) throw new Error(localIssue('PROJECT_OWNER_UNKNOWN', '无法确认任务或当前登录账号，本机文件未清理。', '请核对任务和当前账号'))
   localStorage.setItem(pendingPrefix(scope) + programId, projectName)
 }
 export function forgetDeleteRequest(programId: string, scope: string) {

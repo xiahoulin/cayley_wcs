@@ -13,6 +13,7 @@ try {
   const children = [
     { id: 'nav', label: '去LM7', type: 'PROTOCOL', operation: 'execute', inputs: { station: 'LM7' } },
     { id: 'lift', label: '顶升', type: 'PROTOCOL', operation: 'execute' },
+    { id: 'next', label: '去AP2', type: 'PROTOCOL', operation: 'execute', inputs: { station: 'AP2' } },
   ]
   const program = { id: 'demo', name: '新程序', definition: { nodes: [{ id: 'root', type: 'TASK', label: '循环测试', children }] } }
   const op = { nodeId: 'nav', phase: 'WAITING_RECOVERY', reason: 'RM_NAV_PREVIOUS_ARRIVAL',
@@ -20,6 +21,7 @@ try {
   const wait = { id: 'run', program_id: program.id, state: 'waiting_recovery', message: 'waiting_recovery',
     current_node: 'nav', current_stack: ['nav'], protocol_operation: op }
   let current = wait
+  let failure
   page.on('pageerror', error => errors.push(error.message))
   await page.addInitScript(() => localStorage.setItem('cayleywcs_token', 'fixture'))
   await page.route('**/*', async route => {
@@ -31,6 +33,7 @@ try {
       return route.fulfill({ path: fileURLToPath(file) })
     }
     let data = []
+    if (path === '/api/program/list' && failure) return route.fulfill({ json: failure })
     if (path === '/api/program/list') data = [program]
     if (['/api/program/current', '/api/program/detail'].includes(path)) data = current
     if (['/api/program/start', '/api/program/control'].includes(path)) errors.push(path)
@@ -56,6 +59,26 @@ try {
   await page.getByRole('alert').filter({ hasText: '禁止重发' }).waitFor()
   assert.match(await status.innerText(), /有效反馈.*等待超时.*禁止重发.*RM_INVALID_FEEDBACK.*PROTOCOL_EXCEPTION_TIMEOUT/)
   assert.doesNotMatch(await page.locator('body').innerText(), /waiting_recovery|RM链路或原操作/)
+
+  const rmError = { code: 'RM_LIFT_NOT_HOME', source: 'rm', sent: false, reason: '顶升机构未回零',
+    suggestion: '请核对任务顺序和 RM 应用授权', original_source: 'device', original_code: 'VND-01', original_message: '设备原始反馈' }
+  current = { ...wait, current_node: 'next', current_stack: ['next'], protocol_operation: { ...op, nodeId: 'next',
+    reason: rmError.code, rmError, rmRecovery: { action: 'navigate', inputs: { station: 'AP2' } } } }
+  await page.reload()
+  await page.locator('.message.warning').filter({hasText: '顶升机构未回零'}).waitFor()
+  assert.match(await status.innerText(), /AP2.*尚未下发.*未回零.*应用授权.*RM_LIFT_NOT_HOME/)
+  assert.doesNotMatch(await page.locator('body').innerText(), /程序已开始/)
+  current = { ...current, state: 'failed', error_code: 'PROTOCOL_EXCEPTION_TIMEOUT', error_source: 'rm', message: 'timeout' }
+  await page.getByRole('alert').filter({hasText: '禁止重发'}).waitFor()
+  assert.match(await status.innerText(), /AP2.*等待超时.*禁止重发.*RM_LIFT_NOT_HOME.*PROTOCOL_EXCEPTION_TIMEOUT/)
+  assert.match(await status.innerText(), /device.*VND-01.*设备原始反馈/)
+
+  failure = { isSuccess: false, code: 409, errorMessage: 'secret', diagnostic: {
+    code: 'WCS_PROGRAM_CONFLICT', reason: '工程版本冲突', suggestion: '请核对最新版本' } }
+  await page.reload()
+  await page.getByRole('alert').filter({ hasText: 'WCS_PROGRAM_CONFLICT' }).waitFor()
+  assert.match(await page.locator('body').innerText(), /工程版本冲突.*核对最新版本.*409/)
+  assert.doesNotMatch(await page.locator('body').innerText(), /secret/)
   assert.deepEqual(errors, [])
-  console.log('PASS task recovery status, next step, legacy timeout, no start or control requests')
+  console.log('PASS task recovery, next step, old/new RM timeout, API diagnostics, no start or control requests')
 } finally { await browser.close() }

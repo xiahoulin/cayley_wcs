@@ -14,6 +14,12 @@ const { parseStatePointInput: parse, validateStatePointValue: validate, stateSet
   pointValueLabel, pointReadingLabel } = await import(await moduleUrl('statePoints'))
 const point = (type, constraints = {}, extra = {}) => ({ field: 'parameter', type, constraints, writable: true, canSet: true, ...extra })
 
+test('point validation distinguishes invalid numbers, overflow and unavailable writes', () => {
+  assert.throws(() => parse(point('INT16'), 'invalid'), /WCS_UI_POINT_NUMBER/)
+  assert.throws(() => validate(point('INT16'), 32768), /WCS_UI_POINT_INTEGER_RANGE/)
+  assert.throws(() => payload({}, point('INT16', {}, {canSet:false}), 3), /WCS_UI_POINT_LOCKED/)
+})
+
 test('shared gateway separates infrared warmup, partial sampling and a confirmed TCP failure', async () => {
   const { deviceOperation } = await import(await moduleUrl('deviceOperation'))
   const { deviceFaults } = await import(await moduleUrl('deviceFaults'))

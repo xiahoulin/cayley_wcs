@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import {ref,onMounted} from 'vue'
 import ApplicationContext from './ApplicationContext.vue'
 import PointTypeSelect from './PointTypeSelect.vue'
@@ -15,8 +16,8 @@ onMounted(async()=>{try{nativeTypes.value=(await protocolTypeOptions(props.proto
 function changeDirection(){pointEditing.value.operation=pointEditing.value.point_scope==='internal'?'driver':pointEditing.value.direction==='response'?'result':'dispatch'}
 function changeScope(){changeDirection()}
 async function savePoint(){const point=pointEditing.value;pointError.value='';try{
- if(!constraintsValid.value)throw new Error('请先修正点位约束')
- if(!point.field_name.trim()||!point.template_code?.trim()||!point.operation?.trim())throw new Error('请填写逻辑字段、设备模板和操作')
+ if(!constraintsValid.value)throw new Error(localIssue('POINT_CONSTRAINTS', '请先修正点位约束'))
+ if(!point.field_name.trim()||!point.template_code?.trim()||!point.operation?.trim())throw new Error(localIssue('POINT_FIELDS', '请填写逻辑字段、设备模板和操作'))
  point.constraints=parsePointObject(constraintText.value||'{}');if(point.scale==='')point.scale=undefined
  point.default_value=defaultText.value.trim()?parsePointJson(defaultText.value):null;busy.value=true
  if(point.id)await protocolPointUpdate(point);else await protocolPointCreate(point)

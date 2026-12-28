@@ -196,6 +196,10 @@ public class ProgramRepository {
                        String effect,Map<String,Object> fault,Map<String,Object> result) {
         long now=System.currentTimeMillis();
         String reason=message==null?"":message.substring(0,Math.min(2000,message.length()));
+        if(fault!=null&&!fault.containsKey("diagnostic")){
+            fault=new LinkedHashMap<>(fault);
+            fault.put("diagnostic",com.cayleywcs.common.diagnostic.Diagnostics.of(code,source,message));
+        }
         int updated=jdbc.update("""
                 update wcs_program_run set state=?,error_code=?,error_source=?,message=?,finished_at=?,updated_at=?,
                   parameters=coalesce(?,parameters),effect=coalesce(?,effect),fault=?,result=coalesce(?,result),state_version=state_version+1
@@ -261,7 +265,10 @@ public class ProgramRepository {
             }else if(!(op.get("startedAt") instanceof Number start) || now<start.longValue()){
                 finish(id,"interrupted","CLOCK_UNCERTAIN","engine","无法证实停机时长，保留原动作待核对",null,null,null,null);
             }else if(op.get("deadlineAt") instanceof Number end && now>=end.longValue()){
-                finish(id,"failed","PROTOCOL_EXCEPTION_TIMEOUT","engine","原异常等待已超时，保留设备与实物核对",null,null,Map.of("code","PROTOCOL_EXCEPTION_TIMEOUT","source","engine","operation",publicOp),null);
+                var fault=new LinkedHashMap<String,Object>();
+                fault.put("code","PROTOCOL_EXCEPTION_TIMEOUT");fault.put("source","engine");fault.put("operation",publicOp);
+                if(publicOp.get("rmError") instanceof Map<?,?> error)fault.put("rmError",error);
+                finish(id,"failed","PROTOCOL_EXCEPTION_TIMEOUT","engine","原异常等待已超时，保留设备与实物核对",null,null,fault,null);
             }
         }
     }

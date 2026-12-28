@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import { computed, ref, watch } from 'vue'
 import { parsePointObject, parsePointJson } from '../utils/pointJson'
 
@@ -35,11 +36,11 @@ function update(key: string) {
     if (!input) delete values[key]
     else if (jsonKeys.has(key)) {
       const parsed = parsePointJson(input)
-      if (!Array.isArray(parsed)) throw new Error('枚举和维度必须是 JSON 数组')
+      if (!Array.isArray(parsed)) throw new Error(localIssue('POINT_ARRAY', '枚举和维度必须是 JSON 数组'))
       values[key] = parsed
     } else if (integerKeys.has(key)) {
       const num = Number(input)
-      if (!Number.isSafeInteger(num) || num < 0) throw new Error('长度必须是非负整数')
+      if (!Number.isSafeInteger(num) || num < 0) throw new Error(localIssue('POINT_LENGTH', '长度必须是非负整数'))
       values[key] = num
     } else values[key] = input
     lastEmitted = JSON.stringify(values, null, 2)

@@ -32,6 +32,10 @@ public final class RobotManagerSlowStopDockerProbe {
                     ||!r.recovery.keySet().equals(Set.of("phase","reason","startedAt","deadlineAt"))
                     ||!r.getMessage().contains(reason.equals("RM_RESPONSE_UNAVAILABLE")?"响应超时":reason))
                 throw new AssertionError(r);
+            if(!reason.equals(r.rmError.get("code")) || r.rmError.containsKey("permit"))throw new AssertionError(r.rmError);
+            if(Set.of("AGV_OBSTACLE_BLOCKED","RM_NAV_PREVIOUS_ARRIVAL").contains(reason)&&(!"原始状态反馈".equals(r.rmError.get("message"))
+                    ||!"protocol".equals(r.rmError.get("source"))||!Boolean.TRUE.equals(r.rmError.get("sent"))))
+                throw new AssertionError(r.rmError);
         }
     }
     private record Navigation(Map<String,Object> result,Boolean sent,boolean afterWait,boolean valid){}
@@ -97,6 +101,10 @@ public final class RobotManagerSlowStopDockerProbe {
                                 case "prepare_action","operation_status" -> {
                                     if(a.equals("prepare_action"))prepares.incrementAndGet();
                                     String id=String.valueOf(ref.get("action_request_id"));
+                                    if("wrong-id".equals(id))yield Map.of("action_request_id","other","robot_id",1,"operation","navigate",
+                                            "phase","SUCCEEDED","message","不属于本次动作的响应");
+                                    if("unknown-sent".equals(id))yield Map.of("action_request_id",id,"robot_id",1,"operation","navigate",
+                                            "phase","IN_PROGRESS");
                                     Navigation scenario=navigationResults.get(id);
                                     if(scenario!=null){
                                         if(a.equals("prepare_action"))yield Map.of("action_request_id",id,"robot_id",1,"operation","navigate",
@@ -113,12 +121,13 @@ public final class RobotManagerSlowStopDockerProbe {
                                         boolean failed=failedPolls.incrementAndGet()>1;
                                         yield Map.of("action_request_id","failed","robot_id",1,"operation","navigate",
                                                 "phase",failed?"FAILED":"WAITING_RECOVERY","remaining_ms",500,
-                                                "reason",failed?"RM_ACTION_UNCONFIRMED":"RM_INVALID_FEEDBACK","message","原动作须核对");
+                                                "reason",failed?"RM_ACTION_UNCONFIRMED":"RM_INVALID_FEEDBACK","message",failed?"原动作须核对":"缺少定位字段");
                                     }
                                     boolean changing="readonly".equals(ref.get("action_request_id"));
                                     String reason=changing?(polls.incrementAndGet()==1?"RM_INVALID_FEEDBACK":"RM_NAV_PREVIOUS_ARRIVAL"):"AGV_OBSTACLE_BLOCKED";
                                     yield Map.of("action_request_id",ref.get("action_request_id"),"robot_id",1,"operation","navigate",
-                                            "phase","WAITING_RECOVERY","remaining_ms",changing?300:55,"reason",reason,"sent",true,"permit","fixture-only");
+                                            "phase","WAITING_RECOVERY","remaining_ms",changing?300:55,"reason",reason,"sent",true,"permit","fixture-only",
+                                            "source","protocol","message","原始状态反馈");
                                 }
                                 case "authorize_send" -> {
                                     permits.incrementAndGet();
@@ -147,11 +156,15 @@ public final class RobotManagerSlowStopDockerProbe {
                 System.out.println("PASS WCS reports protocol timeout before RM stop receipt, one stop of the original operation");
                 expectTimeout(adapter.observeOriginal("navigate",Map.of("station","sim"),"readonly",350,new ExecutionStop.Scope()),"RM_NAV_PREVIOUS_ARRIVAL");
                 expectTimeout(adapter.observeOriginal("navigate",Map.of("station","sim"),"silent",200,new ExecutionStop.Scope()),"RM_RESPONSE_UNAVAILABLE");
+                expectTimeout(adapter.observeOriginal("navigate",Map.of("station","sim"),"wrong-id",250,new ExecutionStop.Scope()),"RM_QUERY_MISMATCH");
+                expectTimeout(adapter.observeOriginal("navigate",Map.of("station","sim"),"unknown-sent",250,new ExecutionStop.Scope()),"RM_SEND_STATE_UNKNOWN");
                 try{
                     adapter.observeOriginal("navigate",Map.of("station","sim"),"failed",700,new ExecutionStop.Scope()).get(2,TimeUnit.SECONDS);
                     throw new AssertionError("expected RM failure");
                 }catch(ExecutionException e){
                     if(!(e.getCause() instanceof RobotManagerAdapter.RmFailure r)||!"RM_ACTION_UNCONFIRMED".equals(r.code)
+                            ||!"RM_INVALID_FEEDBACK".equals(r.rmError.get("original_code"))||!"缺少定位字段".equals(r.rmError.get("original_message"))
+                            ||!"原动作须核对".equals(r.rmError.get("message"))
                             ||!"RM_INVALID_FEEDBACK".equals(r.recovery.get("reason"))||!r.getMessage().contains("RM_INVALID_FEEDBACK"))
                         throw new AssertionError(e);
                 }

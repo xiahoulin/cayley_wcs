@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { AxiosError } from 'axios'
 import { readFileSync } from 'node:fs'
 import { registerHooks, stripTypeScriptTypes } from 'node:module'
 import { test, beforeEach } from 'node:test'
@@ -91,6 +92,56 @@ function restore(access) {
   auth.setSession(access, 'Alice')
   storage.set('cayley.wcs.browser.v2', JSON.stringify({ sid }))
 }
+
+test('API diagnostics explain the reason and preserve control-flow codes', async () => {
+  const error = { isSuccess: false, code: 4223, errorMessage: '请求失败', data: { client_secret: 'private' },
+    diagnostic: { code: 'WCS_INVALID_STATION', reason: '缺少目标站点', suggestion: '请填写站点名称' } }
+  classic.default.defaults.adapter = async config => ({ data: error, status: 200, headers: {}, config })
+  await assert.rejects(classic.post('/program/save'), e => e instanceof classic.ApiError && e.code === 4223 &&
+    /缺少目标站点.*请填写站点名称.*WCS_INVALID_STATION.*4223/.test(e.message) && !e.message.includes('private'))
+  classic.default.defaults.adapter = async config => ({ data: { ...error, diagnostic: null, errorMessage: '旧版参数错误' }, status: 200, headers: {}, config })
+  await assert.rejects(classic.post('/program/save'), /旧版参数错误.*4223/)
+  classic.default.defaults.adapter = async config => ({ data: '<html>private</html>', status: 200, headers: {}, config })
+  await assert.rejects(classic.post('/program/save'), /WCS_RESPONSE_INVALID/)
+})
+
+test('malformed classic login and logout replies have distinct codes', async () => {
+  api = () => ({ user_name: 'Alice' })
+  await assert.rejects(classic.signIn('Alice', 'unit-only'), /WCS_LOGIN_PROTOCOL/)
+  auth.setSession('local-test', 'Alice')
+  api = () => false
+  await assert.rejects(classic.signOut(), /WCS_LOGOUT_UNKNOWN/)
+})
+
+test('direct RM failures show only error evidence and never assume missing feedback', async () => {
+  const rmError = { code: 'PROTOCOL_EXCEPTION_TIMEOUT', source: 'rm', message: '等待超时', reason: '车辆未确认到站',
+    suggestion: '请核对当前任务', original_source: 'seer', original_code: 'VND-007', original_message: 'vendor refusal',
+    permit: 'private' }
+  const payload = { isSuccess: false, code: 4241, errorMessage: '无法完成操作', diagnostic: { code: rmError.code },
+    data: { rmError, token: 'private', payload: 'private' } }
+  classic.default.defaults.adapter = async config => ({ data: payload, status: 200, headers: {}, config })
+  await assert.rejects(classic.post('/device/test'), e => e.code === 4241 &&
+    /车辆未确认到站.*核对当前任务.*禁止重发.*rm.*PROTOCOL_EXCEPTION_TIMEOUT.*4241.*seer.*VND-007.*vendor refusal/.test(e.message)
+    && !e.message.includes('private'))
+  rmError.original_message = 'access_token=private'
+  rmError.message = '<script>private</script>'
+  await assert.rejects(classic.post('/device/test'), e => e.message.includes('VND-007') && !e.message.includes('private'))
+})
+
+test('transport failures preserve Axios metadata, redact raw responses and never replay', async () => {
+  for (const [code, status, expected] of [['ERR_NETWORK', 0, 'WCS_NETWORK_ERROR'], ['ECONNABORTED', 0, 'WCS_REQUEST_TIMEOUT'],
+    ['ERR_BAD_RESPONSE', 503, 'HTTP 503'], ['ERR_BAD_REQUEST', 403, 'WCS_APP_DENIED']]) {
+    let count = 0
+    classic.default.defaults.adapter = async config => {
+      count++
+      const data = status === 403 ? { diagnostic: { code: 'WCS_APP_DENIED', reason: '没有权限' }, data: 'private' } : '<html>private</html>'
+      throw new AxiosError('private', code, config, null, status ? { status, data } : undefined)
+    }
+    await assert.rejects(classic.post('/program/start'), e => e instanceof AxiosError && e.code === code &&
+      (e.response?.status || 0) === status && e.message.includes(expected) && !e.message.includes('private'))
+    assert.equal(count, 1)
+  }
+})
 
 test('global logout uses the browser session without Bearer, renewal or navigation', async () => {
   restore(token(800))

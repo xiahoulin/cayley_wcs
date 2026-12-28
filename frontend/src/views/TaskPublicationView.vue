@@ -2,6 +2,7 @@
 import { computed, inject, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, post, type PageData } from '../api/client'
+import { formError, localIssue } from '../utils/diagnostic'
 import TableFooter from '../components/TableFooter.vue'
 import { cleanupDeletedProject, listPendingProjectCleanups, rememberDeleteRequest, forgetDeleteRequest } from '../program/localProject'
 import { taskEditorKey } from '../program/taskEditor'
@@ -33,7 +34,7 @@ watch([search,state],()=>{page.value=1})
 function refreshPending(){
   try{pending.value=listedScope&&listedScope===auth.localProjectScope
     ?listPendingProjectCleanups(listedScope).filter(p=>!rows.value.some(r=>r.programId===p.programId)):[]}
-  catch{pending.value=[];error.value=error.value||'浏览器存储不可用，无法读取本机文件清理记录。'}
+  catch{pending.value=[];error.value=error.value||localIssue('STORAGE_UNAVAILABLE', '浏览器存储不可用，无法读取本机文件清理记录。', '请检查浏览器存储权限')}
 }
 async function load(clear=true) {
   loading.value=true
@@ -49,7 +50,7 @@ async function load(clear=true) {
 watch(()=>route.path==='/task-publication',active=>{
   if(active){void load()}
 },{immediate:true})
-function message(e:unknown){return e instanceof Error?e.message:String(e)}
+function message(e:unknown){return formError(e,'PUBLICATION','请核对任务的发布状态和本机工程目录')}
 function publishReason(r:TaskRow) {
   if(!r.ownerAppId)return '请在 TASK 根节点将调用方式改为「外部访问」，并选择调用应用。'
   if(!r.taskCode)return '请在 TASK 根节点填写对外任务编码。'
@@ -79,9 +80,9 @@ async function apply(a:Action,r:TaskRow) {
   const handle=editor?.value
   let locked=false
   try{
-    if(a==='delete'&&!scope)throw new Error('请重新登录以确认本机工程文件的归属。')
+    if(a==='delete'&&!scope)throw new Error(localIssue('PROJECT_OWNER', '请重新登录以确认本机工程文件的归属。'))
     const conflict=handle?.conflict(r.programId,a!=='withdraw')
-    if(conflict)throw new Error(conflict)
+    if(conflict)throw new Error(localIssue('PROJECT_CONFLICT',conflict))
     if(!await confirmAction(confirmText(a,r),actionTitle(a,r)))return
     handle?.lock(r.programId);locked=true
     if(a==='delete')rememberDeleteRequest(r.programId,r.programName,scope)

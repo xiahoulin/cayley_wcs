@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ApplicationContext from './ApplicationContext.vue'
 import { agvCreate, agvList, agvUpgrade, gatewayApplications, gatewayList, gatewayConfigure, gatewayEnable, gatewayPower, telemetryHistory, telemetryLatest,
@@ -110,7 +111,7 @@ async function editGateway() {
 async function testEndpoint() {
   if (busy.value) return
   busy.value = true; error.value = ''
-  try { if(!probeProtocol.value) throw new Error("请先选择测试使用的执行协议"); probe.value = await endpointTest({ host: gatewayForm.host, port: gatewayForm.port, protocolId: probeProtocol.value }) }
+  try { if(!probeProtocol.value) throw new Error(localIssue('PROBE_PROTOCOL', "请先选择测试使用的执行协议")); probe.value = await endpointTest({ host: gatewayForm.host, port: gatewayForm.port, protocolId: probeProtocol.value }) }
   catch (ex) { probe.value = undefined; error.value = ex instanceof Error ? ex.message : String(ex) }
   finally { busy.value = false }
 }
@@ -128,7 +129,7 @@ async function saveGateway() {
 }
 async function savePower(unknown = false) {
   if (!gateway.value) return
-  if (!unknown && (!supplyAt.value || !supplyEvidence.value.trim())) { error.value = '请填写可信上电时间和来源说明'; return }
+  if (!unknown && (!supplyAt.value || !supplyEvidence.value.trim())) { error.value = localIssue('POWER_EVIDENCE', '请填写可信上电时间和来源说明'); return }
   await act(() => gatewayPower(gateway.value!, unknown ? null : new Date(supplyAt.value).getTime(), supplyEvidence.value))
 }
 async function loadHistory(older = false) {

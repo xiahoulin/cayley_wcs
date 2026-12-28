@@ -46,10 +46,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                             SecurityContextHolder.getContext().setAuthentication(authentication);
                         });
             } catch (SessionUnavailableException ex) {
-                response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-                response.setContentType("application/json;charset=UTF-8");
                 response.setHeader("Retry-After", "3");
-                response.getWriter().write("{\"isSuccess\":false,\"code\":503,\"errorMessage\":\"认证存储暂不可用，请稍后重试\",\"data\":null}");
+                AuthErrorResponse.write(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, ex.getMessage());
                 return;
             }
         }

@@ -15,11 +15,12 @@ export function monitorConnector(apiBase?: string, configuredPath?: string) {
   return async (issue: () => Promise<Ticket>, current: () => boolean) => {
     const result = await issue()
     if (!current()) return
-    if (typeof result.ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(result.ticket)) {
-      throw new Error('无效的监控票据。')
+    if (typeof result?.ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(result.ticket)) {
+      throw new Error('监控票据无效，请核对监控服务和登录状态（WCS_MONITOR_TICKET）')
     }
     const url = new URL(target)
     url.searchParams.set('ticket', result.ticket)
-    return new WebSocket(url.href)
+    try { return new WebSocket(url.href) }
+    catch { throw new Error('监控连接建立失败，请核对 WebSocket 配置（WCS_MONITOR_CONNECT）') }
   }
 }

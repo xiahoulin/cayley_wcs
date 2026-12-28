@@ -56,7 +56,7 @@ test('late tickets and malformed tickets never open a socket', async () => {
   const open = monitorConnector('/api/wcs', gateway)
   await open(issued, () => false)
   for (const ticket of ['header.payload.signature', 's'.repeat(42), 's'.repeat(42) + '&', undefined]) {
-    await assert.rejects(open(async () => ({ ticket }), current))
+    await assert.rejects(open(async () => ({ ticket }), current), /WCS_MONITOR_TICKET/)
   }
   assert.equal(sockets.length, 0)
 })
@@ -66,7 +66,7 @@ test('an upgrade failure never reuses the ticket on the direct path', async () =
   globalThis.WebSocket = class {
     constructor(url) { sockets.push(new URL(url).pathname); throw new Error('upgrade failed') }
   }
-  await assert.rejects(monitorConnector('/api/wcs', gateway)(() => { count++; return issued() }, current))
+  await assert.rejects(monitorConnector('/api/wcs', gateway)(() => { count++; return issued() }, current), /WCS_MONITOR_CONNECT/)
   assert.deepEqual(sockets, [gateway])
   assert.equal(count, 1)
 })

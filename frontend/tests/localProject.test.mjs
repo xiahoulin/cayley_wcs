@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { directoryAllowsWrite, supportsLocalDirectory, waitForDirectoryAccess } from '../src/program/localProject.ts'
+import { directoryAllowsWrite, supportsLocalDirectory, waitForDirectoryAccess, localProjectName } from '../src/program/localProject.ts'
 
 test('directory mode requires both a secure context and the native picker', t => {
   globalThis.window = { isSecureContext: false, showDirectoryPicker() {} }
@@ -19,7 +19,11 @@ test('reuses a remembered directory only when the browser reports a write grant'
 })
 
 test('ends a stalled directory picker at its deadline', async () => {
-  await assert.rejects(waitForDirectoryAccess(() => new Promise(() => {}), new AbortController(), 5), /等待本机保存目录超时/)
+  await assert.rejects(waitForDirectoryAccess(() => new Promise(() => {}), new AbortController(), 5), /等待本机保存目录超时.*WCS_UI_DIRECTORY_TIMEOUT/)
+})
+
+test('invalid local project names have a specific UI code', () => {
+  assert.throws(() => localProjectName('a/b'), /WCS_UI_PROJECT_FILENAME/)
 })
 
 test('cancelling a directory wait ignores a delayed picker result', async () => {

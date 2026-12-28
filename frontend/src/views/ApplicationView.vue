@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localIssue } from '../utils/diagnostic.ts'
 import TableFooter from '../components/TableFooter.vue'
 import ApplicationContext from '../components/ApplicationContext.vue'
 import CollectionConfigPanel from '../components/CollectionConfigPanel.vue'
@@ -147,9 +148,9 @@ async function save() {
     const host = gatewayHost.value.trim()
     const port = gatewayPort.value
     if (host !== endpoint.host || port !== (endpoint.port ?? defaultGatewayPort)) {
-      if (!host || /[\s/]/.test(host)) { error.value = '请输入网关 IP 地址或主机名'; return }
+      if (!host || /[\s/]/.test(host)) { error.value = localIssue('GATEWAY_HOST', '请输入网关 IP 地址或主机名'); return }
       if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
-        error.value = '请输入 1–65535 之间的 TCP 端口'
+        error.value = localIssue('GATEWAY_PORT', '请输入 1–65535 之间的 TCP 端口')
         return
       }
       editing.value.gateway_endpoint = { host, port, version: endpoint.version }
@@ -159,10 +160,10 @@ async function save() {
     editing.value.conn_params = JSON.parse(connText.value || '{}')
     if (editing.value.adapter_type === 'robot_manager') {
       const rm=rmConnection.value, ip=String(rm.rm_ip||'').trim()
-      if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip) || ip.split('.').some(n=>Number(n)>255) || Number(ip.split('.')[0])<1 || Number(ip.split('.')[0])>=224) { error.value='请输入RM平台的IPv4地址，不支持容器名称';return }
+      if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip) || ip.split('.').some(n=>Number(n)>255) || Number(ip.split('.')[0])<1 || Number(ip.split('.')[0])>=224) { error.value=localIssue('RM_IP', '请输入RM平台的IPv4地址，不支持容器名称');return }
       editing.value.conn_params={rm_ip:ip,rm_http_scheme:rm.rm_http_scheme,rm_http_port:rm.rm_http_port,rm_tcp_port:rm.rm_tcp_port,client_id:rm.client_id,client_secret:rm.client_secret,robot_id:rm.robot_id}
     }
-    if (!editing.value.conn_params || typeof editing.value.conn_params !== 'object' || Array.isArray(editing.value.conn_params)) { error.value = '连接参数必须为 JSON 对象'; return }
+    if (!editing.value.conn_params || typeof editing.value.conn_params !== 'object' || Array.isArray(editing.value.conn_params)) { error.value = localIssue('CONNECTION_FORMAT', '连接参数必须为 JSON 对象'); return }
     if (editing.value.adapter_type === h5uAdapter) {
       const params = { ...(editing.value.conn_params as Record<string, unknown>) }
       for (const key of h5uKeys) {
@@ -175,13 +176,13 @@ async function save() {
     if (editing.value.adapter_type === 'seer_agv') {
       const ip = seerIp.value.trim()
       if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(ip) || ip.split('.').some(n => Number(n) > 255) || Number(ip.split('.')[0]) < 1 || Number(ip.split('.')[0]) >= 224) {
-        error.value = '请输入有效的 AGV IPv4 地址'; return
+        error.value = localIssue('AGV_IP', '请输入有效的 AGV IPv4 地址'); return
       }
       editing.value.conn_params = { ...(editing.value.conn_params as Record<string, unknown>), ip }
     }
     if(editing.value.direction==='downstream' && editing.value.adapter_type!=='robot_manager' && !gatewayApplication.value){
       const params=editing.value.conn_params as Record<string,unknown>
-      if(recoverySiteAccepted.value && !recoverySiteEvidence.value.trim()){error.value='请填写现场签收记录编号';return}
+      if(recoverySiteAccepted.value && !recoverySiteEvidence.value.trim()){error.value=localIssue('RECOVERY_REFERENCE', '请填写现场签收记录编号');return}
       params.recoverySiteAccepted=recoverySiteAccepted.value
       params.recoverySiteEvidence=recoverySiteEvidence.value.trim()
     }
@@ -191,7 +192,7 @@ async function save() {
       else delete params.physicalDeviceKey
     }
   } catch {
-    error.value = 'conn_params 不是合法 JSON'
+    error.value = localIssue('CONNECTION_JSON', 'conn_params 不是合法 JSON', '请核对连接参数的引号、逗号和括号')
     return
   }
   try {

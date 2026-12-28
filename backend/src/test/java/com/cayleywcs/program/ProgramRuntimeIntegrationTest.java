@@ -101,6 +101,23 @@ class ProgramRuntimeIntegrationTest {
         assertThat(object(row.get("protocol_operation"))).containsEntry("operationId","original-test");
         assertThat(jdbc.queryForList("select id from wcs_task where idempotency_scope=?", "operator:run:"+id)).isEmpty();
     }
+    @Test void restartPreservesRmErrorAcrossTimeoutAndReload() {
+        String id=UUID.randomUUID().toString();
+        long start=System.currentTimeMillis()-2000;
+        var pr=save(List.of(node("nothing","WAIT","durationMs",10)));
+        repository.createRun(id,1,text(pr,"id"),UUID.randomUUID().toString(),Map.of("parameters",Map.of()));
+        var failure=new com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure("RM_LIFT_NOT_HOME","rm","顶升高度 0.06 m，导航要求回零");
+        var op=Map.of("phase","WAITING_RECOVERY","operationId","test-reload","rmError",failure.rmError,
+                "startedAt",start,"deadlineAt",start+350,"rmRecovery",Map.of("inputs",Map.of("station","LM7")));
+        jdbc.update("update wcs_program_run set protocol_operation=? where id=?",encode(op),id);
+        repository.recover();repository.expireRecovered();
+        var row=detail(id);var fault=object(row.get("fault"));
+        assertThat(row).containsEntry("state","failed").containsEntry("error_code","PROTOCOL_EXCEPTION_TIMEOUT");
+        assertThat(object(row.get("protocol_operation"))).containsEntry("rmError",failure.rmError);
+        assertThat(fault).containsEntry("rmError",failure.rmError).containsKey("diagnostic");
+        assertThat(object(fault.get("operation"))).doesNotContainKey("rmRecovery");
+        assertThat(repository.runs(1)).anySatisfy(run->assertThat(run).containsEntry("id",id).containsKey("diagnostic"));
+    }
     @Test void openProgramAndDirectReadTheirOwnDurableTerminalBeforeStopReceipt() throws Exception{
         var device=device();var caller=PublishedDeviceFixtures.ensure(protocols,apps,4L,"none");bindings.grant(caller.getId(),List.of(device.getId()),"dispatch");String token=openToken(caller);
         String direct=UUID.randomUUID().toString(),program=UUID.randomUUID().toString(),directNo=UUID.randomUUID().toString(),programNo=UUID.randomUUID().toString();

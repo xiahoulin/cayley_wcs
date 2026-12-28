@@ -34,6 +34,7 @@ export class BrowserSessionError extends Error {
       : code === 'browser_unsupported' ? '请使用支持安全会话的浏览器并通过本站 HTTPS 入口登录'
       : '登录请求未完成，请稍后重试')
     this.name = 'BrowserSessionError'
+    this.message += `（WCS_SESSION_${status || 'FAILED'}）`
     this.status = status
     this.code = code
   }
