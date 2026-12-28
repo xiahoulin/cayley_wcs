@@ -277,7 +277,15 @@ public class ProgramProtocolExecutor {
                     sleep();
                 }
                 try { var response=contracts.validateResponse(selected,result.join());control.completedMovement(response);safe.set(true);return response; }
-                catch(java.util.concurrent.CompletionException ex){if(ex.getCause() instanceof com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure failure)throw new Failure(failure.code,failure.source,failure.getMessage());throw ex;}
+                catch(java.util.concurrent.CompletionException ex){
+                    if(!(ex.getCause() instanceof com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure failure))throw ex;
+                    if(failure.recovery.isEmpty())throw new Failure(failure.code,failure.source,failure.getMessage());
+                    var reason=failure.recovery.get("reason");
+                    if(!Objects.equals(reason,lastRemote.get("reason")) || !lastRemote.containsKey("deadlineAt"))
+                        record.accept(failure.recovery);
+                    String key="PROTOCOL_EXCEPTION_TIMEOUT".equals(failure.code)?"rawCode":"recoveryReason";
+                    throw new Failure(failure.code,failure.source,failure.getMessage(),Map.of(key,reason,"operationId",operationId));
+                }
             }
             if("read".equals(node.get("operation"))) {
                 if(!payload.isEmpty())throw new WcsException(4223,"读取协议不接受写参数");

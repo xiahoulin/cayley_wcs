@@ -36,6 +36,18 @@ WCS 位于 WMS 等上位系统与现场设备之间。上位系统提交任务�
 
 保存仅更新工程草稿。已发布版本在下架或发布新版本前仍可调用。要停止受理新的外部调用，请到「任务发布」下架原版本。导入工程后需重新选择调用应用。
 
+### 排查 RM 导航等待与超时
+
+「任务编排」显示「等待异常恢复」时，可在当前步骤查看目标站点、最近等待原因和本步骤的连续异常超时设置。超时后保留 `PROTOCOL_EXCEPTION_TIMEOUT` 和最近的等待原因。超时不代表车辆已经停稳，不能据此重发动作。
+
+| 等待原因 | 含义 |
+| --- | --- |
+| `RM_NAV_PREVIOUS_ARRIVAL` | 发令前就显示目标站点已到达。RM 仍在等待能确认本次导航完成的反馈。 |
+| `RM_INVALID_FEEDBACK` | 缺少能确认本次动作的有效反馈。旧版 RM 的同站到达也可能显示此码。 |
+| `RM_RESPONSE_UNAVAILABLE` | WCS 未收到有效的 RM 原操作响应。 |
+
+仙工 3051 的正常应答只确认受理。RM 确认本次导航到位并停稳后，WCS 核对操作、设备、目标站点及 `arrived=true`，随后按程序执行下一步。同站点重复导航也适用此规则。只看到上一次完成状态、路径清空或停止回执，均不能确认本次到位。
+
 ## 仙工 AGV 内置协议
 
 首装空库在创建应用后生成协议和 302 条故障码。仙工直连生成 [5 个协议](backend/src/main/java/com/cayleywcs/adapter/seer/SeerFunctionCatalog.java) 共 56 个点位，其中 3051 的起点由驱动填写。经 RM 接入生成[导航、顶升和采集](backend/src/main/java/com/cayleywcs/adapter/rm/RmProtocolCatalog.java)共 68 个点位，导航起点由 RM 填写。升级时 [V5 迁移](backend/src/main/resources/db/migration/V5__seer_builtin_api.sql) 保留原有协议、点位编号和已有同码配置。

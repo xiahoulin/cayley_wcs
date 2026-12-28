@@ -540,6 +540,7 @@ public class ProgramServiceImpl implements ProgramService {
         case "agv_arrived"->"导航已到站并停稳";
         case "agv_rm_navigation"->"等待 RM 确认导航到站";
         case "rm_waiting_lift"->"等待 RM 确认顶升到位";
+        case "waiting_recovery"->"等待异常恢复";
         default->step;};}
     private static String pausePendingMessage(String step) {
         if ("rm_waiting_lift".equals(step)) return "等待当前顶升动作完成后暂停";

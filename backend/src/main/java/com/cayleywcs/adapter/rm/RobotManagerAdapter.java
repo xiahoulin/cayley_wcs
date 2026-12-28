@@ -14,7 +14,26 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class RobotManagerAdapter extends AbstractProtocolAdapter {
-    public static final class RmFailure extends RuntimeException {public final String code,source;public RmFailure(String code,String source,String message){super(message);this.code=code;this.source=source;}}
+    public static final class RmFailure extends RuntimeException {
+        public final String code,source;
+        public final Map<String,Object> recovery;
+        public RmFailure(String code,String source,String message){this(code,source,message,Map.of());}
+        private RmFailure(String code,String source,String message,Map<String,Object> recovery){
+            super(message);this.code=code;this.source=source;this.recovery=recovery;
+        }
+    }
+    // A short recovery interval can start and end between two WCS progress polls.
+    // Keep only the reason code and timing, never the RM response or send permit.
+    private static Map<String,Object> waitingEvidence(String reason,long end,long timeoutMs){
+        long deadline=System.currentTimeMillis()+TimeUnit.NANOSECONDS.toMillis(end-System.nanoTime());
+        return Map.of("phase","WAITING_RECOVERY","reason",reason,"startedAt",deadline-timeoutMs,"deadlineAt",deadline);
+    }
+    private static RmFailure timeoutFailure(String reason,long end,long timeoutMs,boolean late){
+        String message=late?"截止后才收到原操作反馈":reason==null?"等待 RM 原操作响应超时":"等待 RM 原操作恢复超时";
+        if(reason!=null)message+="，最近等待原因："+reason;
+        return new RmFailure("PROTOCOL_EXCEPTION_TIMEOUT","rm",message+"，禁止重发",
+                waitingEvidence(reason==null?"RM_RESPONSE_UNAVAILABLE":reason,end,timeoutMs));
+    }
     private static final ObjectMapper JSON=new ObjectMapper();
     private final HttpClient http=HttpClient.newHttpClient();
     private volatile boolean recoveryV2;
@@ -139,12 +158,12 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
         Route pinned=route();if(mayPrepare)stop.onStop(()->stopExecution(new ExecutionStop.Request(action,requestId),pinned,timeoutMs));
         Thread.ofVirtual().name("rm-action-"+requestId).start(()->{
             long budget=TimeUnit.MILLISECONDS.toNanos(timeoutMs),end=mayPrepare?Long.MAX_VALUE:System.nanoTime()+budget;
-            boolean prepared=!mayPrepare,permitAttempted=false;String authorized=null;
+            boolean prepared=!mayPrepare,permitAttempted=false;String authorized=null,waitingReason=null;
             var ref=new LinkedHashMap<String,Object>();ref.put("operation",action);ref.put("action_request_id",requestId);
             try{
                 while(true){
                     stop.checkpoint();long start=System.nanoTime();
-                    if(start>=end)throw new RmFailure("PROTOCOL_EXCEPTION_TIMEOUT","rm","RM链路或原操作的连续异常已超时，禁止重发");
+                    if(start>=end)throw timeoutFailure(waitingReason,end,timeoutMs,false);
                     long wire=Math.min(end,start+budget);
                     try{
                         String verb=prepared?"operation_status":"prepare_action";
@@ -157,7 +176,13 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                         if(!requestId.equals(result.get("action_request_id"))||!action.equals(result.get("operation"))||!(result.get("robot_id") instanceof Number id)||id.longValue()!=robot)
                             throw new IOException("RM original operation mismatch");
                         String phase=Objects.toString(result.get("phase"),"UNKNOWN");long observed=System.nanoTime();
-                        if(observed>=end)throw new RmFailure("PROTOCOL_EXCEPTION_TIMEOUT","rm","截止后才收到原操作反馈");
+                        if(observed>=end)throw timeoutFailure(waitingReason,end,timeoutMs,true);
+                        if("WAITING_RECOVERY".equals(phase)){
+                            if(result.get("reason") instanceof String code && code.matches("[A-Z0-9_-]{1,96}"))waitingReason=code;
+                            if(waitingReason==null)waitingReason="RM_RECOVERY_REASON_UNKNOWN";
+                            result=new LinkedHashMap<>(result);
+                            result.put("reason",waitingReason);
+                        }
                         observations.put(requestId,Map.copyOf(result));
                         switch(phase){
                             case "SUCCEEDED" -> {
@@ -165,7 +190,14 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                                 if(action.equals("navigate")&&(!Boolean.TRUE.equals(res.get("arrived"))||!Objects.equals(res.get("target_id"),inputs.get("station")))||action.equals("lift")&&!Boolean.TRUE.equals(res.get("reached")))throw new RmFailure("RM_INVALID_RESULT","rm","缺少原动作完成证据");
                                 future.complete(RmProtocolCatalog.actionResponse(action,res));return;
                             }
-                            case "FAILED","UNCERTAIN","CANCELLED","STOPPING_FATAL" -> throw new RmFailure(Objects.toString(result.get("reason"),"RM_ACTION_UNCONFIRMED"),Objects.toString(result.get("source"),"rm"),Objects.toString(result.get("message"),"原动作须核对"));
+                            case "FAILED","UNCERTAIN","CANCELLED","STOPPING_FATAL" -> {
+                                String code=Objects.toString(result.get("reason"),"RM_ACTION_UNCONFIRMED");
+                                String source=Objects.toString(result.get("source"),"rm");
+                                String message=Objects.toString(result.get("message"),"原动作须核对");
+                                if(waitingReason==null||"CANCELLED".equals(phase))throw new RmFailure(code,source,message);
+                                throw new RmFailure(code,source,message+"，最近等待原因："+waitingReason,
+                                        waitingEvidence(waitingReason,end,timeoutMs));
+                            }
                             case "WAITING_RECOVERY" -> {
                                 if(!(result.get("remaining_ms") instanceof Number left))throw new IOException("RM recovery evidence missing");
                                 end=Math.min(end,start+TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs,Math.max(0,left.longValue()))));
@@ -181,6 +213,7 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                             }
                             case "IN_PROGRESS" -> {
                                 if(!Boolean.TRUE.equals(result.get("sent")))throw new IOException("RM send state unknown");
+                                waitingReason=null;
                                 if(mayPrepare)end=Long.MAX_VALUE;
                             }
                             case "ADMITTED","AUTHORIZED" -> { }

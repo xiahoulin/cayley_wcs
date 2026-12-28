@@ -29,7 +29,14 @@ export interface TaskContract {code:string;name:string;points:TaskContractField[
 export interface CallingApplication {id:number;app_name:string;app_code:string;protocol_id?:number}
 export interface OperationSchema {label:string;description:string;inputs:Field[];outputs:Field[];completion_outputs?:Field[]}
 export interface Catalog {merged_into_app_id?:number|null;app_id:number;app_name:string;protocol_id:number;protocol_name:string;timeout_ms?:number;adapter_type?:string;function_api?:number;available:boolean;reason:string;inputs?:Field[];outputs?:Field[];operations:string[];operation_schemas?:Record<string,OperationSchema>}
-export interface Run {id:string;program_id:string;state:string;current_node?:string;current_stack?:string[];parameters?:Record<string,unknown>;error_code?:string;error_source?:string;message?:string;started_at:number;finished_at?:number;snapshot?:{nodes:ProgramNode[];programs:Record<string,{nodes:ProgramNode[]}>};events?:{seq:number;node_id:string;event_type:string;detail:unknown}[];leases?:{app_id:number;uncertain:boolean}[]}
+export interface ProtocolOperation {
+  nodeId?:string
+  phase?:string
+  reason?:string
+  timeoutMs?:number
+  rmRecovery?:{action?:string;inputs?:{station?:unknown}}
+}
+export interface Run {id:string;program_id:string;state:string;current_node?:string;protocol_operation?:ProtocolOperation;current_stack?:string[];parameters?:Record<string,unknown>;error_code?:string;error_source?:string;message?:string;started_at:number;finished_at?:number;snapshot?:{nodes:ProgramNode[];programs:Record<string,{nodes:ProgramNode[]}>};events?:{seq:number;node_id:string;event_type:string;detail:unknown}[];leases?:{app_id:number;uncertain:boolean}[]}
 export const terminal=(s:string)=>['completed','failed','cancelled','interrupted'].includes(s)
 export const pretty=(v:unknown)=>JSON.stringify(v??null,null,2)
 export const bindingText=(v:unknown)=>v && typeof v==='object' && 'expr' in v?'='+String(v.expr):pretty(v)

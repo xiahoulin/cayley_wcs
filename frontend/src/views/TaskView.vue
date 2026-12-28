@@ -11,6 +11,7 @@ import {parsePointObject} from '../utils/pointJson'
 import {uuidV4} from '../utils/uuid.ts'
 import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
 import {stationInput,stationInputText} from '../program/stationInput'
+import {recoveryNotice} from '../program/recovery'
 import {liftHeightInput,liftHeightInputText,liftHeightMaxMm,liftHeightProtocolMax} from '../program/liftHeightInput'
 import {rememberedDirectory,rememberDirectory,pickLocalDirectory,supportsLocalDirectory,directoryAllowsWrite,waitForDirectoryAccess,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
 const route=useRoute()
@@ -48,9 +49,12 @@ const inputFields=computed(()=>operationSchema.value?.inputs||chosen.value?.inpu
 const outputFields=computed(()=>operationSchema.value?.outputs||chosen.value?.outputs||[])
 const completionFields=computed(()=>operationSchema.value?.completion_outputs||[])
 const unsupportedOutputs=computed(()=>Object.keys(selected.value?.outputs||{}).filter(key=>!outputFields.value.some(f=>f.field_name===key)))
-const states:Record<string,string>={running:'运行中',waiting_application:'等待应用',waiting_navigation:'等待导航到站',pausing:'正在暂停',paused:'已暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止',completed:'已完成',failed:'失败',cancelled:'已停止',interrupted:'服务中断'}
+const states:Record<string,string>={running:'运行中',waiting_application:'等待应用',waiting_navigation:'等待导航到站',waiting_recovery:'等待异常恢复',pausing:'正在暂停',paused:'已暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止',completed:'已完成',failed:'失败',cancelled:'已停止',interrupted:'服务中断'}
+const recovery=computed(()=>run.value && recoveryNotice(run.value))
+const runMessage=computed(()=>recovery.value?.text ?? run.value?.message)
 function showRunNotice(current:Run) {
-  const {state,message}=current
+  const {state}=current
+  const message=recoveryNotice(current)?.text ?? current.message
   if(state==='completed') {
     notice.value={text:'程序已完成',tone:'notice'}
   } else if(terminal(state)) {
@@ -390,7 +394,7 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
   <div class="workspace">
     <section class="panel tree-panel" aria-label="程序树区域">
       <div class="tree-heading"><DesignIcon name="task/imgFrame1" /><strong>程序步骤</strong><span class="spacer"/><button aria-label="展开全部" @click="collapsed=new Set()">展开全部</button><button aria-label="折叠全部" @click="collapsed=new Set(treeRows.filter(r=>r.hasChildren).map(r=>r.key))">折叠全部</button></div>
-      <div class="tree-program"><strong>{{program.name}}</strong><span :class="['tag',dirty?'warn':inFlight?'info':'info']">{{!program.id?'新工程':dirty?'未保存':inFlight?states[run!.state]:'已保存'}}</span><small v-if="run&&!dirty">{{run.message}}</small></div>
+      <div class="tree-program"><strong>{{program.name}}</strong><span :class="['tag',dirty||run?.state==='waiting_recovery'?'warn':'info']">{{!program.id?'新工程':dirty?'未保存':inFlight?states[run!.state]:'已保存'}}</span><small v-if="run&&!dirty">{{runMessage}}</small></div>
       <div class="tree-scroll" role="tree" aria-label="程序步骤">
         <div v-for="r in visibleRows" :key="r.key" class="tree-row" :class="{selected:!r.referenced&&anchor===r.node.id,current:current(r)&&inFlight,paused:current(r)&&pausableStates.includes(run?.state||''),failed:current(r)&&run?.state==='failed',completed:completed(r)}" role="treeitem" :aria-level="r.depth+1" :aria-expanded="r.hasChildren?!collapsed.has(r.key):undefined" :aria-current="current(r)?'step':undefined">
           <span class="step-number">{{numberedRows.get(r.key)||''}}</span>
@@ -450,7 +454,7 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
         <div class="insert-row"><label>插入位置<select aria-label="插入位置" v-model="placement" :disabled="inFlight"><option value="root">根节点末尾</option><option value="child">选中节点的子节点</option><option value="after">选中节点之后</option></select></label><button class="primary" :disabled="selected.type==='TASK'||inFlight||busy" @click="add">添加节点</button></div>
         <div class="move-row"><span class="muted">{{anchor?'左侧已选中节点':'先在左侧选择要调整的节点'}}</span><button :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="move(-1)"><DesignIcon name="task/imgFrame29" />上移</button><button :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="move(1)"><DesignIcon name="task/imgFrame30" />下移</button><button class="danger" :disabled="selected.type==='TASK'||!selectedInTree||inFlight" @click="remove">删除</button></div>
         <div class="run-row"><button class="run-button accent" :disabled="busy||inFlight||dirty||!program.id" @click="start()"><DesignIcon name="task/imgFrame31" />运行程序</button><button v-if="navigationConfirmation" class="danger" :disabled="busy||inFlight" @click="confirmNavigationRestart">取消当前导航并重跑</button><template v-if="inFlight"><button :disabled="controlPending||pausableStates.includes(run!.state)||['resuming','stopping'].includes(run!.state)" @click="control('pause')">暂停</button><button :disabled="controlPending||!pausableStates.includes(run!.state)" @click="control('resume')">恢复</button><button class="danger" :disabled="controlPending||run!.state==='stopping'" @click="control('stop')">{{run!.state==='stopping'?'停止中':'停止'}}</button></template><strong v-if="run" :class="{error:run.state==='failed'}">{{states[run.state]||run.state}}</strong><small v-else class="muted">{{dirty?'保存工程后可运行':'运行进度直接显示在左侧程序树'}}</small></div>
-        <p v-if="run" class="run-message" :class="{error:run.state==='failed'}">{{run.message}}<span v-if="run.error_code&&run.error_code!=='0'&&run.state!=='cancelled'">（{{run.error_source}}: {{run.error_code}}）</span></p>
+        <p v-if="run" class="run-message" :class="{error:run.state==='failed'}">{{runMessage}}<span v-if="recovery?.code">（{{recovery.code}}）</span><span v-if="run.error_code&&run.error_code!=='0'&&run.state!=='cancelled'">（{{run.error_source}}: {{run.error_code}}）</span></p>
       </div>
     </section>
   </div>
