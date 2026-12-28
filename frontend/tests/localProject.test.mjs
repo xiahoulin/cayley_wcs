@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { directoryAllowsWrite, waitForDirectoryAccess } from '../src/program/localProject.ts'
+import { directoryAllowsWrite, supportsLocalDirectory, waitForDirectoryAccess } from '../src/program/localProject.ts'
+
+test('directory mode requires both a secure context and the native picker', t => {
+  globalThis.window = { isSecureContext: false, showDirectoryPicker() {} }
+  t.after(() => { delete globalThis.window })
+  assert.equal(supportsLocalDirectory(), false)
+  window.isSecureContext = true
+  assert.equal(supportsLocalDirectory(), true)
+  delete window.showDirectoryPicker
+  assert.equal(supportsLocalDirectory(), false)
+})
 
 test('reuses a remembered directory only when the browser reports a write grant', async () => {
   assert.equal(await directoryAllowsWrite({ queryPermission: async ({ mode }) => mode === 'readwrite' ? 'granted' : 'denied' }), true)

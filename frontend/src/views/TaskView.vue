@@ -8,10 +8,11 @@ import {taskEditorKey} from '../program/taskEditor'
 import {post} from '../api/client'
 import {captureUserActivity} from '../utils/userActivity'
 import {parsePointObject} from '../utils/pointJson'
+import {uuidV4} from '../utils/uuid.ts'
 import {binding,bindingText,flatten,makeNode,pretty,terminal,repeatModeOf,repeatCountOf,setRepeatMode,setRepeatCount,validateRepeats,maxRepeatCount,type CallingApplication,type Program,type ProgramNode,type Catalog,type Run} from '../program/model'
 import {stationInput,stationInputText} from '../program/stationInput'
 import {liftHeightInput,liftHeightInputText,liftHeightMaxMm,liftHeightProtocolMax} from '../program/liftHeightInput'
-import {rememberedDirectory,rememberDirectory,pickLocalDirectory,directoryAllowsWrite,waitForDirectoryAccess,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
+import {rememberedDirectory,rememberDirectory,pickLocalDirectory,supportsLocalDirectory,directoryAllowsWrite,waitForDirectoryAccess,isPickerCancelled,localProjectName,writeLocalProject,type LocalDirectory} from '../program/localProject'
 const route=useRoute()
 const programs=ref<Program[]>([]),catalog=ref<Catalog[]>([]),callingApps=ref<CallingApplication[]>([])
 const fresh=():Program=>({id:'',name:'新程序',directory:'',definition:{nodes:[{...makeNode('TASK'),label:'任务'}]}})
@@ -20,6 +21,7 @@ const busy=computed({get:()=>working.value||!!lockedProgram.value&&lockedProgram
 const root=computed(()=>program.value.definition.nodes[0])
 selected.value=root.value
 const notice=ref<{text:string;tone:'notice'|'error'|'warning'|'info'}>()
+const canPickDirectory=supportsLocalDirectory()
 const localDirectory=shallowRef<LocalDirectory|null>(null),directoryLoading=ref(false)
 const directoryWritable=ref(false)
 const directoryAccess=shallowRef<AbortController|null>(null)
@@ -98,7 +100,7 @@ async function choose(id:string){
   localStorage.setItem('wcs.program.selected',id)
   localDirectory.value=null;directoryWritable.value=false;directoryLoading.value=true
   try {
-    const directory = await rememberedDirectory(id)
+    const directory = canPickDirectory ? await rememberedDirectory(id) : null
     if (program.value.id === id) {
       localDirectory.value = directory
       if (directory) void directoryAllowsWrite(directory).then(allowed => {
@@ -112,8 +114,10 @@ async function choose(id:string){
   return true
 }
 function selectTree(row:DisplayRow){if(row.referenced||inFlight.value)return;anchor.value=row.node.id;select(row.node)}
-function add(){try{error.value='';if(selected.value.type==='TASK')return;applyDraft(true);const source=selected.value,n=Object.assign(makeNode(nodeType.value),structuredClone(toRaw(source)),{id:crypto.randomUUID()})
-  const base=makeNode(nodeType.value);if(base.children)n.children=[];if(base.branches)n.branches=[]
+function add(){try{error.value='';if(selected.value.type==='TASK')return;applyDraft(true)
+  const base=makeNode(nodeType.value)
+  const n={...base,...structuredClone(toRaw(selected.value)),id:base.id}
+  if(base.children)n.children=[];if(base.branches)n.branches=[]
   const s=rows.value.find(r=>r.node.id===anchor.value)?.node
   if(['ELSEIF','ELSE'].includes(n.type)){if(s?.type!=='IF')throw new Error('请在左侧选择 IF 节点，再添加分支');const branches=s.branches||(s.branches=[]);if(branches.some(b=>b.type==='ELSE'))throw new Error('ELSE 必须是最后一个分支');branches.push(n)}
   else if(placement.value==='child'){if(!s||!s.children||s.programId)throw new Error('请在左侧选择支持嵌套的父节点');s.children.push(n)}
@@ -153,28 +157,42 @@ async function save(){
   if(busy.value||inFlight.value||directoryLoading.value)return
   let runtimeSaved=false,localSaved=false
   try{
-    error.value='';program.value.name=localProjectName(program.value.name)
+    error.value='';notice.value=undefined;program.value.name=localProjectName(program.value.name)
     if(selectedInTree.value)applyDraft(true);validateRepeats(program.value.definition.nodes)
     busy.value=true
     const writable = directoryWritable.value ? localDirectory.value : null
     const activity = captureUserActivity()
-    localDirectory.value = writable ?? await selectLocalDirectory(pickLocalDirectory)
-    directoryWritable.value = true
+    // A cancelled or denied picker must never fall through to a server save.
+    const directory = canPickDirectory ? writable ?? await selectLocalDirectory(pickLocalDirectory) : null
+    if(directory){
+      localDirectory.value=directory
+      directoryWritable.value=true
+    }
     const selectedId=selected.value.id
     program.value=await post<Program>('/program/save',{...program.value,storage:'local'},undefined,activity);runtimeSaved=true
     // The response replaces the tree even when a later local file write fails.
     select(rows.value.find(r=>r.node.id===selectedId)?.node||root.value)
     localStorage.setItem('wcs.program.selected',program.value.id)
-    let reminder=''
-    try{await rememberDirectory(program.value.id,localDirectory.value)}catch{reminder='；浏览器未能记住目录，下次保存需重新选择。'}
-    const data=await post<{files:Record<string,string>}>('/program/project',{programId:program.value.id})
-    const path=await writeLocalProject(localDirectory.value,program.value.name,program.value.id,data.files)
-    localSaved=true;dirty.value=false
-    notice.value={text:`工程已保存到本机：${path}（program.js、steps.xml）${reminder}`,tone:reminder?'warning':'notice'}
+    if(directory){
+      let reminder=''
+      try{await rememberDirectory(program.value.id,directory)}catch{reminder='；浏览器未能记住目录，下次保存需重新选择。'}
+      const data=await post<{files:Record<string,string>}>('/program/project',{programId:program.value.id})
+      const path=await writeLocalProject(directory,program.value.name,program.value.id,data.files)
+      localSaved=true
+      notice.value={text:`工程已保存到本机：${path}（program.js、steps.xml）${reminder}`,tone:reminder?'warning':'notice'}
+    }else{
+      try{
+        await downloadProject(program.value.id)
+        notice.value={text:'工程已保存到 WCS，已发起 ZIP 下载。可通过“导出”重新下载。',tone:'notice'}
+      }catch(e){
+        error.value='工程已保存到 WCS，ZIP 下载失败。请点击“导出”重试。'+(e instanceof Error?e.message:String(e))
+      }
+    }
+    dirty.value=false
     await load();select(rows.value.find(r=>r.node.id===selectedId)?.node||makeNode(nodeType.value))
   }catch(e){
     if (e instanceof DOMException && e.name === 'NotAllowedError') directoryWritable.value = false
-    if(runtimeSaved&&!localSaved){dirty.value=true;error.value='后台运行副本已保存，但本机工程保存失败：'+(e instanceof Error?e.message:String(e))+' 请重试保存。'}
+    if(canPickDirectory&&runtimeSaved&&!localSaved){dirty.value=true;error.value='后台运行副本已保存，但本机工程保存失败：'+(e instanceof Error?e.message:String(e))+' 请重试保存。'}
     else if(!isPickerCancelled(e))fail(e)
   }finally{busy.value=false}
 }
@@ -208,7 +226,7 @@ async function start(navigationRestartConfirmation?:string) {
     if(dirty.value||!program.value.id)throw new Error('请先保存工程')
     busy.value=true
     notice.value=undefined
-    const r=await post<Run>('/program/start',{programId:program.value.id,requestId:crypto.randomUUID(),navigationRestartConfirmation})
+    const r=await post<Run>('/program/start',{programId:program.value.id,requestId:uuidV4(),navigationRestartConfirmation})
     run.value=await post<Run>('/program/detail',{runId:r.id})
     showRunNotice(run.value)
     await poll()
@@ -270,7 +288,21 @@ async function browse(){
 }
 const fileInput=ref<HTMLInputElement>(),folderInput=ref<HTMLInputElement>(),source=ref(''),sourceOpen=ref(false)
 async function showSource(){try{if(dirty.value||!program.value.id)throw new Error('请先保存工程后查看生成的 JS');const data=await post<{files:Record<string,string>}>('/program/project',{programId:program.value.id});source.value=data.files['program.js']||'';sourceOpen.value=true}catch(e){fail(e)}}
-async function exportProject(){try{const data=await post<{name:string;content:string}>('/program/export',{programId:program.value.id});const bytes=Uint8Array.from(atob(data.content),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));const a=document.createElement('a');a.href=url;a.download=data.name;a.click();URL.revokeObjectURL(url)}catch(e){fail(e)}}
+async function downloadProject(programId:string){
+  const data=await post<{name:string;content:string}>('/program/export',{programId})
+  const bytes=Uint8Array.from(atob(data.content),c=>c.charCodeAt(0))
+  const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}))
+  try{
+    const a=document.createElement('a')
+    a.href=url
+    a.download=data.name
+    a.click()
+  }finally{URL.revokeObjectURL(url)}
+}
+async function exportProject(){
+  error.value=''
+  try{await downloadProject(program.value.id)}catch(e){fail(e)}
+}
 async function importProject(event:Event){const input=event.target as HTMLInputElement,files=[...(input.files||[])];if(!files.length)return
   try{error.value='';if(dirty.value&&!await confirmAction('放弃当前未保存修改并导入工程？'))return;busy.value=true;let body:Record<string,unknown>={directory:program.value.directory||''}
     const activity=captureUserActivity()
@@ -347,9 +379,9 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
     <DesignIcon name="task/imgFrame14" />
     <select class="program-picker" aria-label="打开程序" :value="program.id" :disabled="busy||inFlight" @change="choose(($event.target as HTMLSelectElement).value)"><option value="">选择程序 / 新工程</option><option v-for="p in programs" :key="p.id" :value="p.id">{{p.name}}</option></select>
     <button :disabled="busy||inFlight" @click="newProject">新建</button><button :disabled="busy||inFlight" @click="importDialog=true">导入</button>
-    <button class="accent" :disabled="busy||inFlight||directoryLoading" @click="save">保存{{dirty?' *':''}}</button>
+    <button class="accent" :disabled="busy||inFlight||directoryLoading" @click="save">{{canPickDirectory?'保存':'保存并下载 ZIP'}}{{dirty?' *':''}}</button>
     <span class="spacer"/><button class="project-title" :disabled="inFlight" aria-label="工程设置" @click="projectDialog=true">{{program.name}}</button>
-    <button :disabled="busy||inFlight||directoryLoading" aria-label="选择保存目录" :title="localPath" @click="browse()">保存目录</button><button :disabled="busy||dirty||!program.id" @click="showSource">JS 脚本</button><button :disabled="busy||dirty||!program.id" @click="exportProject">导出</button>
+    <button v-if="canPickDirectory" :disabled="busy||inFlight||directoryLoading" aria-label="选择保存目录" :title="localPath" @click="browse()">保存目录</button><button :disabled="busy||dirty||!program.id" @click="showSource">JS 脚本</button><button :disabled="busy||dirty||!program.id" @click="exportProject">导出</button>
     <input ref="fileInput" class="hidden" type="file" multiple accept=".zip,.js,.xml" @change="importProject"><input ref="folderInput" class="hidden" type="file" webkitdirectory @change="importProject">
   </section>
   <p v-if="root.ownerAppId && !root.taskCode?.trim()" role="status" class="info message">请在 TASK 根节点填写对外任务编码，保存后可在「任务发布」中发布，供 WMS 调用。</p>
@@ -420,7 +452,13 @@ onUnmounted(()=>{clearInterval(timer);cancelDirectoryAccess()})
       </div>
     </section>
   </div>
-  <div v-if="projectDialog" class="modal-mask" @click.self="projectDialog=false"><section v-modal class="panel modal" role="dialog" aria-modal="true" aria-label="工程设置"><h3>工程设置</h3><p v-if="error" role="alert" class="tag err">{{error}}</p><label class="field">程序名称<input v-model="program.name" aria-label="程序名称" :disabled="inFlight||busy" @input="dirty=true" /></label><label class="field">本机保存目录<button aria-label="选择本机保存目录" :disabled="inFlight||busy||directoryLoading" @click="browse()">{{localPath}} ▾</button></label><p class="form-help">选择本机文件夹，保存时在其中按程序名创建工程文件夹，写入 program.js 和 steps.xml。</p><div class="toolbar footer"><span class="spacer"/><button @click="projectDialog=false">完成</button></div></section></div>
+  <div v-if="projectDialog" class="modal-mask" @click.self="projectDialog=false"><section v-modal class="panel modal" role="dialog" aria-modal="true" aria-label="工程设置"><h3>工程设置</h3><p v-if="error" role="alert" class="tag err">{{error}}</p><label class="field">程序名称<input v-model="program.name" aria-label="程序名称" :disabled="inFlight||busy" @input="dirty=true" /></label>
+    <template v-if="canPickDirectory">
+      <label class="field">本机保存目录<button aria-label="选择本机保存目录" :disabled="inFlight||busy||directoryLoading" @click="browse()">{{localPath}} ▾</button></label>
+      <p class="form-help">选择本机文件夹，保存时在其中按程序名创建工程文件夹，写入 program.js 和 steps.xml。</p>
+    </template>
+    <p v-else class="form-help">当前浏览器无法直接写入文件夹。保存时会更新 WCS 中的工程，并下载包含 program.js 和 steps.xml 的 ZIP 文件。</p>
+    <div class="toolbar footer"><span class="spacer"/><button @click="projectDialog=false">完成</button></div></section></div>
   <div v-if="importDialog" class="modal-mask" @click.self="!busy&&(importDialog=false)"><section v-modal class="panel modal" role="dialog" aria-label="导入程序"><h3>导入程序</h3><p class="form-help">选择包含 program.js 和 steps.xml 的工程 ZIP、文件对或文件夹，导入后在程序树中继续编辑。</p><div class="import-options"><button :disabled="busy" @click="fileInput?.click()">选择 ZIP / JS 与 XML 文件</button><button :disabled="busy" @click="folderInput?.click()">选择工程文件夹</button></div><p v-if="error" role="alert" class="tag err">{{error}}</p><div class="toolbar footer"><span class="spacer"/><button :disabled="busy" @click="importDialog=false">取消</button></div></section></div>
   <div v-if="mappingDialog" class="modal-mask" @click.self="mappingDialog=false"><section v-modal class="panel modal mapping-dialog" role="dialog" aria-label="超时设置与返回值映射"><h3>超时设置与返回值映射</h3><fieldset :disabled="inFlight||busy" class="fields" @input="selectedInTree&&(dirty=true)"><label>协议超时<select aria-label="协议超时来源" :value="selected.timeoutMs == null ? 'inherit' : 'custom'" @change="setTimeoutSource(($event.target as HTMLSelectElement).value)"><option value="inherit">继承执行协议</option><option value="custom">本步骤单独设置</option></select></label>
 <label v-if="selected.timeoutMs != null">本步协议超时（毫秒）<input type="number" v-model.number="selected.timeoutMs" min="100" max="3600000" step="1"></label><small v-else>协议默认值 {{ chosen?.timeout_ms ?? '待选择协议' }} 毫秒。健康执行没有整单时限。</small>

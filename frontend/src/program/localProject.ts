@@ -1,3 +1,5 @@
+import { uuidV4 } from '../utils/uuid.ts'
+
 /** Native directory handles stay on this browser; local paths are never sent to the WCS server. */
 export type LocalDirectory = FileSystemDirectoryHandle & {
   queryPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>
@@ -38,6 +40,9 @@ export async function rememberDirectory(programId: string, directory: LocalDirec
     transaction.onerror = () => reject(transaction.error)
     transaction.onabort = () => reject(transaction.error)
   })
+}
+export function supportsLocalDirectory() {
+  return window.isSecureContext && typeof (window as PickerWindow).showDirectoryPicker === 'function'
 }
 export function pickLocalDirectory(previous?: LocalDirectory | null) {
   const picker = (window as PickerWindow).showDirectoryPicker
@@ -147,7 +152,7 @@ async function changeBookmarks(work: (store: IDBObjectStore) => void) {
 async function recordCopy(programId: string, parent: LocalDirectory, folder: string) {
   for (const entry of await copies(programId))
     if (entry.folder === folder && await entry.parent.isSameEntry(parent)) return
-  await changeBookmarks(store => store.put({ parent, folder }, ['copy', programId, crypto.randomUUID()]))
+  await changeBookmarks(store => store.put({ parent, folder }, ['copy', programId, uuidV4()]))
 }
 
 async function removeCopy({parent, folder}: Copy, programId: string) {

@@ -1,4 +1,5 @@
-import {parsePointJson} from '../utils/pointJson'
+import {parsePointJson} from '../utils/pointJson.ts'
+import {uuidV4} from '../utils/uuid.ts'
 export interface ProgramNode {
   id:string; type:string; label?:string; children?:ProgramNode[]; branches?:ProgramNode[]
   appId?:number; protocolId?:number; operation?:string; timeoutMs?:number; navigationTimeoutMs?:number
@@ -36,7 +37,7 @@ export const binding=(s:string):unknown=>s.startsWith('=')?{expr:s.slice(1)}:par
 export interface TreeRow {node:ProgramNode;depth:number;parent:ProgramNode[]}
 export function flatten(nodes:ProgramNode[],depth=0):TreeRow[]{return nodes.flatMap(node=>[{node,depth,parent:nodes},...flatten(node.children||[],depth+1),...flatten(node.branches||[],depth+1)])}
 export function makeNode(type:string):ProgramNode{
-  const n:ProgramNode={id:crypto.randomUUID(),type,label:type}
+  const n:ProgramNode={id:uuidV4(),type,label:type}
   if(['TASK','BLOCK','IF','ELSEIF','ELSE','WHILE','REPEAT','CALL','SCRIPT'].includes(type))n.children=[]
   if(['IF','ELSEIF','WHILE'].includes(type))n.condition='true'
   if(type==='REPEAT'){n.repeatMode='count';n.repeatCount=1}
