@@ -118,7 +118,161 @@ class RobotManagerPlatformConnectionTest {
         var p=parameters();p.put("rm_http_port",70000);assertThatThrownBy(()->RobotManagerAdapter.validate(p)).hasMessageContaining("rm_http_port");
     }
 
+    /** Scripted recovery-v2 peer. All status and permit frames must refer to the single original action. */
+    static final class Navigation {
+        final Queue<Map<String,Object>> statuses=new ConcurrentLinkedQueue<>();
+        final Queue<String> permits=new ConcurrentLinkedQueue<>();
+        final Queue<String> requests=new ConcurrentLinkedQueue<>();
+        final AtomicInteger reads=new AtomicInteger();
+        volatile Map<String,Object> current;
+        volatile Map<String,Object> approval=Map.of();
+        boolean loseFirstReply;
+        Map<String,Object> operation(String verb,Map<?,?> data)throws IOException{
+            requests.add(data.get("operation")+"-"+data.get("action_request_id"));
+            if(verb.equals("prepare_action"))return ready(null,"first");
+            if(verb.equals("authorize_send")){
+                permits.add((String)data.get("permit"));
+                if(loseFirstReply&&permits.size()==1)throw new EOFException("lost authorization reply");
+                return approval;
+            }
+            reads.incrementAndGet();
+            var status=statuses.poll();
+            return status==null?current:status;
+        }
+        static Map<String,Object> state(String phase,boolean sent,Object attempt,Map<String,Object> extra){
+            var row=new LinkedHashMap<String,Object>(Map.of("robot_id",1,"operation","navigate","action_request_id","original","phase",phase,"sent",sent));
+            if(attempt!=null)row.put("attempt",attempt);
+            row.putAll(extra);
+            return row;
+        }
+        static Map<String,Object> ready(Object attempt,String permit){
+            return state("WAITING_AUTHORIZATION",false,attempt,Map.of("permit",permit));
+        }
+        static Map<String,Object> arrived(Object attempt,Object resultAttempt){
+            var result=new LinkedHashMap<String,Object>(Map.of("target_id","LM7","current_station","LM7","arrived",true,"task_status",4,"is_stop",true));
+            if(resultAttempt!=null)result.put("attempt",resultAttempt);
+            return state("SUCCEEDED",true,attempt,Map.of("result",result));
+        }
+    }
+    Navigation navigation()throws Exception{
+        connect();platform.actionsSucceed=true;
+        return platform.navigation=new Navigation();
+    }
+    CompletableFuture<RobotManagerAdapter.ActionResult> runNavigation(ExecutionStop.Scope stop){
+        return adapter.executeTracked("navigate",Map.of("station","LM7"),"original",3000,stop);
+    }
+    void awaitStatus(String field,Object value)throws Exception{
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(!value.equals(adapter.recoveryStatus("original").get(field))&&System.nanoTime()<until)Thread.sleep(10);
+        assertThat(adapter.recoveryStatus("original")).containsEntry(field,value);
+    }
+
+    @Test void disconnectedNavigationKeepsWaitingInTransitAndNeverGrantsAfterSent()throws Exception{
+        var nav=navigation();nav.loseFirstReply=true;
+        nav.current=Navigation.state("WAITING_RECOVERY",true,1,Map.of("reason","RM_NAV_RECONNECTING","remaining_ms",900));
+        var future=runNavigation(new ExecutionStop.Scope());
+        awaitStatus("reason","RM_NAV_RECONNECTING");
+        assertThat(adapter.recoveryStatus("original")).containsEntry("attempt",1).doesNotContainKeys("permit");
+        nav.current=Navigation.state("IN_PROGRESS",true,1,Map.of());
+        awaitStatus("phase","IN_PROGRESS");
+        // In transit longer than the original continuous-fault window must remain healthy.
+        Thread.sleep(1000);assertThat(future).isNotDone();
+        nav.current=Navigation.ready(1,"invalid-after-send");
+        awaitStatus("reason","RM_SEND_STATE_UNKNOWN");
+        nav.current=Navigation.arrived(1,1);
+        var done=future.get(3,TimeUnit.SECONDS);
+        assertThat(done.attempt()).isEqualTo(1);
+        assertThat(done.response()).containsEntry("arrived",true).containsEntry("ret_code",0).doesNotContainKeys("attempt");
+        assertThat(nav.permits).containsExactly("first");
+        assertThat(platform.actions).containsOnlyOnce("prepare_action").doesNotContain("navigate");
+    }
+
+    @Test void newPermitForUnwrittenNavigationUsesLatestAttemptOnly()throws Exception{
+        var nav=navigation();nav.loseFirstReply=true;
+        nav.approval=Navigation.state("AUTHORIZED",false,2,Map.of());
+        nav.statuses.addAll(List.of(
+                Navigation.state("WAITING_RECOVERY",false,1,Map.of("reason","RM_NAV_RETRY_PENDING","remaining_ms",2900)),
+                Navigation.ready(1,"second"),
+                Navigation.ready(2,"first"),
+                Navigation.arrived(1,1),Navigation.arrived(null,null),Navigation.arrived(2,1),
+                Navigation.state("IN_PROGRESS",true,2,Map.of())));
+        nav.current=Navigation.arrived(2,2);
+        int expectedPolls=nav.statuses.size()+1;
+        var done=runNavigation(new ExecutionStop.Scope()).get(4,TimeUnit.SECONDS);
+        assertThat(nav.reads.get()).isEqualTo(expectedPolls);
+        assertThat(done.attempt()).isEqualTo(2);
+        assertThat(done.response()).containsEntry("target_id","LM7").doesNotContainKeys("attempt","permit");
+        assertThat(nav.permits).containsExactly("first","second");
+        assertThat(nav.requests).containsOnly("navigate-original");
+        assertThat(platform.actions).containsOnlyOnce("prepare_action").doesNotContain("navigate");
+    }
+
+    @Test void restartRejectsStaleAndMalformedAttemptsAndCannotAuthorize()throws Exception{
+        var nav=navigation();
+        nav.statuses.addAll(List.of(Navigation.ready(2,"new"),Navigation.arrived(1,1),Navigation.arrived("2","2"),
+                Navigation.arrived(2.5,2.5),Navigation.arrived(0,0),Navigation.arrived(2,null)));
+        nav.current=Navigation.arrived(2,2);
+        int expectedPolls=nav.statuses.size()+1;
+        var confirmed=adapter.observeOriginal("navigate",Map.of("station","LM7"),"original",3000,new ExecutionStop.Scope(),2)
+                .get(4,TimeUnit.SECONDS);
+        assertThat(confirmed.attempt()).isEqualTo(2);
+        assertThat(nav.reads.get()).isEqualTo(expectedPolls);
+        assertThat(platform.actions).doesNotContain("prepare_action","authorize_send","navigate");
+    }
+
+    @Test void unwrittenAttemptRecheckedAtTargetCanCompleteWithoutResending()throws Exception{
+        var nav=navigation();
+        nav.statuses.add(Navigation.state("WAITING_RECOVERY",false,1,Map.of("reason","RM_NAV_RECONNECTING","remaining_ms",2000)));
+        nav.current=Navigation.state("SUCCEEDED",false,1,Map.of("result",Map.of("attempt",1,"already_at_target",true,
+                "arrived",true,"target_id","LM7","current_station","LM7","task_status",0,"is_stop",true)));
+        var confirmed=runNavigation(new ExecutionStop.Scope()).get(3,TimeUnit.SECONDS);
+        assertThat(confirmed.attempt()).isEqualTo(1);
+        assertThat(confirmed.response()).containsEntry("arrived",true).containsEntry("current_station","LM7");
+        assertThat(nav.permits).containsExactly("first");
+        assertThat(platform.actions).containsOnlyOnce("prepare_action").doesNotContain("navigate");
+    }
+
+    @Test void ordinaryArrivalCannotAdvanceWithBadStopOrStationEvidence()throws Exception{
+        var nav=navigation();
+        for(var invalid:Map.<String,Object>of("current_station","AP2","is_stop",false,"task_status",2,"ret_code",99,"err_msg","导航故障").entrySet()){
+            var result=new LinkedHashMap<String,Object>(Map.of("attempt",2,"target_id","LM7","current_station","LM7","arrived",true,"task_status",4,"is_stop",true));
+            result.put(invalid.getKey(),invalid.getValue());
+            nav.current=Navigation.state("SUCCEEDED",true,2,Map.of("result",result));
+            var confirmation=adapter.observeOriginal("navigate",Map.of("station","LM7"),"original",2000,new ExecutionStop.Scope(),2);
+            assertThatThrownBy(()->confirmation.get(3,TimeUnit.SECONDS)).hasCauseInstanceOf(RobotManagerAdapter.RmFailure.class)
+                    .satisfies(e->assertThat(((RobotManagerAdapter.RmFailure)e.getCause()).code).isEqualTo("RM_INVALID_RESULT"));
+        }
+        assertThat(platform.actions).doesNotContain("prepare_action","authorize_send","navigate");
+    }
+
+    @Test void staleInProgressCannotExtendDeadlineOrHideOriginalError()throws Exception{
+        var nav=navigation();
+        nav.statuses.add(Navigation.state("WAITING_RECOVERY",true,2,Map.of("reason","RM_NAV_EXECUTION_UNKNOWN",
+                "message","导航任务不一致","remaining_ms",700)));
+        nav.current=Navigation.state("IN_PROGRESS",true,1,Map.of());
+        var future=runNavigation(new ExecutionStop.Scope());
+        assertThatThrownBy(()->future.get(2,TimeUnit.SECONDS)).hasCauseInstanceOf(RobotManagerAdapter.RmFailure.class).satisfies(ex->{
+            var failure=(RobotManagerAdapter.RmFailure)ex.getCause();
+            assertThat(failure.code).isEqualTo("PROTOCOL_EXCEPTION_TIMEOUT");
+            assertThat(failure.recovery).containsEntry("attempt",2).containsEntry("reason","RM_NAV_ATTEMPT_MISMATCH");
+            assertThat(failure.rmError).containsEntry("original_code","RM_NAV_EXECUTION_UNKNOWN").containsEntry("original_message","导航任务不一致");
+        });
+        assertThat(nav.permits).containsExactly("first");
+    }
+
+    @Test void stopDuringRecheckPreventsAnyNewGrant()throws Exception{
+        var nav=navigation();var stop=new ExecutionStop.Scope();
+        nav.current=Navigation.state("WAITING_RECOVERY",false,1,Map.of("reason","RM_NAV_RETRY_PENDING","remaining_ms",2500));
+        var future=runNavigation(stop);
+        awaitStatus("reason","RM_NAV_RETRY_PENDING");
+        stop.request();nav.current=Navigation.ready(1,"should-not-authorize");
+        assertThatThrownBy(()->future.get(2,TimeUnit.SECONDS)).isInstanceOf(CancellationException.class);
+        assertThat(nav.permits).containsExactly("first");
+        assertThat(platform.actions).containsOnlyOnce("prepare_action");
+    }
+
     static final class Platform implements AutoCloseable {
+        volatile Navigation navigation;
         static final ObjectMapper JSON=new ObjectMapper();
         final HttpServer http;final ServerSocket tcp;final Set<Socket> clients=ConcurrentHashMap.newKeySet();
         final Queue<String> actions=new ConcurrentLinkedQueue<>();final AtomicInteger owners=new AtomicInteger();
@@ -154,6 +308,7 @@ class RobotManagerPlatformConnectionTest {
             }
         }catch(Exception ignored){}finally{clients.remove(s);}}
         Map<String,Object> operation(String action,Map<?,?> data)throws IOException{
+            if(navigation!=null)return navigation.operation(action,data);
             String id=(String)data.get("action_request_id"),op=(String)data.get("operation");
             var view=new LinkedHashMap<String,Object>(Map.of("action_request_id",id,"robot_id",1,"operation",op,"sent",false));
             if(action.equals("prepare_action")){

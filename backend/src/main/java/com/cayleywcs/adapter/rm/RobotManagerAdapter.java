@@ -35,7 +35,7 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
         String message=late?"截止后才收到原操作反馈":reason==null?"等待 RM 原操作响应超时":"等待 RM 原操作恢复超时";
         if(reason!=null)message+="，最近等待原因："+reason;
         if(error.isEmpty())error=RmErrorEvidence.from(Map.of(),reason==null?"RM_RESPONSE_UNAVAILABLE":reason,"rm",message,Map.of());
-        return new RmFailure("PROTOCOL_EXCEPTION_TIMEOUT","rm",message+"，禁止重发",
+        return new RmFailure("PROTOCOL_EXCEPTION_TIMEOUT","rm",message+"，已停止自动核对，请按原操作号确认结果",
                 waitingEvidence(reason==null?"RM_RESPONSE_UNAVAILABLE":reason,end,timeoutMs),error);
     }
     private static final ObjectMapper JSON=new ObjectMapper();
@@ -163,32 +163,42 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
         return execute(action,inputs,requestId,timeoutMs,new ExecutionStop.Scope());
     }
     public CompletableFuture<Map<String,Object>> execute(String action,Map<String,Object> inputs,String requestId,long timeoutMs,ExecutionStop.Scope stop) {
-        return follow(action,inputs,requestId,timeoutMs,stop,true);
+        return executeTracked(action,inputs,requestId,timeoutMs,stop).thenApply(ActionResult::response);
+    }
+    /** Metadata stays outside the point contract, including when completion races the last progress poll. */
+    public record ActionResult(Map<String,Object> response,Integer attempt){}
+    public CompletableFuture<ActionResult> executeTracked(String action,Map<String,Object> inputs,String requestId,long timeoutMs,ExecutionStop.Scope stop) {
+        return follow(action,inputs,requestId,timeoutMs,stop,true,null);
     }
     /** After a process interruption only the original operation may be queried. Never prepare or grant a send. */
     public CompletableFuture<Map<String,Object>> observeOriginal(String action,Map<String,Object> inputs,String requestId,long remainingMs,ExecutionStop.Scope stop) {
-        return follow(action,inputs,requestId,remainingMs,stop,false);
+        return observeOriginal(action,inputs,requestId,remainingMs,stop,null).thenApply(ActionResult::response);
+    }
+    public CompletableFuture<ActionResult> observeOriginal(String action,Map<String,Object> inputs,String requestId,long remainingMs,ExecutionStop.Scope stop,Integer previousAttempt) {
+        return follow(action,inputs,requestId,remainingMs,stop,false,previousAttempt);
     }
     private static boolean navigationComplete(Object target,Map<String,Object> operation,Map<String,Object> result,boolean previouslySent){
         if(!(target instanceof String station)||station.isBlank()||!station.equals(result.get("target_id"))
-                ||!Boolean.TRUE.equals(result.get("arrived")))return false;
-        // Ordinary completed navigation, including older RM versions, needs no same-station marker.
+                ||!Boolean.TRUE.equals(result.get("arrived"))||!station.equals(result.get("current_station"))
+                ||!Boolean.TRUE.equals(result.get("is_stop"))||!Integer.valueOf(0).equals(result.getOrDefault("ret_code",0))
+                ||!Objects.toString(result.get("err_msg"),"").isBlank()||Boolean.TRUE.equals(operation.get("cancelled")))return false;
         boolean unsent=Boolean.FALSE.equals(operation.get("sent"));
         boolean alreadyThere=Boolean.TRUE.equals(result.get("already_at_target"));
-        if(!unsent&&!alreadyThere)return true;
         Object status=result.get("task_status");
-        return unsent&&alreadyThere&&!previouslySent&&station.equals(result.get("current_station"))
-                &&Boolean.TRUE.equals(result.get("is_stop"))&&(Integer.valueOf(0).equals(status)||Integer.valueOf(4).equals(status))
-                &&Integer.valueOf(0).equals(result.getOrDefault("ret_code",0))&&Objects.toString(result.get("err_msg"),"").isBlank();
+        if(unsent||alreadyThere)return unsent&&alreadyThere&&!previouslySent&&(Integer.valueOf(0).equals(status)||Integer.valueOf(4).equals(status));
+        // Older RM versions may omit the sent flag on an ordinary confirmed arrival.
+        return Integer.valueOf(4).equals(status)&&(Boolean.TRUE.equals(operation.get("sent"))
+                ||!operation.containsKey("attempt")&&!operation.containsKey("sent"));
     }
-    private CompletableFuture<Map<String,Object>> follow(String action,Map<String,Object> inputs,String requestId,long timeoutMs,ExecutionStop.Scope stop,boolean mayPrepare) {
-        var future=new CompletableFuture<Map<String,Object>>();
+    private CompletableFuture<ActionResult> follow(String action,Map<String,Object> inputs,String requestId,long timeoutMs,ExecutionStop.Scope stop,boolean mayPrepare,Integer previousAttempt) {
+        var future=new CompletableFuture<ActionResult>();
         if(!recoveryV2)return CompletableFuture.failedFuture(new RmFailure("RM_CONTRACT_UNSUPPORTED","rm","RM 未协商恢复合同 2；已禁止写入"));
         if(timeoutMs<1||mayPrepare&&(timeoutMs<minTimeout||timeoutMs>maxTimeout))return CompletableFuture.failedFuture(new RmFailure("RM_TIMEOUT_UNSUPPORTED","rm","本步超时超出 RM 已声明的支持范围，未下发"));
         Route pinned=route();if(mayPrepare)stop.onStop(()->stopExecution(new ExecutionStop.Request(action,requestId),pinned,timeoutMs));
         Thread.ofVirtual().name("rm-action-"+requestId).start(()->{
             long budget=TimeUnit.MILLISECONDS.toNanos(timeoutMs),end=mayPrepare?Long.MAX_VALUE:System.nanoTime()+budget;
-            boolean prepared=!mayPrepare,permitAttempted=false,previouslySent=false;String authorized=null,waitingReason=null;
+            var progress=new RmActionProgress(action,requestId,pinned.robot(),previousAttempt);
+            boolean prepared=!mayPrepare;String waitingReason=null;
             Map<String,Object> lastError=Map.of();
             var ref=new LinkedHashMap<String,Object>();ref.put("operation",action);ref.put("action_request_id",requestId);
             try{
@@ -205,8 +215,7 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                             data.put("inputs",original);prepared=true;
                         }
                         var result=request(pinned,verb,data,verb.equals("prepare_action")?stop::dispatch:ExecutionStop.Write::send,wire);
-                        if(!requestId.equals(result.get("action_request_id"))||!action.equals(result.get("operation"))||!(result.get("robot_id") instanceof Number id)||id.longValue()!=robot)
-                            throw new RmFailure("RM_QUERY_MISMATCH","rm","RM 返回的原操作号、动作或机器人与请求不一致");
+                        progress.accept(result);
                         String phase=Objects.toString(result.get("phase"),"UNKNOWN");long observed=System.nanoTime();
                         if(observed>=end){
                             if(Set.of("WAITING_RECOVERY","FAILED","UNCERTAIN","CANCELLED","STOPPING_FATAL").contains(phase)){
@@ -228,15 +237,14 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                             view.put("reason",waitingReason);
                             view.put("rmError",lastError);
                         }
-                        observations.put(requestId,Map.copyOf(view));
-                        previouslySent|=Boolean.TRUE.equals(result.get("sent"));
                         switch(phase){
                             case "SUCCEEDED" -> {
                                 var res=map(result.get("result"));
-                                if(action.equals("navigate")&&!navigationComplete(inputs.get("station"),result,res,previouslySent)
+                                if(action.equals("navigate")&&!navigationComplete(inputs.get("station"),result,res,progress.sent())
                                         ||action.equals("lift")&&!Boolean.TRUE.equals(res.get("reached")))
                                     throw new RmFailure("RM_INVALID_RESULT","rm","缺少原动作完成证据");
-                                future.complete(RmProtocolCatalog.actionResponse(action,res));return;
+                                stop.checkpoint();
+                                future.complete(new ActionResult(RmProtocolCatalog.actionResponse(action,res),progress.attempt()));return;
                             }
                             case "FAILED","UNCERTAIN","CANCELLED","STOPPING_FATAL" -> {
                                 terminal=true;
@@ -255,12 +263,11 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                                 end=Math.min(end,start+TimeUnit.MILLISECONDS.toNanos(Math.min(timeoutMs,Math.max(0,left.longValue()))));
                             }
                             case "WAITING_AUTHORIZATION" -> {
-                                var nonce=Objects.toString(result.get("permit"),"");
-                                if(nonce.isBlank())throw new RmFailure("RM_PERMIT_MISSING","rm","RM 等待授权但未返回当前操作的许可");
-                                if(mayPrepare&&!nonce.equals(authorized)){
-                                    var approval=new LinkedHashMap<>(ref);approval.put("permit",nonce);
-                                    authorized=nonce;permitAttempted=true;
-                                    request(pinned,"authorize_send",approval,stop::dispatch,Math.min(end,start+budget));
+                                if(mayPrepare){
+                                    var approval=new LinkedHashMap<>(ref);approval.put("permit",progress.claimPermit(result));
+                                    var ack=request(pinned,"authorize_send",approval,stop::dispatch,wire);
+                                    // A fast RM may already report sent=true or a newer attempt in this reply.
+                                    if(!ack.isEmpty())progress.accept(ack);
                                 }
                             }
                             case "IN_PROGRESS" -> {
@@ -271,9 +278,11 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                             case "ADMITTED","AUTHORIZED" -> { }
                             default -> throw new RmFailure("RM_PHASE_UNKNOWN","rm","RM 返回的操作阶段缺失或无法识别");
                         }
+                        if(end==Long.MAX_VALUE||"WAITING_RECOVERY".equals(phase))
+                            observations.put(requestId,progress.withAttempt(Map.copyOf(view)));
                     }catch(RmFailure e){
                         if(terminal||!Set.of("RM_ACTION_NOT_FOUND","RM_UNAUTHORIZED","RM_SESSION_CHANGED","RM_PERMIT_STALE","RM_STANDBY",
-                                "RM_QUERY_MISMATCH","RM_RECOVERY_WINDOW_MISSING","RM_PERMIT_MISSING","RM_SEND_STATE_UNKNOWN","RM_PHASE_UNKNOWN").contains(e.code))throw e;
+                                "RM_QUERY_MISMATCH","RM_NAV_ATTEMPT_MISMATCH","RM_RECOVERY_WINDOW_MISSING","RM_PERMIT_MISSING","RM_SEND_STATE_UNKNOWN","RM_PHASE_UNKNOWN").contains(e.code))throw e;
                         if(!e.code.equals(waitingReason)){
                             lastError=lastError.isEmpty()?e.rmError:RmErrorEvidence.from(Map.of(),e.code,e.source,e.getMessage(),lastError);
                             waitingReason=e.code;
@@ -283,15 +292,18 @@ public class RobotManagerAdapter extends AbstractProtocolAdapter {
                     long now=System.nanoTime();
                     if(now>=end)continue;
                     var latestStatus=observations.getOrDefault(requestId,Map.of());
-                    if(end!=Long.MAX_VALUE&&(!"WAITING_RECOVERY".equals(latestStatus.get("phase"))||!Objects.equals(lastError,latestStatus.get("rmError")))){
-                        observations.put(requestId,Map.of("phase","WAITING_RECOVERY","reason",waitingReason==null?"RM_RESPONSE_UNAVAILABLE":waitingReason,
-                                "rmError",lastError,"action_request_id",requestId,"remaining_ms",TimeUnit.NANOSECONDS.toMillis(end-now),"timeout_ms",timeoutMs));
+                    if(end!=Long.MAX_VALUE&&(!"WAITING_RECOVERY".equals(latestStatus.get("phase"))||!Objects.equals(lastError,latestStatus.get("rmError"))
+                            ||!Objects.equals(progress.attempt(),latestStatus.get("attempt")))){
+                        observations.put(requestId,progress.withAttempt(Map.of("phase","WAITING_RECOVERY","reason",waitingReason==null?"RM_RESPONSE_UNAVAILABLE":waitingReason,
+                                "rmError",lastError,"action_request_id",requestId,"remaining_ms",TimeUnit.NANOSECONDS.toMillis(end-now),"timeout_ms",timeoutMs)));
                     }
                     Thread.sleep(Math.max(1,Math.min(150,Math.min(timeoutMs/8,TimeUnit.NANOSECONDS.toMillis(end-now)))));
                 }
             }catch(Exception e){
                 if(e instanceof InterruptedException)Thread.currentThread().interrupt();
-                var businessFailure=e instanceof RmFailure||e instanceof CancellationException?e:new RmFailure("RM_WIRE_UNKNOWN","rm",permitAttempted?"原动作可能已发，须核对":"首次下发未获确认");
+                var businessFailure=e instanceof RmFailure||e instanceof CancellationException?e:new RmFailure("RM_WIRE_UNKNOWN","rm",progress.permitAttempted()?"原动作可能已发，须核对":"首次下发未获确认");
+                if(businessFailure instanceof RmFailure f&&progress.attempt()!=null)
+                    businessFailure=new RmFailure(f.code,f.source,f.getMessage(),progress.withAttempt(f.recovery),f.rmError);
                 if(mayPrepare&&e instanceof RmFailure f&&"PROTOCOL_EXCEPTION_TIMEOUT".equals(f.code)&&prepared){
                     // The WCS business result becomes available at the deadline. Slow or lost physical
                     // confirmation cannot postpone it or release the reservation on this original operation.

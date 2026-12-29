@@ -7,7 +7,7 @@ import {
 import {ApiError,post} from '../api/client'
 import { monitorConnector } from '../api/monitorSocket'
 import {terminal,type Run} from '../program/model'
-import {runNotice} from '../program/recovery'
+import {navigationLabel,runNotice} from '../program/recovery'
 import { auth } from '../store/auth'
 import { dashboardDevices, saveDashboardSelection, type DashboardDevice } from '../api/dashboard'
 import DesignIcon from '../components/DesignIcon.vue'
@@ -293,7 +293,7 @@ onUnmounted(() => {
         <div class="panel alarms">
           <div class="alarm-head">进行中程序任务</div>
           <div v-for="c in runningPrograms" :key="c.id" class="alarm-row">
-            <span :class="['tag', programStateClass(c.state)]">{{ {running:'运行中',waiting_navigation:'等待导航到站',waiting_application:'等待应用',waiting_recovery:'等待异常恢复',paused:'已暂停',pausing:'正在暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止'}[c.state]||c.state }}</span>
+            <span :class="['tag', programStateClass(c.state)]">{{ navigationLabel(c) || {running:'运行中',waiting_navigation:'等待导航到站',waiting_application:'等待应用',waiting_recovery:'等待异常恢复',paused:'已暂停',pausing:'正在暂停',pause_unconfirmed:'暂停状态待确认',resuming:'正在恢复',stopping:'正在停止'}[c.state]||c.state }}</span>
             <div class="alarm-msg">
               <div>{{programNames[c.program_id]||c.program_id}}</div>
               <small class="muted">{{programSummary(c)}}</small><RouterLink :to="{path:'/task',query:{programId:c.program_id}}" class="summary-link">定位当前步骤</RouterLink>

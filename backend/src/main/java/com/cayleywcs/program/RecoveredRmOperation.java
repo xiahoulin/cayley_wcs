@@ -28,15 +28,18 @@ class RecoveredRmOperation {
                 if(app==null || !Objects.equals(app.getTenant_id(),row.get("tenant_id")) || !Objects.equals(number(rm.get("configurationEpoch")),app.getConfiguration_epoch()) || !connections.matchesConfiguration(app)){
                     observing.remove(run);continue;
                 }
-                connections.withRobotManager(id,a->a.observeOriginal(text(rm,"action"),object(rm.get("inputs")),text(op,"operationId"),remaining,new ExecutionStop.Scope()))
+                Integer attempt=(Integer)op.get("attempt");
+                connections.withRobotManager(id,a->a.observeOriginal(text(rm,"action"),object(rm.get("inputs")),text(op,"operationId"),remaining,new ExecutionStop.Scope(),attempt))
                     .whenComplete((result,error)->{
                         try{
                             var evidence=new LinkedHashMap<>(op);
                             if(error==null && result!=null){
-                                evidence.put("reconciledResult",result);evidence.put("reconciledAt",System.currentTimeMillis());
+                                evidence.put("reconciledResult",result.response());evidence.put("reconciledAt",System.currentTimeMillis());
+                                if(result.attempt()!=null)evidence.put("attempt",result.attempt());
                             }else if((error instanceof CompletionException?error.getCause():error) instanceof com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure failure){
-                                if(evidence.containsKey("rmError")||"RM_RESPONSE_UNAVAILABLE".equals(failure.recovery.get("reason")))return;
-                                evidence.put("rmError",failure.rmError);
+                                if(failure.recovery.get("attempt")!=null)evidence.put("attempt",failure.recovery.get("attempt"));
+                                if(!"RM_RESPONSE_UNAVAILABLE".equals(failure.recovery.get("reason")))evidence.putIfAbsent("rmError",failure.rmError);
+                                if(evidence.equals(op))return;
                             }else return;
                             jdbc.update("update wcs_program_run set protocol_operation=?,state_version=state_version+1,updated_at=? where id=? and protocol_operation=?",encode(evidence),System.currentTimeMillis(),run,row.get("protocol_operation"));
                         }finally{observing.remove(run);}

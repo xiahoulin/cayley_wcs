@@ -48,6 +48,11 @@ RM 的等待和失败信息随 `protocol_operation.rmError` 保存，失败详�
 
 | 等待原因 | 含义 |
 | --- | --- |
+| `RM_NAV_RECONNECTING` | RM 正在核对原导航的路径、位置和停稳状态。 |
+| `RM_NAV_RETRY_PENDING` | 上次尝试确认未写出。RM 复查起点与安全条件，WCS 核对新许可后允许自动重发一次。 |
+| `RM_NAV_EXECUTION_UNKNOWN` | 反馈不足以确认原指令是否执行。按原操作号核对，不能只凭车辆仍停在起点认定未执行。 |
+| `RM_NAV_RETRY_EXHAUSTED` | 两次建连均未写出，请检查车辆网络和导航端口。 |
+| `RM_NAV_ATTEMPT_MISMATCH` | 收到旧序号、缺失序号或到站结果的序号不一致，WCS 继续查询原操作。 |
 | `RM_LIFT_NOT_HOME` | 顶升机构未回零，当前 RM 应用授权要求导航前回零。若上一步为顶升，请核对任务顺序和应用授权是否符合现场搬运流程。 |
 | `RM_LIFT_MOVING`、`RM_LIFT_HEIGHT_INVALID`、`RM_LIFT_SPEED_INVALID` | 顶升机构未停稳，或高度、速度反馈无效。核对机构状态和采集结果。 |
 | `RM_CHASSIS_MOVING`、`RM_CHASSIS_FEEDBACK_INVALID` | 底盘未停稳或停稳反馈无效。核对车辆速度和停车反馈。 |
@@ -63,13 +68,17 @@ RM 的等待和失败信息随 `protocol_operation.rmError` 保存，失败详�
 
 经 RM 导航时，若车辆已经停稳在目标站，支持同站确认的 RM 在授权后、下发前用最新安全反馈确认目标已满足，默认不再发送 3051。WCS 核对本次操作、设备和 `SUCCEEDED` 结果。只有 `sent=false`、`already_at_target=true`、`arrived=true`、`is_stop=true`，且当前站和目标站都与请求一致时，才按同站到位继续下一步。导航状态保留真实值 0（空闲）或 4（已到达）。同站标志只用于结果校验，无需修改已有协议点位或任务。
 
-若本次导航已下发，仙工 3051 的正常应答只确认受理。RM 确认本次导航到位并停稳后，WCS 核对操作、设备、目标站点及 `arrived=true`，随后按程序执行下一步。只看到上一次完成状态、路径清空或停止回执，均不能确认本次到位。
+若本次导航已下发，仙工 3051 的正常应答只确认受理。RM 重连后核对原请求，确认在途则继续等待。只有原请求、设备、目标和当前站点一致，结果为 `SUCCEEDED`、`arrived=true`、`is_stop=true`、`task_status=4` 且没有设备错误，WCS 才继续下一步。
+
+每个导航步骤只准备一次。WCS 用原请求号查询，记录 RM 最新的尝试序号 `attempt`，只接受序号匹配的结果。兼容未提供序号的旧版 RM，某次操作开始返回序号后不得回退或缺失。收到 `sent=true` 后不再授权写入。旧许可、失联和仅停在起点都不能触发重发。停止或进程重启后不自动重新授权，顶升和仙工直连的发送规则保持不变。
+
+在 `backend/` 运行 `mvn -Dtest=RobotManagerPlatformConnectionTest test` 验证断线、过期回包、许可与停止。在 `frontend/` 运行 `node --experimental-strip-types --test tests/recovery.test.mjs` 验证进度和错误展示。
 
 ## 仙工 AGV 内置协议
 
 首装空库在创建应用后生成协议和 302 条故障码。仙工直连生成 [5 个协议](backend/src/main/java/com/cayleywcs/adapter/seer/SeerFunctionCatalog.java) 共 56 个点位，其中 3051 的起点由驱动填写。经 RM 接入生成[导航、顶升和采集](backend/src/main/java/com/cayleywcs/adapter/rm/RmProtocolCatalog.java)共 68 个点位，导航起点由 RM 填写。升级时 [V5 迁移](backend/src/main/resources/db/migration/V5__seer_builtin_api.sql) 保留原有协议、点位编号和已有同码配置。
 
-[仙工 3051 固定路径导航](https://seer-group.feishu.cn/wiki/Q26SwaNoGisuLWk2vCxcPfVWn2e#doxcnGnYSF7IXA9RQnycqbpdUVh)只用于单车，禁止用作多车调度。业务方提供目标站点。驱动从下发前 1004 的 `current_station` 生成 `source_id`，明确返回空字符串时使用 `SELF_POSITION`。起点缺失或格式无效时阻止下发。功能号和序号匹配的正常 JSON 回执允许省略 `ret_code`，有错误信息的缺码回执仍按异常处理。动作受理后继续等待状态反馈，通信异常不自动重发。
+[仙工 3051 固定路径导航](https://seer-group.feishu.cn/wiki/Q26SwaNoGisuLWk2vCxcPfVWn2e#doxcnGnYSF7IXA9RQnycqbpdUVh)只用于单车，禁止用作多车调度。业务方提供目标站点。驱动从下发前 1004 的 `current_station` 生成 `source_id`，明确返回空字符串时使用 `SELF_POSITION`。起点缺失或格式无效时阻止下发。功能号和序号匹配的正常 JSON 回执允许省略 `ret_code`，有错误信息的缺码回执仍按异常处理。动作受理后继续等待状态反馈。经 RM 的站点导航仅在确认未写出时允许自动重发。
 
 1020 的 `containers` 是对象数组。[1027](https://seer-group.feishu.cn/wiki/YlE8wUuCbilX7RkVitkcHV3Xn93) 的 `jack_mode` 是布尔值，`jack_state=255` 表示执行失败。高度单位为米，速度单位为毫米每秒。1004 的 `correction_errs` 和 `reliabilities` 是现场固件扩展，依据历史反馈保留数组，不预设元素类型。
 

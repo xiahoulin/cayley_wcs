@@ -16,6 +16,11 @@ const admissionReasons: Record<string,string> = {
 }
 
 const reasons: Record<string,string> = {
+  RM_NAV_RECONNECTING: '导航连接中断，RM 正在核对最后一次有效指令，请等待核对结果',
+  RM_NAV_RETRY_PENDING: '已确认上次导航未写出，RM 将在重新核对下发条件后自动重发一次，无需手动操作',
+  RM_NAV_EXECUTION_UNKNOWN: '尚不能确认车辆是否执行了导航，请按原请求号核对设备任务，确认前勿手动补发',
+  RM_NAV_RETRY_EXHAUSTED: '导航尝试次数已达上限，请检查设备连接并核对原操作记录',
+  RM_NAV_ATTEMPT_MISMATCH: '导航反馈与最新尝试序号不符，请按原请求号核对 RM 的尝试序号和到站记录',
   RM_NAV_PREVIOUS_ARRIVAL: '到站状态与发令前相同，尚未确认本次导航完成',
   RM_INVALID_FEEDBACK: '尚未取得能确认本次动作的有效反馈',
   RM_NAV_ADMISSION_DEADLINE: '未能在时限内完成状态采样或下发许可检查，请核对 RM 通信和设备反馈',
@@ -43,8 +48,28 @@ const reasons: Record<string,string> = {
 }
 
 function targetOf(op?: ProtocolOperation) {
-  const station = op?.rmRecovery?.action === 'navigate' ? displayText(op.rmRecovery.inputs?.station) : ''
-  return station ? `目标站点 ${station}，` : ''
+  if (op?.rmRecovery?.action !== 'navigate') return ''
+  const station = displayText(op.rmRecovery.inputs?.station)
+  // An attempt includes connection setup. It is not a count of commands received by the vehicle.
+  const attempt = typeof op.attempt === 'number' && Number.isSafeInteger(op.attempt) && op.attempt > 0
+    ? `第 ${op.attempt} 次尝试，` : ''
+  return (station ? `目标站点 ${station}，` : '') + attempt
+}
+
+function navigationStatus(code: unknown) {
+  switch (code) {
+    case 'RM_NAV_RECONNECTING': return '正在核对导航'
+    case 'RM_NAV_RETRY_PENDING': return '等待自动重发'
+    case 'RM_NAV_EXECUTION_UNKNOWN': return '导航结果待确认'
+    case 'RM_NAV_RETRY_EXHAUSTED': return '已达尝试上限'
+  }
+}
+
+export function navigationLabel(run?: Run) {
+  const op = run?.protocol_operation
+  if (!run || !op?.nodeId || op.nodeId !== run.current_node || op.rmRecovery?.action !== 'navigate' ||
+      run.state !== 'waiting_recovery' || op.phase !== 'WAITING_RECOVERY') return
+  return navigationStatus(op.reason || op.rmError?.code)
 }
 
 function known(code: string) {
@@ -70,26 +95,35 @@ export function recoveryNotice(run: Run) {
   }
 
   const reason = displayCode(op.reason) || displayCode(op.rmError?.code)
+  const navigation = op.rmRecovery?.action === 'navigate'
   const target = targetOf(op)
   const limit = typeof op.timeoutMs === 'number' && Number.isFinite(op.timeoutMs) && op.timeoutMs > 0
     ? `${op.timeoutMs / 1000} 秒` : ''
   const admission = op.rmError?.sent === false || (op.rmError?.sent !== true && Object.hasOwn(admissionReasons, reason))
   const detail = explanation(op.rmError, reason, reason ? `等待原因 ${reason}，请核对原操作和设备反馈` : '等待设备反馈')
   const code = reason || undefined
-  const sent = admission ? '指令尚未下发。' : op.rmError?.sent === true ? '指令已下发，禁止重发。' : ''
-  if (waiting) return { text: target + sent + (limit ? explain(detail, `连续异常超时限值为 ${limit}`) : detail), code }
+  // RM persists sent before writing. A missing reply cannot prove delivery or non-execution.
+  const sent = admission ? '指令尚未下发。' : op.rmError?.sent === true ? '已尝试发送。' : ''
+  if (waiting) {
+    const warning = !navigation && op.rmError?.sent === true ? '结果未确认前禁止重发。' : ''
+    return { text: target + sent + warning + (limit ? explain(detail, `连续异常超时限值为 ${limit}`) : detail), code }
+  }
   const late = run.message?.includes('截止后才收到') ? '，截止后才收到原操作反馈' : ''
   // An admission reason describes the last observation, not a final send receipt.
-  const lastCheck = admission ? '，最近一次检查时指令尚未下发' : op.rmError?.sent === true ? '，指令已下发' : ''
-  const timeoutText = `等待超时${limit ? '（' + limit + '）' : ''}${lastCheck}${late}，禁止重发`
-  return { text: target + explain(detail, timeoutText), code }
+  const lastCheck = admission ? '，最近一次检查时指令尚未下发' : op.rmError?.sent === true ? '，已尝试发送' : ''
+  const advice = navigation ? '本步骤已结束，请按原请求号核对车辆任务和当前位置' : '结果未确认前禁止重发'
+  const timeoutText = `等待超时${limit ? '（' + limit + '）' : ''}${lastCheck}${late}。${advice}`
+  // Never turn a pending status from the last poll into a promise of a future retry.
+  const previous = navigation && (navigationStatus(op.rmError?.original_code) || navigationStatus(reason))
+  const summary = previous ? `超时前状态为“${previous}”` : detail
+  return { text: target + explain(summary, timeoutText), code }
 }
 
 const taskAdvice: Record<string,string> = {
   STEP_ACCESS_REVOKED: '请核对调用应用的启用状态和设备权限',
   STEP_PROTOCOL_CHANGED: '请核对当前协议及任务点位映射',
-  OPERATION_OWNER_LOST: '请核对运行记录和设备占用，禁止重发',
-  PROTOCOL_EXCEPTION_TIMEOUT: '请按原操作号核对设备状态，禁止重发',
+  OPERATION_OWNER_LOST: '请核对运行记录和设备占用，确认结果前勿手动补发',
+  PROTOCOL_EXCEPTION_TIMEOUT: '请按原操作号核对设备状态，确认结果前勿手动补发',
 }
 
 function label(source: unknown, value: unknown) {
@@ -101,9 +135,14 @@ function label(source: unknown, value: unknown) {
 export function runNotice(run: Run) {
   const failed = run.state === 'failed' || run.state === 'interrupted'
   const waiting = run.state === 'waiting_recovery'
-  if (!failed && !waiting) return { text: displayText(run.message) }
   const op = run.protocol_operation?.nodeId && run.protocol_operation.nodeId === run.current_node
     ? run.protocol_operation : undefined
+  if (!failed && !waiting) {
+    if (run.state === 'waiting_navigation' && op?.phase === 'IN_PROGRESS' && op.rmRecovery?.action === 'navigate') {
+      return { text: targetOf(op) + '导航执行中，等待确认到站后继续下一步' }
+    }
+    return { text: displayText(run.message) }
+  }
   const fault = failed && (!run.fault?.step?.nodeId || !run.current_node || run.fault.step.nodeId === run.current_node ||
     run.fault.step.nodeId === 'TASK') ? run.fault : undefined
   const rm = fault?.rmError ?? op?.rmError
@@ -120,7 +159,6 @@ export function runNotice(run: Run) {
     const advice = Object.hasOwn(taskAdvice, failureCode) ? taskAdvice[failureCode] : '请核对当前步骤和原操作记录'
     const suggestion = displayText(rm?.suggestion) ? '' : displayText(diagnostic?.suggestion) || (reason.includes('请') ? '' : advice)
     text = targetOf(op) + explain(reason, suggestion)
-    if (failureCode === 'PROTOCOL_EXCEPTION_TIMEOUT' && !text.includes('禁止重发')) text += '，禁止重发'
   }
   const codes = new Set<string>()
   if (notice?.code && ![rmCode, failureCode].includes(notice.code) && !text.includes(notice.code)) codes.add(notice.code)
@@ -133,7 +171,7 @@ export function runNotice(run: Run) {
   if (failed && !codes.size) codes.add(run.state === 'interrupted' ? 'WCS_RUN_INTERRUPTED' : 'WCS_RUN_FAILED')
 
   const original = label(rm?.original_source ?? (rm?.original_code == null ? source : undefined), rm?.original_code ?? fault?.rawCode)
-  const originalMessage = displayText(rm?.original_message) || displayText(rm?.message) || displayText(fault?.message)
+  const originalMessage = displayText(rm?.original_message) || displayText(rm?.message) || displayText(rm?.reason) || displayText(fault?.message)
   const raw = [original && !codes.has(original) ? original : '', originalMessage && !text.includes(originalMessage) ? originalMessage : ''].filter(Boolean)
   return { text, codes: [...codes].join(' / '), original: raw.length ? '原始反馈 ' + raw.join(' · ') : '' }
 }

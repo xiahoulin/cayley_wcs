@@ -135,6 +135,16 @@ public final class Diagnostics {
                     new Guidance("RM 会话或下发许可已失效", "核对应用会话与原操作的授权状态，禁止重新下发未确认的指令。");
             case "RM_RECOVERY_WINDOW_MISSING", "RM_SEND_STATE_UNKNOWN", "RM_PHASE_UNKNOWN" ->
                     new Guidance("RM 的原操作状态不完整", "核对两端的恢复协议版本及原请求号对应的状态记录，禁止重发。");
+            case "RM_NAV_RECONNECTING" ->
+                    new Guidance("导航连接中断，正在核对原导航", "等待 RM 重新读取当前任务、目标站、位置与停稳状态。");
+            case "RM_NAV_RETRY_PENDING" ->
+                    new Guidance("原导航已确认未执行，正在准备重发", "等待 RM 重新核对下发条件及本次许可，无需手动派单。");
+            case "RM_NAV_EXECUTION_UNKNOWN" ->
+                    new Guidance("重连后仍无法确认原导航的执行状态", "核对原操作号、车端任务、当前位置和目标站，确认前不要手动派单。");
+            case "RM_NAV_RETRY_EXHAUSTED" ->
+                    new Guidance("导航自动重发次数已用尽", "检查设备链路及最后一次导航记录，确认现场状态后再处理。");
+            case "RM_NAV_ATTEMPT_MISMATCH" ->
+                    new Guidance("导航反馈与最近的尝试序号不一致", "按原操作号核对 RM 当前尝试序号和到站结果，排查旧反馈或协议版本不一致。");
             case "RM_ROBOT_BUSY", "RM_RECONCILIATION_REQUIRED", "APPLICATION_PROTECTIVE_STOP_PENDING",
                     "APPLICATION_RECONCILIATION_REQUIRED", "NAVIGATION_CANCEL_CONFIRMATION_REQUIRED", "RM_STOP_UNCONFIRMED" ->
                     new Guidance("设备仍有在途操作或历史动作待核对", "核对占用设备的原任务、停止回执和现场状态，禁止强制解锁或重发。");

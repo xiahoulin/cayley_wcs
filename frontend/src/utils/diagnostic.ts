@@ -78,7 +78,8 @@ export function apiFailure(payload: { code?: unknown; errorMessage?: unknown; di
   const suggestion = displayText(rm?.suggestion) || displayText(payload?.diagnostic?.suggestion)
     || (reason.includes('请') ? '' : info?.[1] || '请核对操作记录和服务日志')
   let text = explain(reason, suggestion)
-  if ([specific, rmCode].includes('PROTOCOL_EXCEPTION_TIMEOUT') && !text.includes('禁止重发')) text += '，禁止重发'
+  if ([specific, rmCode].includes('PROTOCOL_EXCEPTION_TIMEOUT') && !text.includes('重发') && !text.includes('补发'))
+    text = explain(text, '请按原请求号核对设备状态，确认结果前勿手动补发')
   const codes = [rmCode && source + ' · ' + rmCode, specific !== rmCode && specific,
     apiCode !== specific && apiCode !== rmCode && apiCode, status && String(status) !== apiCode && 'HTTP ' + status].filter(Boolean)
   const originalCode = displayCode(rm?.original_code)

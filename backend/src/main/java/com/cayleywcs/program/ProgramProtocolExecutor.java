@@ -86,7 +86,12 @@ public class ProgramProtocolExecutor {
                     row.put("adapter_type","robot_manager");
                     String action=com.cayleywcs.adapter.rm.RmProtocolCatalog.operation(snap.points());String operation=action.equals("collect")?"read":"execute";
                     row.put("operations",List.of(operation));row.put("inputs",inputs);row.put("outputs",outputs);
-                    row.put("operation_schemas",Map.of(operation,Map.of("label",action.equals("collect")?"采集RM机器人":action.equals("navigate")?"导航并等待到位":"顶升并等待到位","inputs",inputs,"outputs",outputs,"description",action.equals("collect")?"经RM采集所选设备的实时点位。":"RM只下发一次，等待到位或原生错误后返回。")));
+                    String description=switch(action){
+                        case "collect" -> "经RM采集所选设备的实时点位。";
+                        case "navigate" -> "重连后 RM 自动核对原导航。确认到站后继续下一步，在途时继续等待，仅确认未执行且通过安全检查后自动重发。";
+                        default -> "RM只下发一次，等待到位或原生错误后返回。";
+                    };
+                    row.put("operation_schemas",Map.of(operation,Map.of("label",action.equals("collect")?"采集RM机器人":action.equals("navigate")?"导航并等待到位":"顶升并等待到位","inputs",inputs,"outputs",outputs,"description",description)));
                     row.put("reason",reason);row.put("available",reason.isEmpty());continue;
                 }
                 if(seer) {
@@ -256,16 +261,18 @@ public class ProgramProtocolExecutor {
                 var request=new ExecutionPause.Request(action,operationId,Objects.toString(normalized.get("station"),""));
                 executorOwner.assertLive();control.beforeMovement();
                 safe.set(false);
-                var result=adapter.execute(action,normalized,request.requestId(),duration,stop);
+                var result=adapter.executeTracked(action,normalized,request.requestId(),duration,stop);
                 Map<String,Object> lastRemote=Map.of();
                 while (!result.isDone()) {
                     stop.checkpoint();
                     control.checkStopping();
                     var remote=adapter.recoveryStatus(operationId);
                     if(!remote.isEmpty() && (!Objects.equals(lastRemote.get("phase"),remote.get("phase"))
+                            || !Objects.equals(lastRemote.get("attempt"),remote.get("attempt"))
                             || !Objects.equals(lastRemote.get("reason"),remote.get("reason"))
                             || !Objects.equals(lastRemote.get("rmError"),remote.get("rmError")))){
                         var view=new LinkedHashMap<String,Object>();view.put("phase",remote.get("phase"));
+                        if(remote.get("attempt")!=null)view.put("attempt",remote.get("attempt"));
                         if(remote.get("reason")!=null)view.put("reason",remote.get("reason"));
                         if(remote.get("rmError") instanceof Map<?,?> error&&!error.isEmpty())view.put("rmError",error);
                         if("WAITING_RECOVERY".equals(remote.get("phase")) && remote.get("remaining_ms") instanceof Number left){
@@ -279,7 +286,12 @@ public class ProgramProtocolExecutor {
                     if (stop.attempted()) motionCheckpoint(control,stop,adapter,request);
                     sleep();
                 }
-                try { var response=contracts.validateResponse(selected,result.join());control.completedMovement(response);safe.set(true);return response; }
+                try {
+                    var confirmed=result.join();
+                    var response=contracts.validateResponse(selected,confirmed.response());
+                    if(confirmed.attempt()!=null)record.accept(Map.of("phase","SUCCEEDED","attempt",confirmed.attempt()));
+                    control.completedMovement(response);safe.set(true);return response;
+                }
                 catch(java.util.concurrent.CompletionException ex){
                     if(!(ex.getCause() instanceof com.cayleywcs.adapter.rm.RobotManagerAdapter.RmFailure failure))throw ex;
                     throw rmFailure(failure,operationId,lastRemote,record);
@@ -463,6 +475,7 @@ public class ProgramProtocolExecutor {
         record.accept(view);
         var evidence=new LinkedHashMap<String,Object>();
         evidence.put("operationId",operationId);
+        if(view.get("attempt")!=null)evidence.put("attempt",view.get("attempt"));
         evidence.put("rmError",failure.rmError);
         if(view.get("reason")!=null)evidence.put("PROTOCOL_EXCEPTION_TIMEOUT".equals(failure.code)?"rawCode":"recoveryReason",view.get("reason"));
         return new Failure(failure.code,failure.source,failure.getMessage(),evidence);

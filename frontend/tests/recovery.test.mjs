@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { recoveryNotice, runNotice } from '../src/program/recovery.ts'
+import { navigationLabel, recoveryNotice, runNotice } from '../src/program/recovery.ts'
 
 const op = {
   phase: 'WAITING_RECOVERY', nodeId: 'nav', timeoutMs: 60000,
@@ -8,6 +8,72 @@ const op = {
 }
 const wait = { state: 'waiting_recovery', current_node: 'nav', message: 'waiting_recovery', protocol_operation: op }
 const timeout = { ...wait, state: 'failed', error_source: 'rm', error_code: 'PROTOCOL_EXCEPTION_TIMEOUT' }
+
+test('only RM can confirm a retry, and attempts do not imply delivery', () => {
+  for (const [reason, label, summary] of [
+    ['RM_NAV_RECONNECTING', '正在核对导航', /核对最后一次有效指令/],
+    ['RM_NAV_RETRY_PENDING', '等待自动重发', /确认上次导航未写出.*核对下发条件后自动重发/],
+    ['RM_NAV_EXECUTION_UNKNOWN', '导航结果待确认', /不能确认车辆是否执行.*原请求号/],
+    ['RM_NAV_RETRY_EXHAUSTED', '已达尝试上限', /次数已达上限.*检查设备连接/],
+  ]) {
+    const protocol_operation = { ...op, attempt: 2, reason, rmError: { code: reason, sent: reason !== 'RM_NAV_RETRY_PENDING',
+      original_source: 'seer', original_code: 123, original_message: '原始错误' } }
+    const current = { ...wait, protocol_operation }
+    assert.equal(navigationLabel(current), label)
+    const report = runNotice(current)
+    assert.match(report.text, /LM7.*第 2 次尝试/)
+    assert.match(report.text, summary)
+    assert.doesNotMatch(report.text, /已下发|禁止重发|已接收/)
+    if (reason !== 'RM_NAV_RETRY_PENDING') assert.doesNotMatch(report.text, /自动重发/)
+    assert.ok(report.codes.includes(reason))
+    assert.match(report.original, /seer.*123.*原始错误/)
+    const failed = { ...timeout, protocol_operation }
+    assert.equal(navigationLabel(failed), undefined)
+    const expired = runNotice(failed)
+    assert.match(expired.text, /超时前.*等待超时.*已结束.*原请求号/)
+    assert.doesNotMatch(expired.text, /将.*重发|禁止重发|指令已下发/)
+    assert.ok(expired.codes.includes(reason) && expired.codes.includes(timeout.error_code))
+    assert.match(expired.original, /seer.*123.*原始错误/)
+    assert.equal(navigationLabel({ ...current, current_node: 'lift' }), undefined)
+  }
+})
+
+test('active navigation clears stale warnings and never labels a lift or another step as a navigation retry', () => {
+  const protocol_operation = { ...op, attempt: 2, reason: 'RM_NAV_RETRY_PENDING', phase: 'IN_PROGRESS' }
+  const current = { ...wait, state: 'waiting_navigation', protocol_operation }
+  const progress = runNotice(current)
+  assert.equal(navigationLabel(current), undefined)
+  assert.match(progress.text, /LM7.*第 2 次尝试.*导航执行中.*确认到站后继续下一步/)
+  assert.doesNotMatch(JSON.stringify(progress), /重发|RM_NAV_RETRY_PENDING/)
+  for (const attempt of [0, -2, 1.5, 'raw', Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.doesNotMatch(runNotice({ ...current, protocol_operation: { ...protocol_operation, attempt } }).text, /次尝试|raw/)
+  }
+  const lift = { ...op, attempt: 1, reason: 'RM_INVALID_FEEDBACK', rmError: { sent: true }, rmRecovery: { action: 'lift' } }
+  for (const run of [wait, timeout]) {
+    const text = runNotice({ ...run, protocol_operation: lift }).text
+    assert.match(text, /已尝试发送.*结果未确认前禁止重发/)
+    assert.doesNotMatch(text, /次尝试|LM7|自动重发|已下发/)
+  }
+})
+
+test('a failed retry is terminal even if the last poll was still pending', () => {
+  const protocol_operation = { ...op, phase: 'FAILED', attempt: 2, reason: 'RM_NAV_RETRY_PENDING' }
+  const failed = { ...timeout, protocol_operation }
+  for (const [code, detail] of [['RM_NAV_RETRY_EXHAUSTED', /次数已达上限/], ['RM_NAV_ATTEMPT_MISMATCH', /序号不符/]]) {
+    const notice = runNotice({ ...failed, error_code: code, fault: { rmError: { code, source: 'rm' } } })
+    assert.match(notice.text, detail)
+    assert.match(notice.text, /第 2 次尝试.*请.*核对/)
+    assert.equal(notice.codes, 'rm · ' + code)
+    assert.doesNotMatch(notice.text, /将.*重发|正在核对|禁止重发/)
+  }
+  const rmError = { code: timeout.error_code, source: 'rm', original_code: 'RM_NAV_RETRY_PENDING',
+    reason: '已确认写入未发生', suggestion: 'RM 将重新获取许可后重发' }
+  const notice = runNotice({ ...failed, fault: { rmError } })
+  assert.match(notice.text, /超时前状态.*本步骤已结束/)
+  assert.doesNotMatch(notice.text, /RM 将/)
+  assert.match(notice.codes, /RM_NAV_RETRY_PENDING.*PROTOCOL_EXCEPTION_TIMEOUT/)
+  assert.match(notice.original, /已确认写入未发生/)
+})
 
 test('LM7 feedback explains the actual blocker, RM source and device evidence', () => {
   const reason = 'RM_STATION_WARNING'
@@ -19,13 +85,13 @@ test('LM7 feedback explains the actual blocker, RM source and device evidence', 
   assert.match(pending.codes, /rm.*RM_STATION_WARNING/)
   assert.match(pending.original, /seer.*54231.*robot is blocked/)
   const expired = runNotice({ ...timeout, protocol_operation })
-  assert.match(expired.text, /LM7.*车辆存在警告.*等待超时.*禁止重发/)
+  assert.match(expired.text, /LM7.*车辆存在警告.*等待超时.*原请求号/)
   assert.match(expired.codes, /RM_STATION_WARNING.*PROTOCOL_EXCEPTION_TIMEOUT/)
 
   const sent = runNotice({ ...timeout, protocol_operation: { ...protocol_operation,
     reason: 'RM_LIFT_MOVING', rmError: { ...rmError, sent: true } } })
-  assert.match(sent.text, /指令已下发.*禁止重发/)
-  assert.doesNotMatch(sent.text, /未下发/)
+  assert.match(sent.text, /已尝试发送.*原请求号/)
+  assert.doesNotMatch(sent.text, /未下发|已下发|禁止重发/)
 })
 
 test('terminal errors show device codes verbatim without assuming a cause or leaking previous steps', () => {
@@ -44,7 +110,7 @@ test('terminal errors show device codes verbatim without assuming a cause or lea
 test('legacy and unknown codes, redacted evidence and task failures retain useful summaries', () => {
   for (const reason of ['RM_STATION_PATH_PENDING', 'RM_STATION_POSITION_UNCONFIRMED','RM_NAV_NO_EXECUTION_EVIDENCE','RM_STATION_SAMPLE_STALE']) {
     const rendered = runNotice({ ...timeout, protocol_operation: { ...op, reason } })
-    assert.match(rendered.text, /LM7.*请核对.*禁止重发/)
+    assert.match(rendered.text, /LM7.*请核对.*原请求号/)
     assert.ok(rendered.codes.includes(reason))
   }
   const rmError = { code: 'NATIVE_UNKNOWN', message: 'Bearer private', reason: '<img onerror="private">', original_code: -17,
@@ -77,7 +143,7 @@ test('AP2 after lifting explains the RM home requirement in both waiting and tim
     assert.doesNotMatch(notice.text, /取消授权|关闭|绕过|LM7/)
   }
   assert.match(pending.text, /指令尚未下发/)
-  assert.match(failure.text, /等待超时.*最近一次检查时指令尚未下发.*禁止重发/)
+  assert.match(failure.text, /等待超时.*最近一次检查时指令尚未下发.*原请求号/)
 })
 
 test('first-send checks distinguish motion, feedback and unclassified legacy reasons', () => {
@@ -104,8 +170,8 @@ test('first-send checks distinguish motion, feedback and unclassified legacy rea
   }
   for (const reason of ['RM_RESPONSE_UNAVAILABLE', 'RM_NAV_PREVIOUS_ARRIVAL', 'UNKNOWN_REASON']) {
     const notice = recoveryNotice({ ...timeout, protocol_operation: { ...op, reason } })
-    assert.doesNotMatch(notice.text, /未下发/)
-    assert.match(notice.text, /禁止重发/)
+    assert.doesNotMatch(notice.text, /未下发|已下发|禁止重发/)
+    assert.match(notice.text, /原请求号/)
   }
 })
 
@@ -114,7 +180,7 @@ test('same-station waiting and timeout explain the missing proof of arrival', ()
   assert.match(pending.text, /LM7.*发令前.*本次导航.*60 秒/)
   assert.equal(pending.code, op.reason)
   const failure = recoveryNotice(timeout)
-  assert.match(failure.text, /LM7.*本次导航.*等待超时.*禁止重发/)
+  assert.match(failure.text, /LM7.*本次导航.*等待超时.*原请求号/)
   assert.equal(failure.code, op.reason)
 })
 

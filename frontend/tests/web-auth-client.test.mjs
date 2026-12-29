@@ -121,7 +121,7 @@ test('direct RM failures show only error evidence and never assume missing feedb
     data: { rmError, token: 'private', payload: 'private' } }
   classic.default.defaults.adapter = async config => ({ data: payload, status: 200, headers: {}, config })
   await assert.rejects(classic.post('/device/test'), e => e.code === 4241 &&
-    /车辆未确认到站.*核对当前任务.*禁止重发.*rm.*PROTOCOL_EXCEPTION_TIMEOUT.*4241.*seer.*VND-007.*vendor refusal/.test(e.message)
+    /车辆未确认到站.*核对当前任务.*确认结果前勿手动补发.*rm.*PROTOCOL_EXCEPTION_TIMEOUT.*4241.*seer.*VND-007.*vendor refusal/.test(e.message)
     && !e.message.includes('private'))
   rmError.original_message = 'access_token=private'
   rmError.message = '<script>private</script>'

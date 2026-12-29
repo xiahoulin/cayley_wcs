@@ -47,6 +47,18 @@ try {
   assert.match(await status.innerText(), /LM7.*本次导航.*60 秒.*RM_NAV_PREVIOUS_ARRIVAL/)
   assert.doesNotMatch(await page.locator('body').innerText(), /waiting_recovery/)
   assert.ok(await page.getByRole('button', { name: '运行程序', exact: true }).isDisabled())
+  const badge = page.locator('.tree-row.current .step-badge')
+  current = { ...wait, protocol_operation: { ...op, reason: 'RM_NAV_RECONNECTING', attempt: 1, rmError: { sent: true } } }
+  await badge.filter({ hasText: '正在核对导航' }).waitFor()
+  assert.match(await status.innerText(), /第 1 次尝试.*已尝试发送.*核对.*RM_NAV_RECONNECTING/)
+  assert.doesNotMatch(await page.locator('body').innerText(), /禁止重发|已下发|已接收/)
+  current = { ...wait, protocol_operation: { ...op, reason: 'RM_NAV_RETRY_PENDING', attempt: 1, rmError: { sent: false } } }
+  await badge.filter({ hasText: '等待自动重发' }).waitFor()
+  assert.match(await status.innerText(), /LM7.*未写出.*自动重发.*RM_NAV_RETRY_PENDING/)
+  current = { ...wait, state: 'waiting_navigation', protocol_operation: { ...op, phase: 'IN_PROGRESS', attempt: 2 } }
+  await badge.filter({ hasText: '等待导航到站' }).waitFor()
+  assert.match(await status.innerText(), /第 2 次尝试.*导航执行中.*确认到站/)
+  assert.doesNotMatch(await page.locator('body').innerText(), /等待自动重发|RM_NAV_RETRY_PENDING/)
   current = { ...wait, state: 'running', current_node: 'lift', current_stack: ['lift'], message: '等待 RM 确认顶升到位' }
   await page.locator('.tree-row.current').filter({ hasText: '顶升' }).waitFor()
   assert.doesNotMatch(await status.innerText(), /LM7|RM_NAV_PREVIOUS_ARRIVAL/)
@@ -56,8 +68,8 @@ try {
   await status.filter({ hasText: '有效反馈' }).waitFor()
   current = { ...current, state: 'failed', error_code: 'PROTOCOL_EXCEPTION_TIMEOUT', error_source: 'rm',
     message: 'RM链路或原操作的连续异常已超时，禁止重发' }
-  await page.getByRole('alert').filter({ hasText: '禁止重发' }).waitFor()
-  assert.match(await status.innerText(), /有效反馈.*等待超时.*禁止重发.*RM_INVALID_FEEDBACK.*PROTOCOL_EXCEPTION_TIMEOUT/)
+  await page.getByRole('alert').filter({ hasText: '按原请求号' }).waitFor()
+  assert.match(await status.innerText(), /有效反馈.*等待超时.*按原请求号.*RM_INVALID_FEEDBACK.*PROTOCOL_EXCEPTION_TIMEOUT/)
   assert.doesNotMatch(await page.locator('body').innerText(), /waiting_recovery|RM链路或原操作/)
 
   const rmError = { code: 'RM_LIFT_NOT_HOME', source: 'rm', sent: false, reason: '顶升机构未回零',
@@ -69,8 +81,8 @@ try {
   assert.match(await status.innerText(), /AP2.*尚未下发.*未回零.*应用授权.*RM_LIFT_NOT_HOME/)
   assert.doesNotMatch(await page.locator('body').innerText(), /程序已开始/)
   current = { ...current, state: 'failed', error_code: 'PROTOCOL_EXCEPTION_TIMEOUT', error_source: 'rm', message: 'timeout' }
-  await page.getByRole('alert').filter({hasText: '禁止重发'}).waitFor()
-  assert.match(await status.innerText(), /AP2.*等待超时.*禁止重发.*RM_LIFT_NOT_HOME.*PROTOCOL_EXCEPTION_TIMEOUT/)
+  await page.getByRole('alert').filter({hasText: '按原请求号'}).waitFor()
+  assert.match(await status.innerText(), /AP2.*等待超时.*按原请求号.*RM_LIFT_NOT_HOME.*PROTOCOL_EXCEPTION_TIMEOUT/)
   assert.match(await status.innerText(), /device.*VND-01.*设备原始反馈/)
 
   failure = { isSuccess: false, code: 409, errorMessage: 'secret', diagnostic: {

@@ -33,6 +33,7 @@ export interface Catalog {merged_into_app_id?:number|null;app_id:number;app_name
 export interface ProtocolOperation {
   nodeId?:string
   phase?:string
+  attempt?:number
   reason?:string
   timeoutMs?:number
   rmRecovery?:{action?:string;inputs?:{station?:unknown}}
