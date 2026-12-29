@@ -4,7 +4,9 @@ import com.cayleywcs.adapter.rm.*;
 import com.cayleywcs.application.ApplicationService;
 import com.cayleywcs.application.entity.ApplicationEntity;
 import com.cayleywcs.auth.JwtUser;
+import com.cayleywcs.device.agv.SeerProtocolService;
 import com.cayleywcs.program.ProgramProtocolExecutor;
+import com.cayleywcs.telemetry.SharedGatewayProvisioner;
 import com.cayleywcs.protocol.ProtocolService;
 import com.cayleywcs.protocol.contract.*;
 import java.util.*;
@@ -30,6 +32,7 @@ class RobotManagerContractIntegrationTest {
     @Autowired ProtocolService protocols;
     @Autowired ProtocolContractService contracts;
     @Autowired ProgramProtocolExecutor executor;
+    @Autowired SeerProtocolService seer;
     @Autowired com.cayleywcs.program.ProgramApplicationLease leases;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @BeforeEach void login(){SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new JwtUser(1L,"admin","admin","admin",1L,1L),null,List.of()));}
@@ -47,6 +50,46 @@ class RobotManagerContractIntegrationTest {
         var catalog=executor.catalog(1).stream().filter(row->Objects.equals(row.get("app_id"),a.getId())).toList();
         assertThat(catalog).hasSize(3);assertThat(catalog).allSatisfy(row->assertThat(row.get("available")).as("%s",row.get("reason")).isEqualTo(true));
         assertThat(apps.listAll().stream().filter(x->"seer_agv".equals(x.getAdapter_type())).map(x->List.of(x.getId(),x.getProtocol_id())).toList()).isEqualTo(before);
+    }
+    @Test void importedGatewayDoesNotBlockRmAfterStartupSeedsDefaultSeerProtocols(){
+        var rm=register();
+        jdbc.update("""
+                insert into wcs_application(app_code,app_name,app_key,device_type,adapter_type,conn_params,enabled,desired_state)
+                values ('DR164_REFERENCE','网关关联档案','gateway-reference','agv','seer_agv','{}',true,'closed')
+                """);
+        long ref=jdbc.queryForObject("select id from wcs_application where app_code='DR164_REFERENCE'",Long.class);
+        jdbc.update("""
+                insert into wcs_sensor_gateway(tenant_id,agv_app_id,endpoint_ref,enabled,infrared_offset,infrared_min,infrared_max)
+                values (1,?,'gateway-reference',true,0,0,100)
+                """,ref);
+        long gateway=jdbc.queryForObject("select id from wcs_sensor_gateway where agv_app_id=?",Long.class,ref);
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Long>) db -> {
+            try{return SharedGatewayProvisioner.provision(db,gateway,1);}
+            catch(Exception e){throw new java.sql.SQLException(e);}
+        });
+        leases.assertWritableRoute(rm.getId());
+        var reference=apps.getById(ref);
+        seer.initialize(reference);
+        assertThat(seer.navigationEnabled(reference)).isTrue();
+        leases.assertWritableRoute(rm.getId());
+
+        jdbc.update("update wcs_application set conn_params=? where id=?","{\"endpointRef\":\"other-agv\"}",ref);
+        var nav=protocols.listAll().stream().filter(p->Objects.equals(p.getApp_id(),rm.getId())
+                &&p.getProtocol_code().endsWith("_NAVIGATE")).findFirst().orElseThrow();
+        var node=Map.<String,Object>of("appId",rm.getId(),"protocolId",nav.getId(),"operation","execute");
+        var stop=new ExecutionStop.Scope();
+        var control=new ProgramProtocolExecutor.Control(){
+            public void checkpoint(){}
+            public void progress(String step){}
+            public void beforeMovement(){fail("设备身份不明时不应启动动作");}
+        };
+        assertThatThrownBy(()->executor.execute(run(),1,node,Map.of("station","AP2"),control,stop))
+                .isInstanceOfSatisfying(ProgramProtocolExecutor.Failure.class,e->{
+                    assertThat(e.code).isEqualTo("AGV_WRITE_IDENTITY_REQUIRED");
+                    assertThat(e.getMessage()).contains("DR164_REFERENCE",rm.getApp_code());
+                    assertThat(e.details).containsEntry("sent",false);
+                });
+        assertThat(stop.attempted()).isFalse();
     }
     @Test void navigationMetadataEditKeepsCollectionAnchorAndSavedNodeIdentity(){
         var a=register();var primary=a.getProtocol_id();var nav=protocols.listAll().stream().filter(p->Objects.equals(p.getApp_id(),a.getId())&&p.getProtocol_code().endsWith("_NAVIGATE")).findFirst().orElseThrow();

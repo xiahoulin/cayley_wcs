@@ -190,7 +190,12 @@ public class ProgramProtocolExecutor {
             Control control,ExecutionStop.Scope stop,OpenProgramRepository.Work work,Long directId) {
         long appId=number(node.get("appId"));
         var app=required(appId,tenant);var contract=selected(app,node);
-        if("execute".equals(node.get("operation")))leases.assertWritableRoute(appId);
+        if("execute".equals(node.get("operation"))){
+            try{leases.assertWritableRoute(appId);}
+            catch(ProgramApplicationLease.RouteConflict e){
+                throw new Failure(e.code,"engine",e.getMessage(),Map.of("appId",appId,"sent",false));
+            }
+        }
         boolean direct=directId!=null && work!=null && "DIRECT".equals(work.mode());
         Integer configured=direct && node.get("acceptedProtocolTimeoutMs") instanceof Number n ? n.intValue()
                 :jdbc.queryForObject("select timeout_ms from wcs_protocol where id=? and app_id=? and tenant_id=? and is_valid=true",Integer.class,number(node.get("protocolId")),appId,tenant);

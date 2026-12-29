@@ -80,6 +80,14 @@ public final class Diagnostics {
                     new Guidance("当前请求受限", "按服务返回的等待时间降低请求频率，避免重复提交。");
             case "WCS_SESSION_CHANGED", "WCS_MEMBER_CHANGED", "WCS_CONFLICT" ->
                     new Guidance("资源状态已变化或当前操作存在冲突", "刷新状态并核对最新记录及未完成的任务，勿重复提交。");
+            case "AGV_WRITE_IDENTITY_REQUIRED" ->
+                    new Guidance("无法区分多个 AGV 控制入口", "在应用管理中按实车填写物理设备编码。不同车辆使用不同编码，同一辆车使用相同编码且只启用一个控制入口。");
+            case "DEVICE_WRITE_CONFLICT" ->
+                    new Guidance("同一物理设备存在多个控制入口或未核对动作", "核对两个应用的设备编码和历史任务，同一台设备只保留一个启用的控制入口。");
+            case "AGV_REFERENCE_ONLY" ->
+                    new Guidance("采集网关关联档案无法控制车辆", "请在任务编排中选择实际控制车辆的 RM 或直连应用，保留采集网关关联。");
+            case "AGV_REFERENCE_UNRESOLVED" ->
+                    new Guidance("采集关联档案仍有未核对动作", "核对该应用的运行记录、导航回执和现场设备状态，确认历史任务已结束后再处理占用。");
             case "WCS_SESSION_DISABLED", "WCS_LOCAL_LOGIN_DISABLED", "WCS_SSO_DISABLED", "WCS_SSO_REQUIRED" ->
                     new Guidance("当前登录方式不可用", "使用站点已启用的登录方式，核对登录策略。");
             case "WCS_SSO_DENIED", "WCS_FORBIDDEN", "RM_FORBIDDEN", "STEP_ACCESS_REVOKED" ->

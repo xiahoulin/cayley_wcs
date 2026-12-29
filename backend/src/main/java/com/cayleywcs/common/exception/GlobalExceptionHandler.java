@@ -5,6 +5,7 @@ import com.cayleywcs.adapter.ProtocolException;
 import com.cayleywcs.adapter.rm.RobotManagerAdapter;
 import com.cayleywcs.adapter.seer.SeerTcpAdapter;
 import com.cayleywcs.program.ProgramProtocolExecutor;
+import com.cayleywcs.program.ProgramApplicationLease;
 import com.cayleywcs.common.diagnostic.Diagnostics;
 import com.cayleywcs.auth.SessionUnavailableException;
 import com.cayleywcs.auth.BrowserSessions;
@@ -52,6 +53,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(WcsException.class)
     public ApiResponse<Void> handleWcs(WcsException ex) {
         log.warn("WcsException code={} msg={}", ex.getCode(), Diagnostics.publicMessage(ex.getMessage()));
+        if (ex instanceof ProgramApplicationLease.RouteConflict conflict)
+            return ApiResponse.failure(ex.getCode(), ex.getMessage(), conflict.code, "engine");
         if (ex instanceof SeerTcpAdapter.NavigationSafetyFailure safety)
             return ApiResponse.failure(ex.getCode(), ex.getMessage(), safety.code, "protocol");
         if (ex instanceof SeerTcpAdapter.StationCancelConfirmationRequired)
